@@ -1,4 +1,5 @@
 import Provider, { interactionPolicy } from 'oidc-provider';
+import { createRequire } from 'node:module';
 import { createAdapterClass } from './adapter.js';
 import { createFindAccount } from '../accounts.js';
 import { errorFields, logger } from '../logger.js';
@@ -10,6 +11,16 @@ import {
   EXTRA_CLIENT_METADATA_PROPERTIES,
   normalizeClientForProvider,
 } from '../clients/validate.js';
+
+const cjsRequire = createRequire(import.meta.url);
+function getDraftAck() {
+  try {
+    const f = cjsRequire('oidc-provider/lib/helpers/features.js');
+    return f.EXPERIMENTS?.get('clientIdMetadataDocument')?.version || 'draft-02';
+  } catch {
+    return 'draft-02';
+  }
+}
 
 export { EXTRA_CLIENT_METADATA_PROPERTIES };
 
@@ -242,7 +253,7 @@ export function createProvider({ config, pool, clients, jwks }) {
         ? {
             clientIdMetadataDocument: {
               enabled: true,
-              ack: 'draft-03',
+              ack: getDraftAck(),
             },
           }
         : {}),
