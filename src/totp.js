@@ -216,9 +216,20 @@ export async function verifyUserTotp(
       [email.trim().toLowerCase()],
     );
     const user = rows[0];
-    if (!isTotpEligible(user, { reverifyDays, allowInactive, nowMs })) {
+    if (!user || (!allowInactive && user.status !== 'active') || !user.totp_enabled_at || !user.totp_secret_enc) {
       await client.query('ROLLBACK');
       return { ok: false, reason: 'not_eligible' };
+    }
+    if (user.totp_locked_until && new Date(user.totp_locked_until).getTime() > nowMs) {
+      await client.query('ROLLBACK');
+      return { ok: false, reason: 'locked' };
+    }
+    if (reverifyDays > 0) {
+      const ageMs = user.last_email_verified_at ? nowMs - new Date(user.last_email_verified_at).getTime() : Infinity;
+      if (ageMs >= reverifyDays * DAY_MS) {
+        await client.query('ROLLBACK');
+        return { ok: false, reason: 'reverify_required', userId: user.id };
+      }
     }
     const secretBuf = base32Decode(decryptTotpSecret(user.totp_secret_enc, secret));
     const check = verifyTotpToken(secretBuf, code, {

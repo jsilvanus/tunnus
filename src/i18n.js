@@ -12,6 +12,10 @@ const messages = {
     code_sent: 'If the address can sign in, we have sent a 6-digit code to it.',
     code_prompt:
       'Enter the 6-digit code from your authenticator app, or from the email sent to your address.',
+    reverify_email_prompt:
+      'For security, your email address must be verified every 7 days. We sent a 6-digit verification code to your email.',
+    reverify_email_required:
+      'Email verification is required every 7 days. Please enter the code sent to your email (authenticator app code cannot be used until verified).',
     send_email_code: 'Send email code',
     code: 'Code',
     continue: 'Continue',
@@ -145,6 +149,10 @@ const messages = {
     code_sent: 'Jos osoitteella voi kirjautua, lähetimme siihen 6-numeroisen koodin.',
     code_prompt:
       'Syötä 6-numeroinen koodi todennussovelluksestasi tai sähköpostiisi lähetetty koodi.',
+    reverify_email_prompt:
+      'Turvallisuussyistä sähköpostiosoite on vahvistettava 7 päivän välein. Lähetimme 6-numeroisen vahvistuskoodin sähköpostiisi.',
+    reverify_email_required:
+      'Sähköpostiosoite on vahvistettava 7 päivän välein. Syötä sähköpostiisi lähetetty vahvistuskoodi (todennussovelluksen koodi ei kelpaa ennen tätä).',
     send_email_code: 'Lähetä koodi sähköpostiin',
     code: 'Koodi',
     continue: 'Jatka',
@@ -277,6 +285,10 @@ const messages = {
     code_sent: 'Om adressen kan logga in har vi skickat en 6-siffrig kod till den.',
     code_prompt:
       'Ange den 6-siffriga koden från din autentiseringsapp eller från e-postmeddelandet som skickats till din adress.',
+    reverify_email_prompt:
+      'Av säkerhetsskäl måste e-postadressen bekräftas var 7:e dag. Vi har skickat en 6-siffrig bekräftelsekod till din e-post.',
+    reverify_email_required:
+      'E-postadressen måste bekräftas var 7:e dag. Ange koden som skickats till din e-post (autentiseringsappens kod kan inte användas förrän detta är gjort).',
     send_email_code: 'Skicka kod via e-post',
     code: 'Kod',
     continue: 'Fortsätt',

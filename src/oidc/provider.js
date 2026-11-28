@@ -242,7 +242,7 @@ export function createProvider({ config, pool, clients, jwks }) {
         ? {
             clientIdMetadataDocument: {
               enabled: true,
-              ack: 'draft-02',
+              ack: 'draft-03',
             },
           }
         : {}),

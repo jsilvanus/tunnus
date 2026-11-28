@@ -167,10 +167,14 @@ export function linkCodePage(ctx, code) {
 
 /** @param {Ctx} ctx */
 export function linkInvalidPage(ctx) {
+  const returnUrl = ctx.config?.basePath ? `${ctx.config.basePath}/` : '/';
   return layout(
     ctx,
     t(ctx.locale, 'link_title'),
-    `<p class="err">${esc(t(ctx.locale, 'link_invalid'))}</p>`,
+    `<p class="err">${esc(t(ctx.locale, 'link_invalid'))}</p>
+<div class="actions" style="margin-top:1.5rem">
+<a href="${esc(returnUrl)}" class="button" style="display:inline-block;padding:.6rem 1.2rem;background:#1f4e79;color:#fff;border-radius:.375rem;text-decoration:none;font-weight:600">${esc(t(ctx.locale, 'signin'))}</a>
+</div>`,
   );
 }
 

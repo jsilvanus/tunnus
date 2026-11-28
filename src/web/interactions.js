@@ -270,8 +270,10 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     if (allowed && !totpReady) {
       await issueAndSendEmailCode(req, d.uid, email, user ? 'login' : 'signup', ctx.locale);
     }
+    const isTotpUser = Boolean(user && user.totp_enabled_at);
+    const messageKey = isTotpUser && !totpReady ? 'reverify_email_prompt' : undefined;
     res.send(
-      codePage(ctx, `${base(d.uid)}/code`, undefined, { resendAction: `${base(d.uid)}/resend` }),
+      codePage(ctx, `${base(d.uid)}/code`, undefined, { resendAction: `${base(d.uid)}/resend`, messageKey }),
     );
   });
 
@@ -318,6 +320,14 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
         );
         await deleteLoginChallenge(pool, d.uid);
         return void (await finishLogin(req, res, totp.userId, 'signin_totp'));
+      }
+      if (totp.reason === 'reverify_required') {
+        return void res.status(400).send(
+          codePage(ctxOf(req), `${base(d.uid)}/code`, 'reverify_email_required', {
+            resendAction: `${base(d.uid)}/resend`,
+            messageKey: 'reverify_email_prompt',
+          }),
+        );
       }
       if (totp.reason !== 'not_eligible') {
         await audit(pool, {
