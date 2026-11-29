@@ -313,7 +313,10 @@ describe('discovery router with federation', () => {
     const res = await request(app, '/api/v1/discovery');
 
     expect(res.status).toBe(200);
-    expect(res.body.services.map((s) => s.id)).toEqual(['local-one', 'remote-one']);
+    expect(res.body.services.map((/** @type {any} */ s) => s.id)).toEqual([
+      'local-one',
+      'remote-one',
+    ]);
     expect(res.headers.get('etag')).toMatch(/^W\/"[A-Za-z0-9_-]+"$/);
   });
 
@@ -323,6 +326,6 @@ describe('discovery router with federation', () => {
 
     const res = await request(app, '/api/v1/discovery');
 
-    expect(res.body.services.map((s) => s.id)).toEqual(['local-one']);
+    expect(res.body.services.map((/** @type {any} */ s) => s.id)).toEqual(['local-one']);
   });
 });
