@@ -25,11 +25,19 @@ const USER = {
   groups: [],
 };
 
+/**
+ * @param {{ mode?: string, callApi?: (op: any, args: any) => Promise<any>, state?: any }} [opts]
+ * @returns {Promise<{ client: any, server: any }>}
+ */
 async function connect({ mode, callApi, state } = {}) {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  /** @type {any} */
   const identity = {
     mode,
-    resolveUser: async (value, options) => {
+    resolveUser: async (
+      /** @type {string} */ value,
+      /** @type {{ allowUnlinked?: boolean }} */ options,
+    ) => {
       if (options?.allowUnlinked) {
         if (value === 'pseudo:Unlinked Person' || value === 'ref:' + 'B'.repeat(43)) {
           return value;
@@ -43,14 +51,14 @@ async function connect({ mode, callApi, state } = {}) {
       if (value === 'pseudo:Person B' || value === 'ref:' + 'A'.repeat(43)) return USER_ID;
       throw new Error('invalid reference');
     },
-    representUser: async (value) => {
+    representUser: async (/** @type {string} */ value) => {
       expect(value).toBe(USER_ID);
       return mode === 'ref_only' ? 'ref:' + 'A'.repeat(43) : 'pseudo:Person B';
     },
   };
   const server = createMcpServer({
     spec,
-    callApi,
+    callApi: /** @type {any} */ (callApi),
     identity,
     state: state ?? {
       mode: 'commit-list',
@@ -86,13 +94,14 @@ describe('MCP restricted identity modes', () => {
 
   it('does not expose direct-identity search filters in restricted mode', () => {
     const tools = mcpTools(spec, 'pseudo_ref');
-    const listUsers = tools.find((tool) => tool.name === 'listUsers');
+    const listUsers = /** @type {any} */ (tools.find((tool) => tool.name === 'listUsers'));
     expect(listUsers.inputSchema.properties).not.toHaveProperty('q');
     expect(listUsers.inputSchema.properties).not.toHaveProperty('name');
     expect(listUsers.inputSchema.properties).not.toHaveProperty('email');
   });
 
   it('resolves a typed pseudonym before calling a user operation', async () => {
+    /** @type {any[]} */
     const calls = [];
     const { client } = await connect({
       mode: 'pseudo_ref',
@@ -111,6 +120,7 @@ describe('MCP restricted identity modes', () => {
   });
 
   it('returns temporary refs in ref-only mode and rejects pseudonym inputs', async () => {
+    /** @type {any[]} */
     const calls = [];
     const { client } = await connect({
       mode: 'ref_only',
@@ -145,6 +155,7 @@ describe('MCP restricted identity modes', () => {
   });
 
   it('projects user identifiers in staged action previews', async () => {
+    /** @type {any} */
     const state = {
       mode: 'commit-list',
       fixedTimeUntil: null,
@@ -191,8 +202,10 @@ describe('MCP restricted identity modes', () => {
   });
 
   it('mutative actions never execute directly when restricted mode is active and always queue', async () => {
+    /** @type {any[]} */
     const executed = [];
     const fixedTimeUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    /** @type {any} */
     const state = {
       mode: 'commit-list',
       fixedTimeUntil, // Fixed-time window is active!
@@ -230,13 +243,14 @@ describe('MCP restricted identity modes', () => {
 
   it('exposes ref in createUser and allows staging createUser with unlinked reference', async () => {
     const tools = mcpTools(spec, 'pseudo_ref');
-    const createUserTool = tools.find((t) => t.name === 'createUser');
+    const createUserTool = /** @type {any} */ (tools.find((t) => t.name === 'createUser'));
     expect(createUserTool).toBeDefined();
     expect(createUserTool.inputSchema.properties.body.properties).toHaveProperty('ref');
     expect(createUserTool.inputSchema.properties.body.properties.ref.description).toContain(
       'pseudo:<alias>',
     );
 
+    /** @type {any} */
     const state = {
       mode: 'commit-list',
       fixedTimeUntil: null,

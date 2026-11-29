@@ -98,15 +98,16 @@ describe('PII-Safe CLI Identity Enforcement', () => {
   /** @type {Map<string, any>} */
   const mockRefs = new Map();
 
+  /** @returns {any} */
   function createMockPool() {
     return {
-      async query(sql, params = []) {
+      async query(/** @type {string} */ sql, /** @type {any[]} */ params = []) {
         // find active admin token
         if (sql.includes('FROM admin_tokens t')) {
           for (const [plain, t] of Object.entries(mockAdminTokens)) {
             const h = hashToken(plain);
             if (params[0] === h) {
-              const u = mockUsers.find((user) => user.id === t.user_id);
+              const u = /** @type {any} */ (mockUsers.find((user) => user.id === t.user_id));
               return {
                 rows: [
                   {
@@ -156,7 +157,14 @@ describe('PII-Safe CLI Identity Enforcement', () => {
           const alias = params[1];
           if (alias === 'kirkkoherra') {
             return {
-              rows: [{ id: 'subj-1', tunnus_user_id: userAId, label: 'Kirkkoherra', pseudonym: 'kirkkoherra' }],
+              rows: [
+                {
+                  id: 'subj-1',
+                  tunnus_user_id: userAId,
+                  label: 'Kirkkoherra',
+                  pseudonym: 'kirkkoherra',
+                },
+              ],
             };
           }
           return { rows: [] };
@@ -166,7 +174,8 @@ describe('PII-Safe CLI Identity Enforcement', () => {
         if (sql.includes('mcp_identity_subjects')) {
           if (params[1] === userAId) return { rows: [{ id: 'subj-1', tunnus_user_id: userAId }] };
           if (params[1] === userBId) return { rows: [{ id: 'subj-2', tunnus_user_id: userBId }] };
-          if (params[1] === adminUserId) return { rows: [{ id: 'subj-admin', tunnus_user_id: adminUserId }] };
+          if (params[1] === adminUserId)
+            return { rows: [{ id: 'subj-admin', tunnus_user_id: adminUserId }] };
           return { rows: [] };
         }
 
@@ -199,9 +208,12 @@ describe('PII-Safe CLI Identity Enforcement', () => {
           if (sql.includes('r.handle = $2')) {
             const handle = params[1];
             const subjectId = mockRefs.get(handle);
-            if (subjectId === 'subj-1') return { rows: [{ id: 'subj-1', tunnus_user_id: userAId }] };
-            if (subjectId === 'subj-2') return { rows: [{ id: 'subj-2', tunnus_user_id: userBId }] };
-            if (handle.startsWith('ref-b')) return { rows: [{ id: 'subj-2', tunnus_user_id: userBId }] };
+            if (subjectId === 'subj-1')
+              return { rows: [{ id: 'subj-1', tunnus_user_id: userAId }] };
+            if (subjectId === 'subj-2')
+              return { rows: [{ id: 'subj-2', tunnus_user_id: userBId }] };
+            if (handle.startsWith('ref-b'))
+              return { rows: [{ id: 'subj-2', tunnus_user_id: userBId }] };
           }
           if (sql.includes('r.subject_id = $4')) {
             return { rows: [] };
@@ -210,7 +222,10 @@ describe('PII-Safe CLI Identity Enforcement', () => {
         }
 
         // group membership
-        if (sql.includes('FROM group_memberships') || sql.includes('INSERT INTO group_memberships')) {
+        if (
+          sql.includes('FROM group_memberships') ||
+          sql.includes('INSERT INTO group_memberships')
+        ) {
           return { rows: [], rowCount: 1 };
         }
 
@@ -224,8 +239,15 @@ describe('PII-Safe CLI Identity Enforcement', () => {
     };
   }
 
+  /**
+   * @param {string} token
+   * @param {any[]} [outputCollector]
+   * @returns {{ io: any, out: any[], errText: any[] }}
+   */
   function createTestIo(token, outputCollector) {
+    /** @type {any[]} */
     const out = [];
+    /** @type {any[]} */
     const errText = [];
     return {
       io: {
@@ -234,13 +256,13 @@ describe('PII-Safe CLI Identity Enforcement', () => {
           TUNNUS_ADMIN_TOKEN: token,
         },
         stdout: {
-          write(t) {
+          write(/** @type {any} */ t) {
             out.push(t);
             outputCollector?.push(t);
           },
         },
         stderr: {
-          write(t) {
+          write(/** @type {any} */ t) {
             errText.push(t);
           },
         },
@@ -251,17 +273,20 @@ describe('PII-Safe CLI Identity Enforcement', () => {
     };
   }
 
+  /** @param {any} pool */
   function setupAdminFetch(pool) {
     const app = express();
-    const router = createAdminRouter({
-      config: {
-        issuer: 'https://id.example.org',
-        keyEncryptionSecret: keySecret,
-        adminValidateResponses: false,
-      },
-      pool,
-      reloadKeys: async () => {},
-    });
+    const router = createAdminRouter(
+      /** @type {any} */ ({
+        config: {
+          issuer: 'https://id.example.org',
+          keyEncryptionSecret: keySecret,
+          adminValidateResponses: false,
+        },
+        pool,
+        reloadKeys: async () => {},
+      }),
+    );
     app.use('/admin/api/v1', router);
     return createLocalAdminFetch(router, 'https://id.example.org/admin/api/v1');
   }
@@ -279,7 +304,7 @@ describe('PII-Safe CLI Identity Enforcement', () => {
     expect(result.items).toBeDefined();
     expect(result.items.length).toBeGreaterThanOrEqual(2);
 
-    const userA = result.items.find((u) => u.id === 'pseudo:kirkkoherra');
+    const userA = result.items.find((/** @type {any} */ u) => u.id === 'pseudo:kirkkoherra');
     expect(userA).toBeDefined();
     expect(userA).not.toHaveProperty('email');
     expect(userA).not.toHaveProperty('display_name');
@@ -339,7 +364,9 @@ describe('PII-Safe CLI Identity Enforcement', () => {
 
     const exitCode = await main(['users', 'list', '--email', 'matti@evl.fi'], io);
     expect(exitCode).toBe(1);
-    expect(errText.join('')).toContain('Search by direct email or name is disabled in restricted identity mode');
+    expect(errText.join('')).toContain(
+      'Search by direct email or name is disabled in restricted identity mode',
+    );
   });
 
   it('in ref_only mode, pseudonym inputs are rejected and only ref: handles are accepted', async () => {

@@ -5,6 +5,7 @@ import { audit } from '../audit.js';
 import { errorFields, logger } from '../logger.js';
 import { dispatchWebhookEvent } from '../webhooks.js';
 
+/** @param {string} value */
 const sha256 = (value) => createHash('sha256').update(value, 'utf8').digest();
 
 /**
@@ -24,17 +25,18 @@ const sha256 = (value) => createHash('sha256').update(value, 'utf8').digest();
  *   windowMs?: number,
  * }} deps
  */
-export function createWebhookRouter({
-  pool,
-  token,
-  failureLimit = 20,
-  windowMs = 10 * 60 * 1000,
-}) {
+export function createWebhookRouter({ pool, token, failureLimit = 20, windowMs = 10 * 60 * 1000 }) {
   const router = express.Router();
   const expected = token ? sha256(token) : null;
   const parseJson = express.json({ limit: '256kb' });
+  /** @type {Map<string, number[]>} */
   const failures = new Map();
 
+  /**
+   * @param {string} key
+   * @param {number} now
+   * @returns {number[]}
+   */
   function recent(key, now) {
     const kept = (failures.get(key) ?? []).filter((t) => now - t < windowMs);
     if (kept.length) failures.set(key, kept);
@@ -42,6 +44,11 @@ export function createWebhookRouter({
     return kept;
   }
 
+  /**
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   * @param {import('express').NextFunction} next
+   */
   const jsonBody = (req, res, next) => {
     parseJson(req, res, (err) => {
       if (err) return void sendError(res, 400, 'invalid_request', 'Invalid JSON body');
@@ -49,6 +56,11 @@ export function createWebhookRouter({
     });
   };
 
+  /**
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   * @param {import('express').NextFunction} next
+   */
   const requireAuth = async (req, res, next) => {
     if (expected === null) {
       return void sendError(res, 404, 'not_found', 'Webhook service not configured');
@@ -56,6 +68,7 @@ export function createWebhookRouter({
     const ip = req.ip ?? null;
     const key = ip ?? 'unknown';
 
+    /** @param {string} reason */
     const fail = async (reason) => {
       const now = Date.now();
       if (recent(key, now).length > failureLimit) {
@@ -77,6 +90,10 @@ export function createWebhookRouter({
   };
 
   // 1. Ingest & Dispatch Domain Event: POST /api/events or /api/v1/events
+  /**
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   */
   const handleEventDispatch = async (req, res) => {
     const { event, parishSlug, tenant, asset, context } = req.body || {};
     if (!event || typeof event !== 'string') {
@@ -107,7 +124,12 @@ export function createWebhookRouter({
     }
   };
 
-  router.post(['/api/events', '/api/v1/events', '/admin/api/v1/events'], jsonBody, requireAuth, handleEventDispatch);
+  router.post(
+    ['/api/events', '/api/v1/events', '/admin/api/v1/events'],
+    jsonBody,
+    requireAuth,
+    handleEventDispatch,
+  );
 
   // 2. GET /api/v1/notifications/hooks (list hooks)
   router.get('/api/v1/notifications/hooks', requireAuth, async (req, res) => {
@@ -153,7 +175,7 @@ export function createWebhookRouter({
         `INSERT INTO notification_hooks (tenant, name, url, events, secret, active, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, true, now(), now())
          RETURNING *`,
-        [effectiveTenant, name.trim(), url.trim(), eventList, secret?.trim() || null]
+        [effectiveTenant, name.trim(), url.trim(), eventList, secret?.trim() || null],
       );
       res.status(201).json(rows[0]);
     } catch (err) {
@@ -168,7 +190,10 @@ export function createWebhookRouter({
     const { name, url, events, secret, active } = req.body || {};
 
     try {
-      const { rows: existing } = await pool.query('SELECT * FROM notification_hooks WHERE id = $1', [id]);
+      const { rows: existing } = await pool.query(
+        'SELECT * FROM notification_hooks WHERE id = $1',
+        [id],
+      );
       if (existing.length === 0) {
         return void sendError(res, 404, 'not_found', 'Hook not found');
       }
@@ -177,7 +202,8 @@ export function createWebhookRouter({
       const newName = name !== undefined ? String(name).trim() : prev.name;
       const newUrl = url !== undefined ? String(url).trim() : prev.url;
       const newEvents = Array.isArray(events) ? events : prev.events;
-      const newSecret = secret !== undefined ? (secret ? String(secret).trim() : null) : prev.secret;
+      const newSecret =
+        secret !== undefined ? (secret ? String(secret).trim() : null) : prev.secret;
       const newActive = active !== undefined ? Boolean(active) : prev.active;
 
       const { rows } = await pool.query(
@@ -185,7 +211,7 @@ export function createWebhookRouter({
          SET name = $1, url = $2, events = $3, secret = $4, active = $5, updated_at = now()
          WHERE id = $6
          RETURNING *`,
-        [newName, newUrl, newEvents, newSecret, newActive, id]
+        [newName, newUrl, newEvents, newSecret, newActive, id],
       );
       res.status(200).json(rows[0]);
     } catch (err) {

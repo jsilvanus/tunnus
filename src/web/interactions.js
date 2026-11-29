@@ -273,7 +273,10 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     const isTotpUser = Boolean(user && user.totp_enabled_at);
     const messageKey = isTotpUser && !totpReady ? 'reverify_email_prompt' : undefined;
     res.send(
-      codePage(ctx, `${base(d.uid)}/code`, undefined, { resendAction: `${base(d.uid)}/resend`, messageKey }),
+      codePage(ctx, `${base(d.uid)}/code`, undefined, {
+        resendAction: `${base(d.uid)}/resend`,
+        messageKey,
+      }),
     );
   });
 
@@ -330,13 +333,14 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
         );
       }
       if (totp.reason !== 'not_eligible') {
+        const failure = /** @type {{ reason: string, userId?: string, locked?: boolean }} */ (totp);
         await audit(pool, {
-          actorUserId: totp.userId,
-          action: totp.locked ? 'totp_locked' : 'totp_failed',
+          actorUserId: failure.userId,
+          action: failure.locked ? 'totp_locked' : 'totp_failed',
           targetType: 'user',
-          targetId: totp.userId,
+          targetId: failure.userId,
           ip: req.ip,
-          details: { reason: totp.reason },
+          details: { reason: failure.reason },
         });
         return void res.status(400).send(
           codePage(ctxOf(req), `${base(d.uid)}/code`, 'invalid_code', {

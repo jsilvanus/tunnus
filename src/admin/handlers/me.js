@@ -93,7 +93,11 @@ export const handlers = {
       audit: {
         targetType: 'admin_token',
         targetId: created.row.id,
-        details: { user_id: userId, expires_in_days: expiresInDays, identity_mode: identityMode ?? 'open' },
+        details: {
+          user_id: userId,
+          expires_in_days: expiresInDays,
+          identity_mode: identityMode ?? 'open',
+        },
       },
     };
   },

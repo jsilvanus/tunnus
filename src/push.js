@@ -48,7 +48,10 @@ export function configureWebPush(config) {
  * }} params
  * @returns {Promise<PushSubscriptionRecord>}
  */
-export async function savePushSubscription(pool, { userId, endpoint, p256dh, auth, userAgent = '' }) {
+export async function savePushSubscription(
+  pool,
+  { userId, endpoint, p256dh, auth, userAgent = '' },
+) {
   const query = `
     INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, last_used_at)
     VALUES ($1, $2, $3, $4, $5, now())
@@ -82,7 +85,7 @@ export async function deletePushSubscription(pool, endpoint) {
 export async function getSubscriptionsForUser(pool, userId) {
   const { rows } = await pool.query(
     'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1',
-    [userId]
+    [userId],
   );
   return rows;
 }
@@ -96,12 +99,7 @@ export async function getSubscriptionsForUser(pool, userId) {
  * @param {typeof sendNotification} [sendImpl]
  * @returns {Promise<{ ok: boolean, expired?: boolean }>}
  */
-export async function sendPushNotification(
-  pool,
-  sub,
-  payload,
-  sendImpl = sendNotification
-) {
+export async function sendPushNotification(pool, sub, payload, sendImpl = sendNotification) {
   const pushSubscription = {
     endpoint: sub.endpoint,
     keys: {
@@ -119,7 +117,10 @@ export async function sendPushNotification(
   } catch (err) {
     const statusCode = /** @type {any} */ (err)?.statusCode;
     if (statusCode === 404 || statusCode === 410) {
-      logger.info({ endpoint: sub.endpoint, statusCode }, 'push subscription expired or gone, pruning');
+      logger.info(
+        { endpoint: sub.endpoint, statusCode },
+        'push subscription expired or gone, pruning',
+      );
       await deletePushSubscription(pool, sub.endpoint);
       return { ok: false, expired: true };
     }
