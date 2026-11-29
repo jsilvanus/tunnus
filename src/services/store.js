@@ -1,9 +1,5 @@
 import { audit } from '../audit.js';
-import {
-  ServiceError,
-  validateServiceId,
-  validateServiceInput,
-} from './validate.js';
+import { ServiceError, validateServiceId, validateServiceInput } from './validate.js';
 
 export { ServiceError };
 
@@ -56,7 +52,10 @@ export function discoveredServiceJson(row) {
  * @param {import('pg').Pool} pool
  * @param {{ includeDisabled?: boolean, type?: string, venue?: string, capability?: string }} [filters]
  */
-export async function listServices(pool, { includeDisabled = false, type, venue, capability } = {}) {
+export async function listServices(
+  pool,
+  { includeDisabled = false, type, venue, capability } = {},
+) {
   const conditions = [];
   const params = [];
 
@@ -299,7 +298,7 @@ export async function deleteClientService(pool, id, { clientId }) {
   const result = await pool.query('DELETE FROM discovery_services WHERE id = $1 RETURNING id', [
     cleanId,
   ]);
-  const deleted = result.rowCount > 0;
+  const deleted = (result.rowCount ?? 0) > 0;
   if (deleted) {
     await audit(pool, {
       action: 'service_self_deregistered',
@@ -362,6 +361,7 @@ export async function patchService(pool, id, body, { userId } = {}) {
   const validated = validateServiceInput(body, { isUpdate: true });
 
   const updates = [];
+  /** @type {any[]} */
   const params = [cleanId];
 
   if (validated.name !== undefined) {
@@ -440,7 +440,7 @@ export async function deleteService(pool, id, { userId } = {}) {
   const result = await pool.query('DELETE FROM discovery_services WHERE id = $1 RETURNING id', [
     cleanId,
   ]);
-  const deleted = result.rowCount > 0;
+  const deleted = (result.rowCount ?? 0) > 0;
   if (deleted) {
     await audit(pool, {
       action: 'service_deleted',

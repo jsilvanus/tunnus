@@ -105,20 +105,23 @@ describe('MCP Identity Directory & Bulk Ref UI', () => {
   });
 
   it('renders MCP Pseudonyms & References card with quick creator and copyable refs on accountPage when mcpIdentities is present', () => {
-    const html = accountPage(ctx, {
-      basePath: '',
-      email: 'admin@example.org',
-      displayName: 'Admin User',
-      groups: ['admin'],
-      totpEnabled: true,
-      freshEmail: true,
-      csrf: 'csrf-1',
-      mcpIdentities: {
-        subjects: sampleSubjects,
-        users: sampleUsers,
-        clients: sampleClients,
-      },
-    });
+    const html = accountPage(
+      ctx,
+      /** @type {any} */ ({
+        basePath: '',
+        email: 'admin@example.org',
+        displayName: 'Admin User',
+        groups: ['admin'],
+        totpEnabled: true,
+        freshEmail: true,
+        csrf: 'csrf-1',
+        mcpIdentities: {
+          subjects: sampleSubjects,
+          users: sampleUsers,
+          clients: sampleClients,
+        },
+      }),
+    );
 
     expect(html).toContain('MCP Pseudonyms & References');
     expect(html).toContain('Quick Bulk Reference Creator');

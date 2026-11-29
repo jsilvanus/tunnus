@@ -9,11 +9,13 @@ The formal OpenAPI 3.1 contract is located at [`docs/discovery-api-contract.yaml
 ## 1. Motivation & Use Case
 
 In Riihimäen seurakunta, client applications and web panels need to communicate with different instances of backend services:
+
 - **Canva App (`canva-pieco-app`)**: Needs to push slides and control live projectors at different venues (Keskuskirkko, Kappeli, Seurakuntakeskus) without hardcoded static bundles.
 - **Signage Screens & Display Players**: Need to know their local Gateway and content servers.
 - **Relay & Edge Nodes**: Edge Raspberry Pi daemons connect to VPS tunnels; Tunnus maintains the canonical map of public/relay URLs.
 
 Since Tunnus is already the **single source of truth for identity and OAuth2/OIDC clients**, hosting the service directory in Tunnus provides:
+
 1. **Dynamic runtime configuration** backed by PostgreSQL.
 2. **Zero-effort CLI & MCP management**: operations in the OpenAPI contract automatically become `tunnus services ...` commands and AI MCP tools.
 3. **Consistent auth models**: services define whether they accept OIDC tokens, shared API keys, or relay tokens.
@@ -24,12 +26,13 @@ Since Tunnus is already the **single source of truth for identity and OAuth2/OID
 
 ### A. Client Discovery API (Public / Consumer)
 
-| Endpoint | Method | Purpose |
-|---|---|---|
-| `/api/v1/discovery` | `GET` | List all active services. Supports query filters: `?type=`, `?venue=`, `?capability=` |
-| `/api/v1/discovery/{type}` | `GET` | Shortcut to list services of a given type (e.g. `/api/v1/discovery/piprogram`) |
+| Endpoint                   | Method | Purpose                                                                               |
+| -------------------------- | ------ | ------------------------------------------------------------------------------------- |
+| `/api/v1/discovery`        | `GET`  | List all active services. Supports query filters: `?type=`, `?venue=`, `?capability=` |
+| `/api/v1/discovery/{type}` | `GET`  | Shortcut to list services of a given type (e.g. `/api/v1/discovery/piprogram`)        |
 
 #### Example Response (`GET /api/v1/discovery?type=piprogram`):
+
 ```json
 {
   "updated_at": "2026-11-25T15:00:00Z",
@@ -61,7 +64,9 @@ Since Tunnus is already the **single source of truth for identity and OAuth2/OID
 Allows registered OIDC clients (such as edge daemons, `sissi-signage`, or Canva companion servers) to self-register and manage their own discovery catalog entries without requiring master admin tokens.
 
 #### Authentication
+
 Client applications authenticate using their OIDC client credentials via:
+
 1. **HTTP Basic Auth**: `Authorization: Basic base64(<client_id>:<client_secret>)`
 2. **Custom Headers**:
    ```http
@@ -72,18 +77,20 @@ Client applications authenticate using their OIDC client credentials via:
 Secrets are matched against `oidc_clients.secret_enc` using constant-time cryptographic comparison (`timingSafeEqual`).
 
 #### Ownership & Access Rules
+
 - Services registered by an OIDC client record `owner_client_id = <client_id>`.
 - Only the owning client (or master administrator via Admin API) may modify or delete the service.
 - If a client is disabled (`disabled = true`) or its metadata contains `allow_discovery_registration: false`, self-registration requests are rejected with `403 Forbidden`.
 
-| Method | Path | Purpose | Success Code |
-|---|---|---|---|
-| `GET` | `/api/v1/discovery/services/{id}` | Inspect single discovered service | `200 OK` |
-| `PUT` | `/api/v1/discovery/services/{id}` | Self-register or update owned service | `201 Created` / `200 OK` |
-| `DELETE` | `/api/v1/discovery/services/{id}` | Deregister / delete owned service | `204 No Content` |
-| `POST` | `/api/v1/discovery/services/{id}/heartbeat` | Liveness heartbeat (`updated_at = now()`) | `200 OK` |
+| Method   | Path                                        | Purpose                                   | Success Code             |
+| -------- | ------------------------------------------- | ----------------------------------------- | ------------------------ |
+| `GET`    | `/api/v1/discovery/services/{id}`           | Inspect single discovered service         | `200 OK`                 |
+| `PUT`    | `/api/v1/discovery/services/{id}`           | Self-register or update owned service     | `201 Created` / `200 OK` |
+| `DELETE` | `/api/v1/discovery/services/{id}`           | Deregister / delete owned service         | `204 No Content`         |
+| `POST`   | `/api/v1/discovery/services/{id}/heartbeat` | Liveness heartbeat (`updated_at = now()`) | `200 OK`                 |
 
 #### Example Self-Registration Request (`PUT /api/v1/discovery/services/sissi-signage`):
+
 ```http
 PUT /api/v1/discovery/services/sissi-signage HTTP/1.1
 Host: tunnus.riihimaenseurakunta.fi
@@ -133,12 +140,13 @@ const discovery = await startServiceDiscovery({
       default_view: 'parish_bulletin',
     },
   },
-  heartbeatIntervalSec: 60,       // default 60s
+  heartbeatIntervalSec: 60, // default 60s
   autoDeregisterOnShutdown: true, // cleans up registration on SIGTERM / SIGINT
 });
 ```
 
 To query available services or publishing targets across the parish:
+
 ```javascript
 import { fetchDiscoveryCatalog } from './client/discovery.js';
 
@@ -154,14 +162,14 @@ const catalog = await fetchDiscoveryCatalog({
 
 Requires an admin token (`Authorization: Bearer tun_...`).
 
-| Method | Path | CLI Command | MCP Tool |
-|---|---|---|---|
-| `GET` | `/admin/api/v1/services` | `tunnus services list` | `list_admin_services` |
-| `POST` | `/admin/api/v1/services` | `tunnus services create` | `create_admin_service` |
-| `GET` | `/admin/api/v1/services/{id}` | `tunnus services get <id>` | `get_admin_service` |
-| `PUT` | `/admin/api/v1/services/{id}` | `tunnus services put <id>` | `put_admin_service` |
-| `PATCH` | `/admin/api/v1/services/{id}` | `tunnus services update <id>` | `update_admin_service` |
-| `DELETE` | `/admin/api/v1/services/{id}` | `tunnus services delete <id>` | `delete_admin_service` *(excluded by default)* |
+| Method   | Path                          | CLI Command                   | MCP Tool                                       |
+| -------- | ----------------------------- | ----------------------------- | ---------------------------------------------- |
+| `GET`    | `/admin/api/v1/services`      | `tunnus services list`        | `list_admin_services`                          |
+| `POST`   | `/admin/api/v1/services`      | `tunnus services create`      | `create_admin_service`                         |
+| `GET`    | `/admin/api/v1/services/{id}` | `tunnus services get <id>`    | `get_admin_service`                            |
+| `PUT`    | `/admin/api/v1/services/{id}` | `tunnus services put <id>`    | `put_admin_service`                            |
+| `PATCH`  | `/admin/api/v1/services/{id}` | `tunnus services update <id>` | `update_admin_service`                         |
+| `DELETE` | `/admin/api/v1/services/{id}` | `tunnus services delete <id>` | `delete_admin_service` _(excluded by default)_ |
 
 ---
 

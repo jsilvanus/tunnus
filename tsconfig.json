@@ -9,5 +9,5 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "scripts", "bin"]
+  "include": ["src", "test", "scripts", "bin", "types"]
 }

@@ -7,6 +7,7 @@ import { logger } from './logger.js';
  */
 export function formatSlackPayload(payload) {
   const { event, parishSlug, asset, context } = payload;
+  /** @type {Record<string, string>} */
   const eventIcons = {
     'asset.created': '✨ Uusi media lisätty',
     'asset.updated': '✏️ Media päivitetty',
@@ -62,6 +63,7 @@ export function formatSlackPayload(payload) {
  */
 export function formatDiscordPayload(payload) {
   const { event, parishSlug, asset, context } = payload;
+  /** @type {Record<string, number>} */
   const colors = {
     'asset.created': 0x22c55e,
     'asset.updated': 0x3b82f6,
@@ -69,6 +71,7 @@ export function formatDiscordPayload(payload) {
     'asset.used': 0xf4b41a,
   };
 
+  /** @type {Record<string, string>} */
   const titles = {
     'asset.created': '✨ Uusi media ladattu Valopankkiin',
     'asset.updated': '✏️ Mediaa muokattu',
@@ -135,6 +138,7 @@ export async function dispatchWebhookEvent(pool, tenant, event, payload, fetchIm
 
     try {
       let bodyToSend;
+      /** @type {Record<string, string>} */
       const headers = {
         'Content-Type': 'application/json',
         'User-Agent': 'Tunnus-Webhook-Dispatcher/1.0',

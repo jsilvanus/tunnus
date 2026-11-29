@@ -448,7 +448,11 @@ describe('createAccountRouter MCP endpoints', () => {
               ],
             };
           }
-          if (sql.includes('SELECT id, email, display_name FROM users WHERE email = $1 OR id::text = $1 OR display_name ILIKE $2')) {
+          if (
+            sql.includes(
+              'SELECT id, email, display_name FROM users WHERE email = $1 OR id::text = $1 OR display_name ILIKE $2',
+            )
+          ) {
             return {
               rows: [
                 { id: targetUserId, email: 'target@example.org', display_name: 'Target User' },
@@ -531,7 +535,9 @@ describe('createAccountRouter MCP endpoints', () => {
         body: `csrf=${csrf}&userId=${targetUserId}&groupName=kanttorit&userSearch=target@example.org`,
       });
       expect(addRes.status).toBe(302);
-      expect(addRes.headers.get('location')).toContain('admin_notice=Added%20to%20group%20kanttorit');
+      expect(addRes.headers.get('location')).toContain(
+        'admin_notice=Added%20to%20group%20kanttorit',
+      );
 
       const removeRes = await request(app, '/account/admin/groups/remove', {
         method: 'POST',
@@ -542,7 +548,9 @@ describe('createAccountRouter MCP endpoints', () => {
         body: `csrf=${csrf}&userId=${targetUserId}&groupName=papit&userSearch=target@example.org`,
       });
       expect(removeRes.status).toBe(302);
-      expect(removeRes.headers.get('location')).toContain('admin_notice=Removed%20from%20group%20papit');
+      expect(removeRes.headers.get('location')).toContain(
+        'admin_notice=Removed%20from%20group%20papit',
+      );
     });
 
     it('forbids non-admin users from group operations', async () => {

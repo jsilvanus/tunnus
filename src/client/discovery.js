@@ -8,6 +8,11 @@
  */
 
 /**
+ * Error carrying optional HTTP status and API error code.
+ * @typedef {Error & { status?: number, code?: string }} HttpError
+ */
+
+/**
  * @typedef {Object} DiscoveryServiceInput
  * @property {string} id Unique service ID (e.g. 'sissi-signage')
  * @property {string} name Human-readable service name
@@ -73,12 +78,7 @@ export function normalizeLocalPortUrl(value) {
   try {
     const url = new URL(str);
     const host = url.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '[::1]' ||
-      host === '::1'
-    ) {
+    if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1') {
       url.hostname = 'host.docker.internal';
       url.protocol = 'http:';
       let formatted = url.toString();
@@ -124,6 +124,7 @@ function normalizeService(input, defaultClientId) {
     throw new TypeError('service.endpoint_url is required');
   }
 
+  /** @type {ServiceAuthInput} */
   const auth = input.auth ? { ...input.auth } : { type: 'none' };
   if (auth.type === 'oidc' && !auth.client_id) {
     auth.client_id = defaultClientId;
@@ -147,10 +148,11 @@ function normalizeService(input, defaultClientId) {
  * @param {DiscoveryClientOptions} options
  */
 export function createDiscoveryClient(options) {
-  const tunnusUrl = (options.tunnusUrl || options.url || 'https://tunnus.riihimaenseurakunta.fi').replace(
-    /\/+$/,
-    '',
-  );
+  const tunnusUrl = (
+    options.tunnusUrl ||
+    options.url ||
+    'https://tunnus.riihimaenseurakunta.fi'
+  ).replace(/\/+$/, '');
   const clientId = options.clientId;
   const clientSecret = options.clientSecret;
 
@@ -170,10 +172,13 @@ export function createDiscoveryClient(options) {
   const serviceEndpoint = `${tunnusUrl}/api/v1/discovery/services/${encodeURIComponent(service.id)}`;
   const heartbeatEndpoint = `${serviceEndpoint}/heartbeat`;
 
+  /** @type {ReturnType<typeof setInterval> | null} */
   let heartbeatTimer = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let retryTimer = null;
   let running = false;
   let registered = false;
+  /** @type {Date | null} */
   let lastHeartbeat = null;
   let signalHandlersInstalled = false;
 
@@ -221,6 +226,7 @@ export function createDiscoveryClient(options) {
       } catch {
         errorJson = { error: 'http_error', message: errText };
       }
+      /** @type {HttpError} */
       const err = new Error(
         `Failed to register service '${service.id}' (${res.status}): ${errorJson.message || errText}`,
       );
@@ -247,6 +253,7 @@ export function createDiscoveryClient(options) {
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
+      /** @type {HttpError} */
       const err = new Error(`Heartbeat failed for '${service.id}' (${res.status}): ${errText}`);
       err.status = res.status;
       throw err;
@@ -270,7 +277,8 @@ export function createDiscoveryClient(options) {
       });
       registered = false;
       return res.status === 204 || res.status === 200 || res.status === 404;
-    } catch (err) {
+    } catch (rawErr) {
+      const err = /** @type {HttpError} */ (rawErr);
       logger.warn?.(`[discovery] Failed to deregister service '${service.id}': ${err.message}`);
       return false;
     }
@@ -316,6 +324,7 @@ export function createDiscoveryClient(options) {
    * @param {{ defaultVenue?: string, andRegister?: boolean }} [options]
    */
   async function setRelayedVenues(venuesMap, { defaultVenue, andRegister = true } = {}) {
+    /** @type {Record<string, any>} */
     const meta = {
       relayed_systems: Object.keys(venuesMap || {}),
       venues: venuesMap,
@@ -342,7 +351,8 @@ export function createDiscoveryClient(options) {
       try {
         await heartbeat();
         logger.debug?.(`[discovery] Heartbeat sent for '${service.id}'`);
-      } catch (err) {
+      } catch (rawErr) {
+        const err = /** @type {HttpError} */ (rawErr);
         logger.warn?.(`[discovery] Heartbeat failed for '${service.id}': ${err.message}`);
         // If 404, the service may have been cleaned up or server restarted; re-register
         if (err.status === 404) {
@@ -378,10 +388,13 @@ export function createDiscoveryClient(options) {
         currentRetryDelay = retryIntervalMs;
         startHeartbeatLoop();
         logger.info?.(`[discovery] Service '${service.id}' successfully registered with Tunnus`);
-      } catch (err) {
+      } catch (rawErr) {
+        const err = /** @type {HttpError} */ (rawErr);
         // Fatal client authentication errors do not retry endlessly at high frequency
         if (err.status === 401 || err.status === 403) {
-          logger.error?.(`[discovery] Fatal authentication error registering '${service.id}': ${err.message}`);
+          logger.error?.(
+            `[discovery] Fatal authentication error registering '${service.id}': ${err.message}`,
+          );
           return;
         }
         currentRetryDelay = Math.min(currentRetryDelay * 1.5, maxRetryIntervalMs);
@@ -445,8 +458,11 @@ export function createDiscoveryClient(options) {
     try {
       await register();
       startHeartbeatLoop();
-      logger.info?.(`[discovery] Service '${service.id}' registered with Tunnus catalog (${tunnusUrl})`);
-    } catch (err) {
+      logger.info?.(
+        `[discovery] Service '${service.id}' registered with Tunnus catalog (${tunnusUrl})`,
+      );
+    } catch (rawErr) {
+      const err = /** @type {HttpError} */ (rawErr);
       if (err.status === 401 || err.status === 403) {
         throw err;
       }

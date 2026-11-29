@@ -278,6 +278,34 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
 }
 
 /**
+ * @typedef {{ id: string, pseudonym: string, is_preferred?: boolean }} McpPseudonym
+ */
+
+/**
+ * @typedef {{ id?: string, handle: string, expires_at: string, revoked_at?: string | null, auth_kind?: string, auth_client_key?: string }} McpRef
+ */
+
+/**
+ * @typedef {{
+ *   subject_id: string,
+ *   label?: string,
+ *   display_name?: string | null,
+ *   email?: string | null,
+ *   tunnus_user_id?: string | null,
+ *   pseudonyms?: McpPseudonym[],
+ *   refs?: McpRef[],
+ * }} McpSubject
+ */
+
+/**
+ * @typedef {{ id: string, email: string, display_name?: string | null }} DirectoryUser
+ */
+
+/**
+ * @typedef {{ auth_kind: string, auth_client_key: string, label: string, identity_mode?: string }} McpClientOption
+ */
+
+/**
  * @param {Ctx} ctx
  * @param {{
  *   basePath: string,
@@ -299,6 +327,7 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
  *     scopes: string[],
  *     resources?: string[],
  *     isMcp?: boolean,
+ *     identityMode?: string,
  *   }>,
  *   appNotice?: string,
  *   mcp?: {
@@ -306,6 +335,20 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
  *     remainingMinutes: number,
  *     listLocked: boolean,
  *     commitList: any[],
+ *     notice?: string,
+ *     error?: string,
+ *   } | null,
+ *   mcpIdentities?: {
+ *     subjects: McpSubject[],
+ *     clients: McpClientOption[],
+ *     users: DirectoryUser[],
+ *   } | null,
+ *   adminUsers?: {
+ *     users: DirectoryUser[],
+ *     selectedUser: DirectoryUser | null,
+ *     selectedGroups: Array<{ name: string }>,
+ *     allGroups: Array<{ name: string }>,
+ *     userSearch?: string,
  *     notice?: string,
  *     error?: string,
  *   } | null,
@@ -1109,7 +1152,7 @@ body{max-width:64rem}
 /**
  * Owner-facing MCP identity directory and temporary reference management.
  * @param {Ctx} ctx
- * @param {{ basePath: string, csrf: string, subjects: any[], users: any[], clients: any[], notice?: string, error?: string }} p
+ * @param {{ basePath: string, csrf: string, subjects: McpSubject[], users: DirectoryUser[], clients: McpClientOption[], notice?: string, error?: string }} p
  */
 export function mcpIdentityPage(ctx, p) {
   const userOptions = p.users

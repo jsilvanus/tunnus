@@ -10,11 +10,13 @@ import {
   sendPushNotification,
 } from '../push.js';
 
+/** @param {string} value */
 const sha256 = (value) => createHash('sha256').update(value, 'utf8').digest();
 
 /**
  * Validate subscription payload from client.
  * @param {any} body
+ * @returns {{ ok: true } | { ok: false, message: string }}
  */
 export function validateSubscriptionBody(body) {
   if (!body || typeof body !== 'object') {
@@ -64,6 +66,10 @@ export function createPushRouter({
   /** @type {Map<string, number[]>} */
   const failures = new Map();
 
+  /**
+   * @param {string} key
+   * @param {number} now
+   */
   function recent(key, now) {
     const kept = (failures.get(key) ?? []).filter((t) => now - t < windowMs);
     if (kept.length) failures.set(key, kept);
@@ -71,6 +77,11 @@ export function createPushRouter({
     return kept;
   }
 
+  /**
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   * @param {() => void} next
+   */
   const jsonBody = (req, res, next) => {
     parseJson(req, res, (err) => {
       if (err) return void sendError(res, 400, 'invalid_request', 'Invalid JSON body');
@@ -130,6 +141,10 @@ export function createPushRouter({
   });
 
   // 4. POST /api/push/send (relay send for applications)
+  /**
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   */
   const handleRelaySend = async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (expected === null) {
@@ -139,6 +154,7 @@ export function createPushRouter({
     const ip = req.ip ?? null;
     const key = ip ?? 'unknown';
 
+    /** @param {string} reason */
     const failAuth = async (reason) => {
       const now = Date.now();
       if (recent(key, now).length > failureLimit) {
@@ -172,7 +188,7 @@ export function createPushRouter({
         // Direct endpoint send
         const { rows } = await pool.query(
           'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE endpoint = $1',
-          [endpoint]
+          [endpoint],
         );
         targets = rows;
       } else if (userId) {

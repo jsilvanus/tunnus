@@ -5,11 +5,16 @@ import { once } from 'node:events';
 import { createDiscoveryRouter } from '../src/web/discovery.js';
 import { deriveSubkey, encryptWithKey } from '../src/oidc/keys.js';
 
+/**
+ * @param {any} app
+ * @param {string} path
+ * @param {{ method?: string, headers?: Record<string, string>, body?: any }} [options]
+ */
 async function request(app, path, { method = 'GET', headers = {}, body } = {}) {
   const server = http.createServer(app).listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
-    const { port } = server.address();
+    const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
     const reqHeaders = { ...headers };
     let reqBody;
     if (body !== undefined) {
@@ -42,6 +47,7 @@ describe('Discovery Client Self-Registration API', () => {
   const clientASecret = 'secret_A_123456';
   const clientBSecret = 'secret_B_654321';
 
+  /** @type {Record<string, any>} */
   const mockClients = {
     'client-sissi': {
       client_id: 'client-sissi',
@@ -72,8 +78,13 @@ describe('Discovery Client Self-Registration API', () => {
   /** @type {Map<string, any>} */
   const servicesStore = new Map();
 
+  /** @returns {any} */
   function createMockPool() {
     return {
+      /**
+       * @param {string} sql
+       * @param {any[]} [params]
+       */
       async query(sql, params = []) {
         // oidc_clients query
         if (sql.includes('FROM oidc_clients WHERE client_id = $1')) {
@@ -107,7 +118,18 @@ describe('Discovery Client Self-Registration API', () => {
 
         // discovery_services insert / update
         if (sql.includes('INSERT INTO discovery_services')) {
-          const [id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, owner_client_id] = params;
+          const [
+            id,
+            name,
+            type,
+            venue,
+            endpoint_url,
+            auth,
+            capabilities,
+            metadata,
+            disabled,
+            owner_client_id,
+          ] = params;
           const existed = servicesStore.has(id);
           const now = new Date();
           const record = {
@@ -147,6 +169,10 @@ describe('Discovery Client Self-Registration API', () => {
     };
   }
 
+  /**
+   * @param {string} id
+   * @param {string} secret
+   */
   function basicAuth(id, secret) {
     return 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64');
   }
@@ -286,26 +312,18 @@ describe('Discovery Client Self-Registration API', () => {
     app.use(createDiscoveryRouter({ pool: createMockPool(), keyEncryptionSecret }));
 
     // Non-owner heartbeat attempt
-    const foreignRes = await request(
-      app,
-      '/api/v1/discovery/services/sissi-signage/heartbeat',
-      {
-        method: 'POST',
-        headers: { Authorization: basicAuth('client-piprogram', clientBSecret) },
-      },
-    );
+    const foreignRes = await request(app, '/api/v1/discovery/services/sissi-signage/heartbeat', {
+      method: 'POST',
+      headers: { Authorization: basicAuth('client-piprogram', clientBSecret) },
+    });
     expect(foreignRes.status).toBe(403);
     expect(foreignRes.body.error).toBe('forbidden');
 
     // Owner heartbeat
-    const ownerRes = await request(
-      app,
-      '/api/v1/discovery/services/sissi-signage/heartbeat',
-      {
-        method: 'POST',
-        headers: { Authorization: basicAuth('client-sissi', clientASecret) },
-      },
-    );
+    const ownerRes = await request(app, '/api/v1/discovery/services/sissi-signage/heartbeat', {
+      method: 'POST',
+      headers: { Authorization: basicAuth('client-sissi', clientASecret) },
+    });
     expect(ownerRes.status).toBe(200);
     expect(ownerRes.body.ok).toBe(true);
     expect(ownerRes.body.updated_at).toBeDefined();

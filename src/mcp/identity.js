@@ -405,6 +405,13 @@ export async function deleteMcpPseudonym(pool, { ownerUserId, pseudonymId }) {
   return Boolean(rowCount);
 }
 
+/**
+ * @param {any} value
+ * @param {any} schema
+ * @param {(value: string, options?: { allowUnlinked?: boolean }) => Promise<any>} convert
+ * @param {'input' | 'output'} direction
+ * @returns {Promise<any>}
+ */
 export async function mapIdentitySchema(value, schema, convert, direction) {
   if (value === null || value === undefined || !schema) return value;
   if (direction === 'input' && Boolean(schema['x-tunnus-user-reference'])) {
@@ -453,6 +460,12 @@ export async function mapIdentitySchema(value, schema, convert, direction) {
   return out;
 }
 
+/**
+ * @param {any} op
+ * @param {Record<string, any>} params
+ * @param {any} body
+ * @param {(value: string, options?: { allowUnlinked?: boolean }) => Promise<any>} resolve
+ */
 export async function mapOperationInput(op, params, body, resolve) {
   const mapped = { ...params };
   const allParams = op.parameters ?? [...(op.pathParams ?? []), ...(op.queryParams ?? [])];
@@ -468,6 +481,11 @@ export async function mapOperationInput(op, params, body, resolve) {
   };
 }
 
+/**
+ * @param {any} schema
+ * @param {string} [path]
+ * @returns {void}
+ */
 export function assertIdentityAnnotations(schema, path = '') {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return;
   const record =
@@ -496,6 +514,12 @@ export function assertIdentityAnnotations(schema, path = '') {
   }
 }
 
+/**
+ * @param {any} op
+ * @param {any} body
+ * @param {(value: string) => Promise<any>} represent
+ * @returns {Promise<any>}
+ */
 export async function projectOperationOutput(op, body, represent) {
   const schema =
     op?.responseSchema ??

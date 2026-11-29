@@ -13,7 +13,7 @@ import { sendError } from './errors.js';
  *   pool: import('pg').Pool,
  *   failureLimit?: number,
  *   windowMs?: number,
- *   verifyOAuthToken?: (token: string) => Promise<{ ok: true, sub: string } | { ok: false, reason: string }>,
+ *   verifyOAuthToken?: (token: string) => Promise<{ ok: true, sub: string, claims?: Record<string, any> } | { ok: false, reason: string }>,
  * }} deps
  * @returns {import('express').RequestHandler}
  */

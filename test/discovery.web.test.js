@@ -4,11 +4,16 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { createDiscoveryRouter } from '../src/web/discovery.js';
 
+/**
+ * @param {any} app
+ * @param {string} path
+ * @param {Record<string, string>} [headers]
+ */
 async function request(app, path, headers = {}) {
   const server = http.createServer(app).listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
-    const { port } = server.address();
+    const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
     const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers });
     const text = await res.text();
     let body;
@@ -56,8 +61,13 @@ describe('Discovery Web Router', () => {
     },
   ];
 
+  /** @returns {any} */
   function createMockPool() {
     return {
+      /**
+       * @param {string} sql
+       * @param {any[]} [params]
+       */
       async query(sql, params = []) {
         let rows = [...sampleRows];
         if (sql.includes('type = $')) {
@@ -78,7 +88,9 @@ describe('Discovery Web Router', () => {
     expect(res.headers.get('etag')).toBeDefined();
     expect(res.body.services).toHaveLength(2);
     expect(res.body.services[0].id).toBe('keskuskirkko-piprogram');
-    expect(res.body.services[0].url).toBe('https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/program');
+    expect(res.body.services[0].url).toBe(
+      'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/program',
+    );
   });
 
   it('GET /api/v1/discovery/:type filters by service type', async () => {
@@ -99,7 +111,9 @@ describe('Discovery Web Router', () => {
     const etag = first.headers.get('etag');
     expect(etag).toBeDefined();
 
-    const second = await request(app, '/api/v1/discovery', { 'If-None-Match': etag });
+    const second = await request(app, '/api/v1/discovery', {
+      'If-None-Match': /** @type {string} */ (etag),
+    });
     expect(second.status).toBe(304);
   });
 });

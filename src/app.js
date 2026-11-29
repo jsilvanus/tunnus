@@ -158,14 +158,14 @@ export async function createApp({ config, pool, mailer }, options = {}) {
       pool,
       token: config.mailRelayToken,
       vapidPublicKey: config.vapid?.publicKey || '',
-    })
+    }),
   );
 
   router.use(
     createWebhookRouter({
       pool,
       token: config.mailRelayToken,
-    })
+    }),
   );
 
   if (config.mcp?.enabled && verifyOAuthToken) {
@@ -191,7 +191,11 @@ export async function createApp({ config, pool, mailer }, options = {}) {
         resolveTokenUser: async (token) => {
           const found = await findActiveToken(pool, token);
           if (!found.ok) return { ok: false, reason: found.reason };
-          return { ok: true, user: found.user, token: found.token };
+          return {
+            ok: true,
+            user: found.user,
+            token: /** @type {{ id: string, label?: string }} */ (found.token),
+          };
         },
         oauth: {
           resourceUrl: config.mcp.resourceUrl,

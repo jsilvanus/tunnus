@@ -20,6 +20,20 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret }) {
   const router = express.Router();
   const parseJson = express.json({ limit: '100kb' });
 
+  /**
+   * Request after requireClientAuth has authenticated the OIDC client.
+   * @typedef {import('express').Request & { client: { clientId: string } }} ClientRequest
+   */
+
+  /**
+   * Adapts a handler that runs behind requireClientAuth to the Express RequestHandler type.
+   * @param {(req: ClientRequest, res: import('express').Response, next: import('express').NextFunction) => Promise<unknown>} handler
+   * @returns {import('express').RequestHandler}
+   */
+  const afterClientAuth = (handler) =>
+    /** @type {import('express').RequestHandler} */ (/** @type {unknown} */ (handler));
+
+  /** @type {import('express').RequestHandler} */
   const requireClientAuth = async (req, res, next) => {
     if (!keyEncryptionSecret) {
       return res.status(500).json({
@@ -54,18 +68,19 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret }) {
       });
     }
 
-    req.client = result.client;
+    /** @type {ClientRequest} */ (req).client = result.client;
     next();
   };
 
+  /** @type {import('express').RequestHandler} */
   const handleDiscovery = async (req, res, next) => {
     try {
       const type =
         typeof req.params.type === 'string'
           ? req.params.type
           : typeof req.query.type === 'string'
-          ? req.query.type
-          : undefined;
+            ? req.query.type
+            : undefined;
       const venue = typeof req.query.venue === 'string' ? req.query.venue : undefined;
       const capability =
         typeof req.query.capability === 'string' ? req.query.capability : undefined;
@@ -86,13 +101,14 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret }) {
     }
   };
 
+  /** @type {import('express').RequestHandler} */
   const handleGetService = async (req, res, next) => {
     try {
-      const service = await getService(pool, req.params.serviceId);
+      const service = await getService(pool, String(req.params.serviceId));
       if (!service || service.disabled) {
         return res.status(404).json({
           error: 'not_found',
-          message: `Service '${req.params.serviceId}' not found`,
+          message: `Service '${String(req.params.serviceId)}' not found`,
         });
       }
       res.json(service);
@@ -107,9 +123,10 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret }) {
     }
   };
 
+  /** @type {(req: ClientRequest, res: import('express').Response, next: import('express').NextFunction) => Promise<unknown>} */
   const handlePutService = async (req, res, next) => {
     try {
-      const serviceId = req.params.serviceId;
+      const serviceId = String(req.params.serviceId);
       const body = req.body || {};
       const { service, created } = await putClientService(pool, serviceId, body, {
         clientId: req.client.clientId,
@@ -127,9 +144,10 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret }) {
     }
   };
 
+  /** @type {(req: ClientRequest, res: import('express').Response, next: import('express').NextFunction) => Promise<unknown>} */
   const handleDeleteService = async (req, res, next) => {
     try {
-      const serviceId = req.params.serviceId;
+      const serviceId = String(req.params.serviceId);
       const deleted = await deleteClientService(pool, serviceId, {
         clientId: req.client.clientId,
       });
@@ -152,9 +170,10 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret }) {
     }
   };
 
+  /** @type {(req: ClientRequest, res: import('express').Response, next: import('express').NextFunction) => Promise<unknown>} */
   const handleHeartbeat = async (req, res, next) => {
     try {
-      const serviceId = req.params.serviceId;
+      const serviceId = String(req.params.serviceId);
       const service = await touchServiceHeartbeat(pool, serviceId, {
         clientId: req.client.clientId,
       });
@@ -179,12 +198,38 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret }) {
   router.get('/discovery/services/:serviceId', handleGetService);
 
   // Authenticated OIDC client self-registration endpoints
-  router.put('/api/v1/discovery/services/:serviceId', parseJson, requireClientAuth, handlePutService);
-  router.delete('/api/v1/discovery/services/:serviceId', requireClientAuth, handleDeleteService);
-  router.post('/api/v1/discovery/services/:serviceId/heartbeat', requireClientAuth, handleHeartbeat);
-  router.put('/discovery/services/:serviceId', parseJson, requireClientAuth, handlePutService);
-  router.delete('/discovery/services/:serviceId', requireClientAuth, handleDeleteService);
-  router.post('/discovery/services/:serviceId/heartbeat', requireClientAuth, handleHeartbeat);
+  router.put(
+    '/api/v1/discovery/services/:serviceId',
+    parseJson,
+    requireClientAuth,
+    afterClientAuth(handlePutService),
+  );
+  router.delete(
+    '/api/v1/discovery/services/:serviceId',
+    requireClientAuth,
+    afterClientAuth(handleDeleteService),
+  );
+  router.post(
+    '/api/v1/discovery/services/:serviceId/heartbeat',
+    requireClientAuth,
+    afterClientAuth(handleHeartbeat),
+  );
+  router.put(
+    '/discovery/services/:serviceId',
+    parseJson,
+    requireClientAuth,
+    afterClientAuth(handlePutService),
+  );
+  router.delete(
+    '/discovery/services/:serviceId',
+    requireClientAuth,
+    afterClientAuth(handleDeleteService),
+  );
+  router.post(
+    '/discovery/services/:serviceId/heartbeat',
+    requireClientAuth,
+    afterClientAuth(handleHeartbeat),
+  );
 
   return router;
 }

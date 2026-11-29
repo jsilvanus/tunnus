@@ -3,6 +3,7 @@ import { resolveMcpSubjectReference, resolveMcpUserReference } from '../src/mcp/
 import { handlers as userHandlers } from '../src/admin/handlers/users.js';
 
 describe('resolveMcpSubjectReference and resolveMcpUserReference', () => {
+  /** @type {any} */
   const scope = {
     ownerUserId: '11111111-1111-4111-8111-111111111111',
     authKind: 'oauth',
@@ -10,8 +11,9 @@ describe('resolveMcpSubjectReference and resolveMcpUserReference', () => {
   };
 
   it('resolves an unlinked subject with resolveMcpSubjectReference but rejects with resolveMcpUserReference', async () => {
+    /** @type {any} */
     const mockPool = {
-      async query(sql) {
+      async query(/** @type {string} */ sql) {
         if (sql.includes('FROM mcp_pseudonyms p')) {
           return {
             rows: [
@@ -41,8 +43,9 @@ describe('resolveMcpSubjectReference and resolveMcpUserReference', () => {
   });
 
   it('resolves linked subjects for both', async () => {
+    /** @type {any} */
     const mockPool = {
-      async query(sql) {
+      async query(/** @type {string} */ sql) {
         if (sql.includes('FROM mcp_pseudonyms p')) {
           return {
             rows: [
@@ -69,6 +72,7 @@ describe('resolveMcpSubjectReference and resolveMcpUserReference', () => {
 
 describe('createUser handler with ref', () => {
   const adminId = '11111111-1111-4111-8111-111111111111';
+  /** @type {any} */
   const scope = {
     ownerUserId: adminId,
     authKind: 'oauth',
@@ -76,10 +80,12 @@ describe('createUser handler with ref', () => {
   };
 
   it('creates user from ref, deriving email and name from label, and links subject', async () => {
+    /** @type {any} */
     let insertedUser = null;
     let linkedSubject = null;
+    /** @type {any} */
     const client = {
-      async query(sql, params) {
+      async query(/** @type {string} */ sql, /** @type {any} */ params) {
         if (sql.includes('INSERT INTO users')) {
           insertedUser = { id: 'new-user-123', email: params[0], display_name: params[1] };
           return { rows: [insertedUser] };
@@ -92,6 +98,7 @@ describe('createUser handler with ref', () => {
       },
     };
 
+    /** @type {any} */
     const pool = {
       async connect() {
         return {
@@ -99,7 +106,7 @@ describe('createUser handler with ref', () => {
           release: () => {},
         };
       },
-      async query(sql) {
+      async query(/** @type {string} */ sql) {
         if (sql.includes('FROM mcp_pseudonyms p')) {
           return {
             rows: [
@@ -134,6 +141,7 @@ describe('createUser handler with ref', () => {
       },
     };
 
+    /** @type {any} */
     const ctx = {
       pool,
       config: { defaultGroups: ['user'] },
@@ -145,7 +153,7 @@ describe('createUser handler with ref', () => {
       },
     };
 
-    const res = await userHandlers.createUser(ctx);
+    const res = /** @type {any} */ (await userHandlers.createUser(ctx));
     expect(res.status).toBe(201);
     expect(res.body.email).toBe('kerttu@riihimaenseurakunta.fi');
     expect(res.body.display_name).toBe('Kerttu Kanttori');
@@ -162,9 +170,11 @@ describe('createUser handler with ref', () => {
   });
 
   it('accepts ref passed in email field as fallback', async () => {
+    /** @type {any} */
     let insertedUser = null;
+    /** @type {any} */
     const client = {
-      async query(sql, params) {
+      async query(/** @type {string} */ sql, /** @type {any} */ params) {
         if (sql.includes('INSERT INTO users')) {
           insertedUser = { id: 'new-user-456', email: params[0], display_name: params[1] };
           return { rows: [insertedUser] };
@@ -176,6 +186,7 @@ describe('createUser handler with ref', () => {
       },
     };
 
+    /** @type {any} */
     const pool = {
       async connect() {
         return {
@@ -183,7 +194,7 @@ describe('createUser handler with ref', () => {
           release: () => {},
         };
       },
-      async query(sql) {
+      async query(/** @type {string} */ sql) {
         if (sql.includes('FROM mcp_pseudonyms p')) {
           return {
             rows: [
@@ -215,6 +226,7 @@ describe('createUser handler with ref', () => {
       },
     };
 
+    /** @type {any} */
     const ctx = {
       pool,
       config: { defaultGroups: ['user'] },
@@ -226,14 +238,15 @@ describe('createUser handler with ref', () => {
       },
     };
 
-    const res = await userHandlers.createUser(ctx);
+    const res = /** @type {any} */ (await userHandlers.createUser(ctx));
     expect(res.status).toBe(201);
     expect(insertedUser.email).toBe('pekka@example.org');
   });
 
   it('rejects createUser if the identity is already linked to a user', async () => {
+    /** @type {any} */
     const pool = {
-      async query(sql) {
+      async query(/** @type {string} */ sql) {
         if (sql.includes('FROM mcp_pseudonyms p')) {
           return {
             rows: [
@@ -250,6 +263,7 @@ describe('createUser handler with ref', () => {
       },
     };
 
+    /** @type {any} */
     const ctx = {
       pool,
       config: { defaultGroups: ['user'] },
@@ -267,8 +281,9 @@ describe('createUser handler with ref', () => {
   });
 
   it('rejects createUser if no email and reference label has no email', async () => {
+    /** @type {any} */
     const pool = {
-      async query(sql) {
+      async query(/** @type {string} */ sql) {
         if (sql.includes('FROM mcp_pseudonyms p')) {
           return {
             rows: [
@@ -285,6 +300,7 @@ describe('createUser handler with ref', () => {
       },
     };
 
+    /** @type {any} */
     const ctx = {
       pool,
       config: { defaultGroups: ['user'] },
