@@ -79,14 +79,20 @@ describe('readIncomingHops', () => {
 describe('createDiscoveryFederation.merge', () => {
   const local = {
     updated_at: '2026-11-29T08:00:00Z',
-    services: [{ id: 'local-one', name: 'Local', type: 'piprogram', venue: 'kappeli', capabilities: [] }],
+    services: [
+      { id: 'local-one', name: 'Local', type: 'piprogram', venue: 'kappeli', capabilities: [] },
+    ],
   };
 
   it('adds upstream services tagged with their source and strips private fields', async () => {
     const fetchImpl = fakeFetch({
       'https://up.example.org': remoteCatalog([service('remote-one')]),
     });
-    const fed = createDiscoveryFederation({ upstreams: ['https://up.example.org'], fetchImpl, logger: silentLogger });
+    const fed = createDiscoveryFederation({
+      upstreams: ['https://up.example.org'],
+      fetchImpl,
+      logger: silentLogger,
+    });
 
     const merged = await fed.merge(local, { incomingHops: 0 });
 
@@ -101,7 +107,11 @@ describe('createDiscoveryFederation.merge', () => {
     const fetchImpl = fakeFetch({
       'https://up.example.org': remoteCatalog([service('local-one', { name: 'Remote copy' })]),
     });
-    const fed = createDiscoveryFederation({ upstreams: ['https://up.example.org'], fetchImpl, logger: silentLogger });
+    const fed = createDiscoveryFederation({
+      upstreams: ['https://up.example.org'],
+      fetchImpl,
+      logger: silentLogger,
+    });
 
     const merged = await fed.merge(local, { incomingHops: 0 });
 
@@ -113,12 +123,24 @@ describe('createDiscoveryFederation.merge', () => {
     const fetchImpl = fakeFetch({
       'https://up.example.org': remoteCatalog([
         service('keep', { venue: 'kappeli', type: 'signage', capabilities: ['screen_push'] }),
-        service('wrong-venue', { venue: 'keskuskirkko', type: 'signage', capabilities: ['screen_push'] }),
-        service('wrong-type', { venue: 'kappeli', type: 'piprogram', capabilities: ['screen_push'] }),
+        service('wrong-venue', {
+          venue: 'keskuskirkko',
+          type: 'signage',
+          capabilities: ['screen_push'],
+        }),
+        service('wrong-type', {
+          venue: 'kappeli',
+          type: 'piprogram',
+          capabilities: ['screen_push'],
+        }),
         service('wrong-cap', { venue: 'kappeli', type: 'signage', capabilities: ['slides'] }),
       ]),
     });
-    const fed = createDiscoveryFederation({ upstreams: ['https://up.example.org'], fetchImpl, logger: silentLogger });
+    const fed = createDiscoveryFederation({
+      upstreams: ['https://up.example.org'],
+      fetchImpl,
+      logger: silentLogger,
+    });
 
     const merged = await fed.merge(local, {
       incomingHops: 0,
@@ -131,7 +153,9 @@ describe('createDiscoveryFederation.merge', () => {
   });
 
   it('does not federate once the hop limit is reached', async () => {
-    const fetchImpl = fakeFetch({ 'https://up.example.org': remoteCatalog([service('remote-one')]) });
+    const fetchImpl = fakeFetch({
+      'https://up.example.org': remoteCatalog([service('remote-one')]),
+    });
     const fed = createDiscoveryFederation({
       upstreams: ['https://up.example.org'],
       fetchImpl,
@@ -162,7 +186,9 @@ describe('createDiscoveryFederation.merge', () => {
 
   it('caches upstream results within the TTL', async () => {
     let clock = 1_000;
-    const fetchImpl = fakeFetch({ 'https://up.example.org': remoteCatalog([service('remote-one')]) });
+    const fetchImpl = fakeFetch({
+      'https://up.example.org': remoteCatalog([service('remote-one')]),
+    });
     const fed = createDiscoveryFederation({
       upstreams: ['https://up.example.org'],
       fetchImpl,
@@ -204,7 +230,11 @@ describe('createDiscoveryFederation.merge', () => {
 
   it('ignores a malformed upstream catalog', async () => {
     const fetchImpl = fakeFetch({ 'https://up.example.org': { nope: true } });
-    const fed = createDiscoveryFederation({ upstreams: ['https://up.example.org'], fetchImpl, logger: silentLogger });
+    const fed = createDiscoveryFederation({
+      upstreams: ['https://up.example.org'],
+      fetchImpl,
+      logger: silentLogger,
+    });
 
     const merged = await fed.merge(local, { incomingHops: 0 });
 
@@ -229,7 +259,11 @@ describe('discovery router with federation', () => {
       max_updated_at: new Date('2026-11-20T10:00:00Z'),
     },
   ];
-  const pool = { async query() { return { rows: [...sampleRows] }; } };
+  const pool = {
+    async query() {
+      return { rows: [...sampleRows] };
+    },
+  };
 
   async function request(app, path, headers = {}) {
     const server = http.createServer(app).listen(0, '127.0.0.1');
@@ -237,7 +271,11 @@ describe('discovery router with federation', () => {
     try {
       const { port } = server.address();
       const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers });
-      return { status: res.status, headers: res.headers, body: await res.json().catch(() => undefined) };
+      return {
+        status: res.status,
+        headers: res.headers,
+        body: await res.json().catch(() => undefined),
+      };
     } finally {
       server.closeAllConnections();
       server.close();
@@ -245,7 +283,9 @@ describe('discovery router with federation', () => {
   }
 
   it('includes federated services in the public catalog and changes the ETag with them', async () => {
-    const fetchImpl = fakeFetch({ 'https://up.example.org': remoteCatalog([service('remote-one')]) });
+    const fetchImpl = fakeFetch({
+      'https://up.example.org': remoteCatalog([service('remote-one')]),
+    });
     const federation = createDiscoveryFederation({
       upstreams: ['https://up.example.org'],
       fetchImpl,

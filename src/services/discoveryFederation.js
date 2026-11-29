@@ -136,7 +136,10 @@ export function createDiscoveryFederation({
       cache.set(base, { services, fetchedAt: now() });
       return services;
     } catch (err) {
-      logger.warn({ upstream: base, err: String(err?.message ?? err) }, 'discovery federation fetch failed');
+      logger.warn(
+        { upstream: base, err: String(err?.message ?? err) },
+        'discovery federation fetch failed',
+      );
       return cached ? cached.services : [];
     }
   }
