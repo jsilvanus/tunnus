@@ -1,4 +1,5 @@
 import express from 'express';
+import { createHash } from 'node:crypto';
 import {
   getDiscoveryCatalog,
   getService,
@@ -8,15 +9,21 @@ import {
 } from '../services/store.js';
 import { parseClientCredentials, authenticateOidcClient } from '../services/clientAuth.js';
 import { ServiceError } from '../services/validate.js';
+import { readIncomingHops } from '../services/discoveryFederation.js';
 
 /**
  * Service Discovery Router.
  * Public catalog mounted at `/api/v1/discovery` and `/discovery`.
  * Client self-registration mounted at `/api/v1/discovery/services/:serviceId`.
+ * When `federation` is given, the public catalog also includes services from upstream Tunnus instances.
  *
- * @param {{ pool: import('pg').Pool, keyEncryptionSecret?: string }} deps
+ * @param {{
+ *   pool: import('pg').Pool,
+ *   keyEncryptionSecret?: string,
+ *   federation?: { merge: (catalog: any, query: { incomingHops: number, type?: string, venue?: string, capability?: string }) => Promise<any> } | null,
+ * }} deps
  */
-export function createDiscoveryRouter({ pool, keyEncryptionSecret }) {
+export function createDiscoveryRouter({ pool, keyEncryptionSecret, federation = null }) {
   const router = express.Router();
   const parseJson = express.json({ limit: '100kb' });
 
@@ -70,9 +77,20 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret }) {
       const capability =
         typeof req.query.capability === 'string' ? req.query.capability : undefined;
 
-      const catalog = await getDiscoveryCatalog(pool, { type, venue, capability });
+      let catalog = await getDiscoveryCatalog(pool, { type, venue, capability });
+      if (federation) {
+        catalog = await federation.merge(catalog, {
+          incomingHops: readIncomingHops(req.headers),
+          type,
+          venue,
+          capability,
+        });
+      }
 
-      const etag = `W/"${Buffer.from(catalog.updated_at).toString('base64url')}"`;
+      // Federated content can change without the local updated_at changing, so hash the body then.
+      const etag = federation
+        ? `W/"${createHash('sha256').update(JSON.stringify(catalog)).digest('base64url').slice(0, 32)}"`
+        : `W/"${Buffer.from(catalog.updated_at).toString('base64url')}"`;
       res.set('ETag', etag);
       res.set('Cache-Control', 'public, max-age=10, stale-while-revalidate=60');
 

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { findLocalLogoFile, findLocalFaviconFile } from './branding.js';
+import { parseDiscoveryUpstreams } from './services/discoveryFederation.js';
 
 /**
  * @param {NodeJS.ProcessEnv} env
@@ -228,6 +229,7 @@ export function loadConfig(env = process.env, io = {}) {
     databaseUrl: /** @type {string} */ (env.DATABASE_URL),
     port: int(env, 'PORT', 3000),
     keyEncryptionSecret: /** @type {string} */ (env.KEY_ENCRYPTION_SECRET),
+    discoveryUpstreams: parseDiscoveryUpstreams(parseList(env.DISCOVERY_UPSTREAMS)),
     cookieSecrets: parseList(env.COOKIE_SECRETS),
     trustProxy,
     clientsFile: env.CLIENTS_FILE ?? '',

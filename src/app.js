@@ -14,6 +14,7 @@ import { createApiClient } from './client/http.js';
 import { createHealthRouter, PACKAGE_VERSION } from './health.js';
 import { createPrivacyRouter } from './web/privacy.js';
 import { createDiscoveryRouter } from './web/discovery.js';
+import { createDiscoveryFederation } from './services/discoveryFederation.js';
 import { createMailRelayRouter } from './web/mailRelay.js';
 import { createPushRouter } from './web/pushRelay.js';
 import { createWebhookRouter } from './web/webhookRouter.js';
@@ -86,7 +87,20 @@ export async function createApp({ config, pool, mailer }, options = {}) {
   router.use(createHealthRouter({ pool, version: PACKAGE_VERSION }));
   router.use(metrics.router({ pool, token: config.metricsBearerToken }));
   router.use(createPrivacyRouter({ config }));
-  router.use(createDiscoveryRouter({ pool, keyEncryptionSecret: config.keyEncryptionSecret }));
+  const discoveryFederation =
+    config.discoveryUpstreams.length > 0
+      ? createDiscoveryFederation({
+          upstreams: config.discoveryUpstreams,
+          selfOrigin: new URL(config.issuer).origin,
+        })
+      : null;
+  router.use(
+    createDiscoveryRouter({
+      pool,
+      keyEncryptionSecret: config.keyEncryptionSecret,
+      federation: discoveryFederation,
+    }),
+  );
   router.use(createInteractionRouter({ config, pool, getProvider: () => holder.current, mailer }));
   router.get('/', (_req, res) => {
     res.redirect(302, `${config.basePath}/account`);
