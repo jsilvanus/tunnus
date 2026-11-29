@@ -1,7 +1,7 @@
-
 ## TODO: Future Work & Planned Capabilities
 
 ### 1. Centralized Phone Calls / Telephony Service (Voice)
+
 - **Goal:** Centralize outbound phone calls / automated voice notifications in Tunnus (alongside Email, SMS, Web Push, and Webhooks).
 - **Use Cases:**
   - Emergency alerts / critical parish notifications.

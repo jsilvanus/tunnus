@@ -46,7 +46,15 @@ describe('SERVICE_ID_PATTERN & validateServiceId', () => {
 
 describe('SERVICE_TYPE_PATTERN & VENUE_PATTERN', () => {
   it('matches valid types and venues', () => {
-    for (const val of ['piprogram', 'pigateway', 'signage', 'anno', 'parish-wide', 'keskuskirkko', 'kappeli_1']) {
+    for (const val of [
+      'piprogram',
+      'pigateway',
+      'signage',
+      'anno',
+      'parish-wide',
+      'keskuskirkko',
+      'kappeli_1',
+    ]) {
       expect(SERVICE_TYPE_PATTERN.test(val)).toBe(true);
       expect(VENUE_PATTERN.test(val)).toBe(true);
     }
@@ -95,7 +103,9 @@ describe('validateServiceAuth', () => {
   it('rejects invalid auth configs', () => {
     expect(() => validateServiceAuth('bad')).toThrowError(ServiceError);
     expect(() => validateServiceAuth({ type: 'unknown' })).toThrowError(ServiceError);
-    expect(() => validateServiceAuth({ type: 'oidc', scopes: 'not-array' })).toThrowError(ServiceError);
+    expect(() => validateServiceAuth({ type: 'oidc', scopes: 'not-array' })).toThrowError(
+      ServiceError,
+    );
     expect(() => validateServiceAuth({ type: 'oidc', client_id: 123 })).toThrowError(ServiceError);
   });
 });
@@ -135,7 +145,9 @@ describe('validateServiceInput', () => {
       url: 'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/program',
     };
     const validated = validateServiceInput(input);
-    expect(validated.endpoint_url).toBe('https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/program');
+    expect(validated.endpoint_url).toBe(
+      'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/program',
+    );
   });
 
   it('rejects missing required fields on create', () => {
@@ -152,8 +164,8 @@ describe('validateServiceInput', () => {
     expect(() =>
       validateServiceInput({ ...validService, endpoint_url: 'ftp://not-allowed.org' }),
     ).toThrowError(ServiceError);
-    expect(() =>
-      validateServiceInput({ ...validService, endpoint_url: 'not-a-url' }),
-    ).toThrowError(ServiceError);
+    expect(() => validateServiceInput({ ...validService, endpoint_url: 'not-a-url' })).toThrowError(
+      ServiceError,
+    );
   });
 });

@@ -29,7 +29,8 @@ export const handlers = {
    * @returns {Promise<HandlerResult>}
    */
   async listServices(ctx) {
-    const includeDisabled = ctx.query.include_disabled === true || ctx.query.include_disabled === 'true';
+    const includeDisabled =
+      ctx.query.include_disabled === true || ctx.query.include_disabled === 'true';
     const type = typeof ctx.query.type === 'string' ? ctx.query.type : undefined;
     const venue = typeof ctx.query.venue === 'string' ? ctx.query.venue : undefined;
 

@@ -32,7 +32,7 @@ paths:
       description: |
         Returns active services registered in the parish catalog.
         Clients can optionally filter by service `type`, `venue`, or requested `capability`.
-      security: []  # Public or optionally Bearer authenticated
+      security: [] # Public or optionally Bearer authenticated
       parameters:
         - name: type
           in: query
@@ -78,7 +78,7 @@ paths:
                         - id: sali-valkokangas-16-9
                           name: Pääsalin valkokangas (16:9)
                           category: slides
-                          aspect_ratio: "16:9"
+                          aspect_ratio: '16:9'
                           resolution: { width: 1920, height: 1080 }
                           formats: [png, jpeg]
                           multi_page: true
@@ -100,7 +100,7 @@ paths:
                         - id: keskuskirkko-aula-portrait
                           name: Keskuskirkon eteisaula (Pysty 9:16)
                           category: signage
-                          aspect_ratio: "9:16"
+                          aspect_ratio: '9:16'
                           resolution: { width: 1080, height: 1920 }
                           formats: [png, jpeg, mp4]
                           multi_page: false
@@ -747,7 +747,7 @@ components:
           example: slides
         aspect_ratio:
           type: string
-          example: "16:9"
+          example: '16:9'
         resolution:
           type: object
           required: [width, height]
