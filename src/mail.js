@@ -228,6 +228,9 @@ export function createConsoleTransport(logger) {
 /** Timeout for one call to the mail provider, in milliseconds. */
 export const MAIL_TIMEOUT_MS = 10_000;
 
+/** How long a Brevo template's existence check is cached, in milliseconds (one hour). */
+export const TEMPLATE_CACHE_TTL_MS = 60 * 60 * 1000;
+
 /**
  * Nodemailer options for the SMTP transport: the URL plus connect, greeting and socket timeouts,
  * so a hung server cannot hold a request open.
@@ -266,9 +269,15 @@ export function createSmtpTransport(smtpUrl, from) {
  * Brevo transactional email API.
  *
  * With a `template`, the mail is sent by template id and params (the template holds the subject
- * and body). If Brevo answers with a 4xx to that (a missing or inactive template, say), the same
- * mail is sent once more as plain text, and a warning is logged with the error name and status
- * only. A 5xx, a timeout or a network error is thrown as it is.
+ * and body). Before sending, each template id is checked with GET /v3/smtp/templates/{id}; a
+ * missing or inactive template is skipped (with a warning) and the next candidate or plain text
+ * is used instead, so no failing send is made. The check result is cached per id for
+ * TEMPLATE_CACHE_TTL_MS. If the check itself fails (5xx, timeout, network), the template is
+ * assumed usable and is not cached.
+ *
+ * If Brevo still answers a template send with a 4xx (a template deleted within the cache window,
+ * say), the same mail is sent once more as plain text, and a warning is logged with the error
+ * name and status only. A 5xx, a timeout or a network error is thrown as it is.
  * @param {string} apiKey
  * @param {string} from
  * @param {typeof fetch} [fetchImpl]
@@ -277,6 +286,8 @@ export function createSmtpTransport(smtpUrl, from) {
  */
 export function createBrevoTransport(apiKey, from, fetchImpl = fetch, log = defaultLogger) {
   const defaultSender = parseFrom(from);
+  /** @type {Map<number, { usable: boolean, expires: number }>} */
+  const templateCache = new Map();
 
   /**
    * @param {Record<string, unknown>} body
@@ -295,6 +306,38 @@ export function createBrevoTransport(apiKey, from, fetchImpl = fetch, log = defa
     });
     if (!res.ok)
       throw Object.assign(new Error(`Brevo responded ${res.status}`), { status: res.status });
+  }
+
+  /**
+   * Whether a Brevo template exists and is active. A 404 or an inactive template is not usable;
+   * any other failure of the check counts as usable and is not cached, so the send decides.
+   * @param {number} templateId
+   * @returns {Promise<boolean>}
+   */
+  async function templateUsable(templateId) {
+    const now = Date.now();
+    const hit = templateCache.get(templateId);
+    if (hit !== undefined && hit.expires > now) return hit.usable;
+    let usable;
+    try {
+      const res = await fetchImpl(`https://api.brevo.com/v3/smtp/templates/${templateId}`, {
+        method: 'GET',
+        headers: { 'api-key': apiKey, accept: 'application/json' },
+        signal: AbortSignal.timeout(MAIL_TIMEOUT_MS),
+      });
+      if (res.status === 404) {
+        usable = false;
+      } else if (!res.ok) {
+        return true;
+      } else {
+        const body = /** @type {{ isActive?: unknown }} */ (await res.json().catch(() => ({})));
+        usable = body.isActive !== false;
+      }
+    } catch {
+      return true;
+    }
+    templateCache.set(templateId, { usable, expires: now + TEMPLATE_CACHE_TTL_MS });
+    return usable;
   }
 
   return {
@@ -318,7 +361,15 @@ export function createBrevoTransport(apiKey, from, fetchImpl = fetch, log = defa
           ? [message.template.fallbackId]
           : []),
       ];
+      const usableIds = [];
       for (const templateId of candidateIds) {
+        if (await templateUsable(templateId)) {
+          usableIds.push(templateId);
+        } else {
+          log.warn({ templateId }, 'Brevo template missing or inactive; not using it');
+        }
+      }
+      for (const templateId of usableIds) {
         try {
           await post({ to, templateId, params: message.template.params }, sender);
           return;

@@ -11,6 +11,8 @@ function brevoFetch(statuses) {
   const bodies = [];
   let i = 0;
   const fn = async (/** @type {string} */ _url, /** @type {any} */ init) => {
+    // Template existence checks (GET) are answered as an active template and not recorded.
+    if (init?.method === 'GET') return new Response('{"isActive":true}', { status: 200 });
     bodies.push(JSON.parse(init.body));
     return new Response('{}', { status: statuses[Math.min(i++, statuses.length - 1)] });
   };

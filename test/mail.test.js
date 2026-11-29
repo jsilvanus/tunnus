@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import {
   buildCodeMail,
@@ -11,6 +11,7 @@ import {
   MAIL_TIMEOUT_MS,
   parseFrom,
   smtpTransportOptions,
+  TEMPLATE_CACHE_TTL_MS,
   templateIdFor,
 } from '../src/mail.js';
 
@@ -23,6 +24,8 @@ function fakeFetch(statuses) {
   const bodies = [];
   let i = 0;
   const fn = async (/** @type {string} */ _url, /** @type {any} */ init) => {
+    // Template existence checks (GET) are answered as an active template and not recorded.
+    if (init?.method === 'GET') return new Response('{"isActive":true}', { status: 200 });
     bodies.push(JSON.parse(init.body));
     const next = statuses[Math.min(i++, statuses.length - 1)];
     if (next instanceof Error) throw next;
@@ -291,6 +294,112 @@ describe('Brevo templates', () => {
     expect(bodies[2]).not.toHaveProperty('templateId');
     expect(bodies[2]).toHaveProperty('textContent');
     expect(log.warn).toHaveBeenCalledTimes(2);
+  });
+
+  describe('template existence check', () => {
+    /**
+     * A Brevo stand-in: GET /v3/smtp/templates/{id} answers from `templates` (id -> 'active',
+     * 'inactive', or an HTTP status; unlisted ids are 404). Sends are answered by `posts`.
+     * @param {Record<number, 'active' | 'inactive' | number>} templates
+     * @param {number[]} [posts]
+     */
+    function brevoApi(templates, posts = [201]) {
+      /** @type {number[]} */ const gets = [];
+      /** @type {any[]} */ const bodies = [];
+      let i = 0;
+      const fn = async (/** @type {string} */ url, /** @type {any} */ init) => {
+        if (init?.method === 'GET') {
+          const id = Number(url.split('/').pop());
+          gets.push(id);
+          const t = templates[id] ?? 404;
+          if (typeof t === 'number') return new Response('{}', { status: t });
+          return new Response(JSON.stringify({ id, isActive: t === 'active' }), { status: 200 });
+        }
+        bodies.push(JSON.parse(init.body));
+        return new Response('{}', { status: posts[Math.min(i++, posts.length - 1)] });
+      };
+      return { fn: /** @type {typeof fetch} */ (/** @type {unknown} */ (fn)), gets, bodies };
+    }
+
+    const templated = { to: 'b@example.org', subject: 'Subj', text: 'Body' };
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('skips a missing template: no template send, a warning, and the text is sent', async () => {
+      const api = brevoApi({});
+      const log = fakeLog();
+      const transport = createBrevoTransport('key', 'a@example.org', api.fn, log);
+      await transport.send({ ...templated, template: { id: 7, params: { code: '1' } } });
+      expect(api.gets).toEqual([7]);
+      expect(api.bodies).toHaveLength(1);
+      expect(api.bodies[0]).not.toHaveProperty('templateId');
+      expect(api.bodies[0]).toHaveProperty('textContent', 'Body');
+      expect(log.warn).toHaveBeenCalledWith(
+        { templateId: 7 },
+        'Brevo template missing or inactive; not using it',
+      );
+    });
+
+    it('treats an inactive template as unusable', async () => {
+      const api = brevoApi({ 7: 'inactive' });
+      const transport = createBrevoTransport('key', 'a@example.org', api.fn, fakeLog());
+      await transport.send({ ...templated, template: { id: 7, params: {} } });
+      expect(api.bodies[0]).not.toHaveProperty('templateId');
+    });
+
+    it('uses an active template as before, sending templateId and params', async () => {
+      const api = brevoApi({ 7: 'active' });
+      const transport = createBrevoTransport('key', 'a@example.org', api.fn, fakeLog());
+      await transport.send({ ...templated, template: { id: 7, params: { code: '1' } } });
+      expect(api.bodies[0]).toMatchObject({ templateId: 7, params: { code: '1' } });
+    });
+
+    it('falls to the fallback template when the primary is missing', async () => {
+      const api = brevoApi({ 9: 'active' });
+      const transport = createBrevoTransport('key', 'a@example.org', api.fn, fakeLog());
+      await transport.send({
+        ...templated,
+        template: { id: 21, fallbackId: 9, params: {} },
+      });
+      expect(api.gets).toEqual([21, 9]);
+      expect(api.bodies).toHaveLength(1);
+      expect(api.bodies[0]).toHaveProperty('templateId', 9);
+    });
+
+    it('caches the check for one hour, then checks again', async () => {
+      const api = brevoApi({ 7: 'active' });
+      const transport = createBrevoTransport('key', 'a@example.org', api.fn, fakeLog());
+      const now = vi.spyOn(Date, 'now');
+      now.mockReturnValue(1_000_000);
+      await transport.send({ ...templated, template: { id: 7, params: {} } });
+      now.mockReturnValue(1_000_000 + TEMPLATE_CACHE_TTL_MS - 1);
+      await transport.send({ ...templated, template: { id: 7, params: {} } });
+      expect(api.gets).toEqual([7]);
+      now.mockReturnValue(1_000_000 + TEMPLATE_CACHE_TTL_MS);
+      await transport.send({ ...templated, template: { id: 7, params: {} } });
+      expect(api.gets).toEqual([7, 7]);
+      expect(api.bodies.every((b) => b.templateId === 7)).toBe(true);
+    });
+
+    it('caches a missing result too, so a missing template is not re-checked each send', async () => {
+      const api = brevoApi({});
+      const transport = createBrevoTransport('key', 'a@example.org', api.fn, fakeLog());
+      await transport.send({ ...templated, template: { id: 7, params: {} } });
+      await transport.send({ ...templated, template: { id: 7, params: {} } });
+      expect(api.gets).toEqual([7]);
+      expect(api.bodies.every((b) => !('templateId' in b))).toBe(true);
+    });
+
+    it('when the check fails with a 5xx, assumes usable, does not cache, and lets the send decide', async () => {
+      const api = brevoApi({ 7: 503 });
+      const transport = createBrevoTransport('key', 'a@example.org', api.fn, fakeLog());
+      await transport.send({ ...templated, template: { id: 7, params: {} } });
+      await transport.send({ ...templated, template: { id: 7, params: {} } });
+      expect(api.gets).toEqual([7, 7]);
+      expect(api.bodies[0]).toHaveProperty('templateId', 7);
+    });
   });
 
   it('does not retry a 5xx as plain text', async () => {
