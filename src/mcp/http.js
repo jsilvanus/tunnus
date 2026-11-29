@@ -115,7 +115,7 @@ export function createMcpHttpApp({
           res.locals.identityScope = {
             ownerUserId: found.user.id,
             authKind: 'admin_token',
-            authClientKey: found.token.id,
+            authClientKey: /** @type {{ id: string }} */ (found.token).id,
           };
           res.locals.actor = {
             userId: found.user.id,
@@ -164,6 +164,10 @@ export function createMcpHttpApp({
       const mode = await getMcpIdentitySettings(identityPool, scope);
       identity = {
         mode,
+        /**
+         * @param {string} value
+         * @param {{ allowUnlinked?: boolean }} [options]
+         */
         resolveUser: async (value, options) => {
           if (options?.allowUnlinked) {
             const subject = await resolveMcpSubjectReference(identityPool, scope, value, mode);
@@ -176,6 +180,7 @@ export function createMcpHttpApp({
           }
           return resolveMcpUserReference(identityPool, scope, value, mode);
         },
+        /** @param {string} value */
         representUser: (value) => representMcpUser(identityPool, scope, value, mode),
       };
     }

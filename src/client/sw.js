@@ -9,7 +9,43 @@
  * 2. 'notificationclick' events -> focuses an open window with the target URL or opens a new one
  */
 
-self.addEventListener('push', (event) => {
+/**
+ * @typedef {{ json(): any, text(): string }} PushMessageData
+ */
+
+/**
+ * @typedef {{ data: PushMessageData | null, waitUntil(promise: Promise<unknown>): void }} PushEvent
+ */
+
+/**
+ * @typedef {{ close(): void, data?: { url?: string } }} ClickedNotification
+ */
+
+/**
+ * @typedef {{ notification: ClickedNotification, waitUntil(promise: Promise<unknown>): void }} NotificationClickEvent
+ */
+
+/**
+ * @typedef {{ url: string, focus(): Promise<unknown> }} WindowClientLike
+ */
+
+/**
+ * Minimal view of the service worker global scope used by this file.
+ * @typedef {{
+ *   registration: { showNotification(title: string, options?: NotificationOptions): Promise<unknown> },
+ *   clients: {
+ *     matchAll(options: { type: string, includeUncontrolled: boolean }): Promise<WindowClientLike[]>,
+ *     openWindow?: (url: string) => Promise<unknown>,
+ *   },
+ *   addEventListener(type: 'push', listener: (event: PushEvent) => void): void,
+ *   addEventListener(type: 'notificationclick', listener: (event: NotificationClickEvent) => void): void,
+ * }} ServiceWorkerScope
+ */
+
+const sw = /** @type {ServiceWorkerScope} */ (/** @type {unknown} */ (self));
+
+sw.addEventListener('push', (event) => {
+  /** @type {Record<string, any>} */
   let payload = {};
   if (event.data) {
     try {
@@ -29,26 +65,24 @@ self.addEventListener('push', (event) => {
     data: payload.data || { url: '/' },
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(sw.registration.showNotification(title, options));
 });
 
-self.addEventListener('notificationclick', (event) => {
+sw.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
   const targetUrl = event.notification.data?.url || '/';
 
   event.waitUntil(
-    clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((windowClients) => {
-        for (const client of windowClients) {
-          if (client.url === targetUrl && 'focus' in client) {
-            return client.focus();
-          }
+    sw.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if (client.url === targetUrl && 'focus' in client) {
+          return client.focus();
         }
-        if (clients.openWindow) {
-          return clients.openWindow(targetUrl);
-        }
-      })
+      }
+      if (sw.clients.openWindow) {
+        return sw.clients.openWindow(targetUrl);
+      }
+    }),
   );
 });

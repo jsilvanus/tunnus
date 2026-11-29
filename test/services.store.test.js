@@ -12,15 +12,22 @@ import {
   ServiceError,
 } from '../src/services/store.js';
 
+/**
+ * @param {any[]} [initialRows]
+ * @returns {any}
+ */
 function createMockPool(initialRows = []) {
   let rows = [...initialRows];
 
   return {
-    async query(sql, params = []) {
+    async query(/** @type {string} */ sql, /** @type {any[]} */ params = []) {
       const text = sql.trim();
 
       // SELECT single
-      if (text.startsWith('SELECT id, name, type, venue, endpoint_url') && text.includes('WHERE id = $1')) {
+      if (
+        text.startsWith('SELECT id, name, type, venue, endpoint_url') &&
+        text.includes('WHERE id = $1')
+      ) {
         const found = rows.find((r) => r.id === params[0]);
         return { rows: found ? [{ ...found }] : [] };
       }
@@ -51,9 +58,10 @@ function createMockPool(initialRows = []) {
           filtered = filtered.filter((r) => r.capabilities?.includes(capVal));
         }
 
-        const maxUpdated = filtered.length > 0
-          ? new Date(Math.max(...filtered.map((r) => new Date(r.updated_at).getTime())))
-          : new Date();
+        const maxUpdated =
+          filtered.length > 0
+            ? new Date(Math.max(...filtered.map((r) => new Date(r.updated_at).getTime())))
+            : new Date();
 
         return {
           rows: filtered.map((r) => ({ ...r, max_updated_at: maxUpdated })),
@@ -62,7 +70,18 @@ function createMockPool(initialRows = []) {
 
       // INSERT
       if (text.startsWith('INSERT INTO discovery_services') && !text.includes('ON CONFLICT')) {
-        const [id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, userId] = params;
+        const [
+          id,
+          name,
+          type,
+          venue,
+          endpoint_url,
+          auth,
+          capabilities,
+          metadata,
+          disabled,
+          userId,
+        ] = params;
         const now = new Date();
         const newRow = {
           id,
@@ -85,7 +104,18 @@ function createMockPool(initialRows = []) {
 
       // PUT (UPSERT)
       if (text.includes('ON CONFLICT (id) DO UPDATE')) {
-        const [id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, userId] = params;
+        const [
+          id,
+          name,
+          type,
+          venue,
+          endpoint_url,
+          auth,
+          capabilities,
+          metadata,
+          disabled,
+          userId,
+        ] = params;
         const now = new Date();
         const idx = rows.findIndex((r) => r.id === id);
         let created = false;

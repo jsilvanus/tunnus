@@ -48,6 +48,11 @@ export const INSTRUCTIONS = serverInstructions();
  * }} McpTool
  */
 
+/**
+ * @param {any} schema
+ * @param {string} mode
+ * @returns {any}
+ */
 function identityInputSchema(schema, mode) {
   if (!schema || typeof schema !== 'object') return schema;
   if (mode !== 'open' && Boolean(schema['x-tunnus-user-reference'])) {
@@ -226,7 +231,7 @@ function errorResult(text) {
  *   accountUrl?: string,
  *   userId?: string,
  *   actor?: { userId?: string, email?: string, label?: string } | null,
- *   identity?: { mode: 'open' | 'pseudo_ref' | 'ref_only', resolveUser: (value: string) => Promise<string>, representUser: (value: string) => Promise<string> } | null,
+ *   identity?: { mode: 'open' | 'pseudo_ref' | 'ref_only', resolveUser: (value: string, options?: { allowUnlinked?: boolean }) => Promise<string>, representUser: (value: string) => Promise<string> } | null,
  *   loadState?: typeof loadMcpState,
  *   saveState?: typeof saveMcpState,
  *   readFile?: (path: string) => string,
@@ -254,6 +259,10 @@ export function createMcpServer({
   const identityMode = identity?.mode ?? 'open';
   const resolvedCache = new Map();
   const representedCache = new Map();
+  /**
+   * @param {string} value
+   * @param {{ allowUnlinked?: boolean }} [options]
+   */
   const resolveIdentityUser = async (value, options) => {
     if (identityMode === 'ref_only' && typeof value === 'string' && value.startsWith('pseudo:')) {
       throw new Error('Pseudonym inputs are not allowed in ref_only mode');
@@ -265,6 +274,7 @@ export function createMcpServer({
     resolvedCache.set(cacheKey, result);
     return result;
   };
+  /** @param {string} value */
   const representIdentityUser = async (value) => {
     if (representedCache.has(value)) return representedCache.get(value);
     if (!identity?.representUser) throw new Error('Restricted MCP identity context is unavailable');
@@ -279,6 +289,7 @@ export function createMcpServer({
 
   const resolvedAccountUrl = accountUrl || (issuer ? `${issuer}/account` : '/account');
 
+  /** @returns {Promise<import('../client/mcpState.js').McpState>} */
   const getState = async () => {
     if (stateStore) return await stateStore.getState(userId);
     if (memoryState) return memoryState;
@@ -435,7 +446,7 @@ export function createMcpServer({
               identityMode === 'open'
                 ? res.executed
                 : await Promise.all(
-                    res.executed.map(async (item) => ({
+                    res.executed.map(async (/** @type {any} */ item) => ({
                       ...item,
                       body: await projectOperationOutput(
                         opsById.get(item.operationId),
@@ -510,10 +521,11 @@ export function createMcpServer({
         params = mapped.params;
         mappedBody = mapped.body;
       } catch (err) {
+        const errCode = /** @type {{ code?: string } | null | undefined} */ (err)?.code;
         return errorResult(
-          err?.code === 'target_not_linked'
+          errCode === 'target_not_linked'
             ? 'This identity is not linked to a Tunnus account.'
-            : err?.code === 'target_already_linked'
+            : errCode === 'target_already_linked'
               ? 'This identity is already linked to a Tunnus account.'
               : 'Unknown, expired, or invalid user reference. Use a valid typed reference from the pseudonyms page.',
         );

@@ -17,6 +17,7 @@ describe('Discovery Client Module', () => {
     vi.clearAllTimers();
   });
 
+  /** @type {any} */
   const validOptions = {
     tunnusUrl: 'https://tunnus.riihimaenseurakunta.fi',
     clientId: 'client-sissi',
@@ -38,17 +39,24 @@ describe('Discovery Client Module', () => {
 
   it('validates required configuration', () => {
     expect(() => createDiscoveryClient({ ...validOptions, clientId: '' })).toThrow(/clientId/);
-    expect(() => createDiscoveryClient({ ...validOptions, clientSecret: '' })).toThrow(/clientSecret/);
+    expect(() => createDiscoveryClient({ ...validOptions, clientSecret: '' })).toThrow(
+      /clientSecret/,
+    );
     expect(() =>
       createDiscoveryClient({ ...validOptions, service: { ...validOptions.service, id: '' } }),
     ).toThrow(/service\.id/);
     expect(() =>
-      createDiscoveryClient({ ...validOptions, service: { ...validOptions.service, endpointUrl: '' } }),
+      createDiscoveryClient({
+        ...validOptions,
+        service: { ...validOptions.service, endpointUrl: '' },
+      }),
     ).toThrow(/service\.endpoint_url/);
   });
 
   it('normalizes camelCase endpointUrl and sets oidc client_id default', async () => {
+    /** @type {any} */
     let capturedReq = null;
+    /** @type {any} */
     const mockFetch = vi.fn(async (url, init) => {
       capturedReq = { url, init };
       return {
@@ -80,7 +88,9 @@ describe('Discovery Client Module', () => {
   });
 
   it('runs periodic heartbeat at configured interval', async () => {
+    /** @type {any[]} */
     const calls = [];
+    /** @type {any} */
     const mockFetch = vi.fn(async (url, init) => {
       calls.push({ url, method: init?.method || 'GET' });
       return {
@@ -114,7 +124,9 @@ describe('Discovery Client Module', () => {
   });
 
   it('re-registers if heartbeat returns 404 (service lost on server restart)', async () => {
+    /** @type {string[]} */
     const methods = [];
+    /** @type {any} */
     const mockFetch = vi.fn(async (url, init) => {
       const method = init?.method || 'GET';
       methods.push(method);
@@ -155,6 +167,7 @@ describe('Discovery Client Module', () => {
 
   it('handles background retry if initial registration fails with network error', async () => {
     let attempt = 0;
+    /** @type {any} */
     const mockFetch = vi.fn(async () => {
       attempt++;
       if (attempt === 1) {
@@ -190,6 +203,7 @@ describe('Discovery Client Module', () => {
   });
 
   it('throws immediately on start() if authentication is rejected (401)', async () => {
+    /** @type {any} */
     const mockFetch = vi.fn(async () => ({
       ok: false,
       status: 401,
@@ -207,6 +221,7 @@ describe('Discovery Client Module', () => {
 
   it('deregisters cleanly via DELETE', async () => {
     let deleted = false;
+    /** @type {any} */
     const mockFetch = vi.fn(async (url, init) => {
       if (init?.method === 'DELETE') {
         deleted = true;
@@ -234,6 +249,7 @@ describe('Discovery Client Module', () => {
 
   it('fetchDiscoveryCatalog queries catalog with filters', async () => {
     let capturedUrl = '';
+    /** @type {any} */
     const mockFetch = vi.fn(async (url) => {
       capturedUrl = url;
       return {
@@ -275,14 +291,20 @@ describe('Discovery Client Module', () => {
     expect(normalizeLocalPortUrl('8000')).toBe('http://host.docker.internal:8000');
     expect(normalizeLocalPortUrl(':8000')).toBe('http://host.docker.internal:8000');
     expect(normalizeLocalPortUrl('http://localhost:8000')).toBe('http://host.docker.internal:8000');
-    expect(normalizeLocalPortUrl('http://127.0.0.1:8000/stream')).toBe('http://host.docker.internal:8000/stream');
-    expect(normalizeLocalPortUrl('https://events.riihimaenseurakunta.fi')).toBe('https://events.riihimaenseurakunta.fi');
-    expect(normalizeLocalPortUrl(null)).toBe(null);
+    expect(normalizeLocalPortUrl('http://127.0.0.1:8000/stream')).toBe(
+      'http://host.docker.internal:8000/stream',
+    );
+    expect(normalizeLocalPortUrl('https://events.riihimaenseurakunta.fi')).toBe(
+      'https://events.riihimaenseurakunta.fi',
+    );
+    expect(normalizeLocalPortUrl(/** @type {any} */ (null))).toBe(null);
   });
 
   it('provides getService(), updateMetadata(), and setRelayedVenues()', async () => {
+    /** @type {any} */
     let capturedPutBody = null;
     let putCount = 0;
+    /** @type {any} */
     const mockFetch = vi.fn(async (url, init) => {
       if (init?.method === 'PUT') {
         putCount++;
@@ -302,10 +324,10 @@ describe('Discovery Client Module', () => {
     });
 
     // Test getService returns snapshot
-    const snap = client.getService();
+    const snap = /** @type {any} */ (client.getService());
     expect(snap.id).toBe('sissi-signage');
     snap.metadata.default_view = 'mutated';
-    expect(client.getService().metadata.default_view).toBe('parish_bulletin');
+    expect(/** @type {any} */ (client.getService()).metadata.default_view).toBe('parish_bulletin');
 
     // updateMetadata before start does not PUT if not running
     const updatedMeta = await client.updateMetadata({ extra: 'field' });

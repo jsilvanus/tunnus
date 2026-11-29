@@ -22,6 +22,13 @@ import {
 } from '../handlerHelpers.js';
 
 /** @typedef {import('../types.js').HandlerContext} HandlerContext */
+/**
+ * The router also passes the verified identity scope and mode, which HandlerContext does not declare.
+ * @typedef {HandlerContext & {
+ *   identityScope?: { ownerUserId: string, authKind: 'oauth' | 'admin_token', authClientKey: string } | null,
+ *   identityMode?: 'open' | 'pseudo_ref' | 'ref_only',
+ * }} IdentityHandlerContext
+ */
 /** @typedef {import('../types.js').HandlerResult} HandlerResult */
 /** @typedef {import('pg').PoolClient} PoolClient */
 
@@ -183,12 +190,13 @@ export const handlers = {
     let subject = null;
     let identityOwnerUserId = null;
     if (effectiveRef) {
+      const identityCtx = /** @type {IdentityHandlerContext} */ (ctx);
       const scope =
-        ctx.identityScope ??
+        identityCtx.identityScope ??
         (ctx.actor?.userId
           ? {
               ownerUserId: ctx.actor.userId,
-              authKind: ctx.actor.tokenId ? 'admin_token' : 'direct',
+              authKind: /** @type {any} */ (ctx.actor.tokenId ? 'admin_token' : 'direct'),
               authClientKey: ctx.actor.tokenId || ctx.actor.userId,
             }
           : null);
@@ -204,7 +212,7 @@ export const handlers = {
         ctx.pool,
         scope,
         effectiveRef,
-        ctx.identityMode ?? 'pseudo_ref',
+        /** @type {'pseudo_ref' | 'ref_only'} */ (identityCtx.identityMode ?? 'pseudo_ref'),
       );
       if (subject.tunnus_user_id) {
         throw new AdminError(

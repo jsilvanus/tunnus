@@ -132,6 +132,7 @@ export function createAdminRouter({
     const v = validators.get(op.operationId);
     const handler = handlers[op.operationId];
     const clientOp = clientOpMap.get(op.operationId) ?? op;
+    /** @type {import('./types.js').AdminRequest['admin'] & { clientId?: string | null }} */
     const actor = /** @type {import('./types.js').AdminRequest} */ (req).admin;
     /** @type {number} */
     let status;
@@ -142,7 +143,9 @@ export function createAdminRouter({
     /** @type {{ targetType?: string, targetId?: string, details?: Record<string, unknown> }} */
     let target = {};
 
+    /** @type {{ ownerUserId: string, authKind: 'admin_token' | 'oauth', authClientKey: string } | null} */
     let identityScope = null;
+    /** @type {'open' | 'pseudo_ref' | 'ref_only'} */
     let identityMode = 'open';
     if (actor?.tokenId) {
       identityScope = {
@@ -170,14 +173,19 @@ export function createAdminRouter({
         identityMode = 'open';
       }
     }
+    // Non-null whenever identityMode is not 'open' (it only changes inside the branch above).
+    const scope = /** @type {NonNullable<typeof identityScope>} */ (identityScope);
 
     try {
       const params = { ...req.params };
       const query = { ...req.query };
 
       if (identityMode !== 'open') {
+        /** @type {any[]} */
         const queryParams =
-          clientOp.queryParams ?? op.parameters?.filter((p) => p.in === 'query') ?? [];
+          /** @type {import('../client/operations.js').ClientOperation} */ (clientOp).queryParams ??
+          op.parameters?.filter((p) => p.in === 'query') ??
+          [];
         const hasSensitiveSearch = queryParams.some(
           (p) =>
             p.sensitiveUserSearch ||
@@ -218,12 +226,7 @@ export function createAdminRouter({
                 );
               }
               if (options?.allowUnlinked) {
-                const subject = await resolveMcpSubjectReference(
-                  pool,
-                  identityScope,
-                  val,
-                  identityMode,
-                );
+                const subject = await resolveMcpSubjectReference(pool, scope, val, identityMode);
                 if (subject.tunnus_user_id) {
                   throw new AdminError(
                     409,
@@ -233,17 +236,18 @@ export function createAdminRouter({
                 }
                 return val;
               }
-              return await resolveMcpUserReference(pool, identityScope, val, identityMode);
+              return await resolveMcpUserReference(pool, scope, val, identityMode);
             },
           );
           mappedParams = mapped.params;
           mappedBody = mapped.body;
         } catch (err) {
           if (err instanceof AdminError) throw err;
+          const errCode = /** @type {{ code?: string } | null | undefined} */ (err)?.code;
           throw invalid(
-            err?.code === 'target_not_linked'
+            errCode === 'target_not_linked'
               ? 'This identity is not linked to a Tunnus account'
-              : err?.code === 'target_already_linked'
+              : errCode === 'target_already_linked'
                 ? 'This identity is already linked to a Tunnus account'
                 : 'Unknown, expired, or invalid user reference',
           );
@@ -278,7 +282,7 @@ export function createAdminRouter({
         op.operationId !== 'getMe'
       ) {
         body = await projectOperationOutput(clientOp, body, (uid) =>
-          representMcpUser(pool, identityScope, uid, identityMode),
+          representMcpUser(pool, scope, uid, identityMode),
         );
       }
     } catch (err) {

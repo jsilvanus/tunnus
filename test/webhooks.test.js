@@ -22,7 +22,7 @@ describe('Central Webhook Engine (Tunnus)', () => {
     const slack = formatSlackPayload(payload);
     expect(slack.text).toContain('Seurakunnan Logo');
     expect(slack.blocks).toHaveLength(3);
-    expect(slack.blocks[0].text.text).toContain('Uusi media lisätty');
+    expect(slack.blocks?.[0]?.text?.text).toContain('Uusi media lisätty');
   });
 
   it('formats Discord payload with embeds', () => {
@@ -44,7 +44,9 @@ describe('Central Webhook Engine (Tunnus)', () => {
   });
 
   describe('Webhook Endpoints', () => {
+    /** @type {any} */
     let app;
+    /** @type {any} */
     let pool;
     const token = 'test-token-valopankki';
 
@@ -57,14 +59,12 @@ describe('Central Webhook Engine (Tunnus)', () => {
         createWebhookRouter({
           pool: /** @type {any} */ (pool),
           token,
-        })
+        }),
       );
     });
 
     it('POST /api/events requires valid authorization', async () => {
-      const res = await request(app)
-        .post('/api/events')
-        .send({ event: 'asset.created' });
+      const res = await request(app).post('/api/events').send({ event: 'asset.created' });
 
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('unauthorized');

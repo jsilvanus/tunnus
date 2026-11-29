@@ -237,8 +237,11 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     }
     let mcp = null;
     let mcpIdentities = null;
+    /** @type {{ rows: any[] }} */
     let tokenRowsForMcp = { rows: [] };
+    /** @type {{ rows: any[] }} */
     let userRowsForMcp = { rows: [] };
+    /** @type {any[]} */
     let subjectsForMcp = [];
     if (acct.user.groups.includes('admin')) {
       const [state, subjects, tokenRows, userRows] = await Promise.all([
@@ -419,28 +422,27 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       };
     }
 
-    res.send(
-      accountPage(ctx, {
-        basePath: config.basePath,
-        email: acct.user.email,
-        displayName: acct.user.display_name || acct.user.email,
-        title: acct.user.title || null,
-        phoneNumber: acct.user.phone_number || null,
-        status: acct.user.status,
-        isActive: isAccountActive(acct.user),
-        activatesAt: acct.user.activates_at || null,
-        disablesAt: acct.user.disables_at || null,
-        groups: acct.user.groups,
-        totpEnabled: acct.totpEnabled,
-        freshEmail: acct.freshEmail,
-        csrf: acct.csrf,
-        apps,
-        appNotice: typeof req.query.app_notice === 'string' ? req.query.app_notice : undefined,
-        mcp,
-        mcpIdentities,
-        adminUsers,
-      }),
-    );
+    const pageOptions = {
+      basePath: config.basePath,
+      email: acct.user.email,
+      displayName: acct.user.display_name || acct.user.email,
+      title: acct.user.title || null,
+      phoneNumber: acct.user.phone_number || null,
+      status: acct.user.status,
+      isActive: isAccountActive(acct.user),
+      activatesAt: acct.user.activates_at || null,
+      disablesAt: acct.user.disables_at || null,
+      groups: acct.user.groups,
+      totpEnabled: acct.totpEnabled,
+      freshEmail: acct.freshEmail,
+      csrf: acct.csrf,
+      apps,
+      appNotice: typeof req.query.app_notice === 'string' ? req.query.app_notice : undefined,
+      mcp,
+      mcpIdentities,
+      adminUsers,
+    };
+    res.send(accountPage(ctx, pageOptions));
   });
 
   router.post('/account/admin/groups/add', form, async (req, res) => {
@@ -611,6 +613,11 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     );
   });
 
+  /**
+   * @param {any} res
+   * @param {string} message
+   * @param {boolean} [isError]
+   */
   const identityRedirect = (res, message, isError = false) => {
     const key = isError ? 'error' : 'notice';
     res.redirect(
@@ -908,12 +915,13 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
 
       identityRedirect(res, `Created ${results.length} temporary reference(s).`);
     } catch (err) {
+      const message = /** @type {any} */ (err).message;
       if (req.headers.accept?.includes('application/json') || req.is('json')) {
         return void res
           .status(400)
-          .json({ ok: false, error: err.message || 'Could not create references' });
+          .json({ ok: false, error: message || 'Could not create references' });
       }
-      identityRedirect(res, err.message || 'Could not create references', true);
+      identityRedirect(res, message || 'Could not create references', true);
     }
   });
 
