@@ -14,6 +14,7 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  * @returns {string[]} normalized base URLs (no trailing slash), de-duplicated
  */
 export function parseDiscoveryUpstreams(items) {
+  /** @type {string[]} */
   const out = [];
   for (const raw of items) {
     let url;
@@ -130,16 +131,16 @@ export function createDiscoveryFederation({
       const body = await res.json();
       if (!body || !Array.isArray(body.services)) throw new Error('upstream catalog malformed');
 
-      const services = body.services
+      /** @type {any[]} */
+      const items = body.services;
+      const services = items
         .filter((item) => item && typeof item.id === 'string')
         .map((item) => sanitizeRemoteService(item, base));
       cache.set(base, { services, fetchedAt: now() });
       return services;
     } catch (err) {
-      logger.warn(
-        { upstream: base, err: String(err?.message ?? err) },
-        'discovery federation fetch failed',
-      );
+      const message = err instanceof Error ? err.message : String(err);
+      logger.warn({ upstream: base, err: message }, 'discovery federation fetch failed');
       return cached ? cached.services : [];
     }
   }

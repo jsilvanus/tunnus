@@ -11,10 +11,15 @@ import { createDiscoveryRouter } from '../src/web/discovery.js';
 
 const silentLogger = { warn: () => {} };
 
+/** @param {any[]} services */
 function remoteCatalog(services) {
   return { updated_at: '2026-11-28T10:00:00Z', services };
 }
 
+/**
+ * @param {string} id
+ * @param {Record<string, any>} [overrides]
+ */
 function service(id, overrides = {}) {
   return {
     id,
@@ -31,7 +36,10 @@ function service(id, overrides = {}) {
   };
 }
 
-/** A fetch double that answers from a map of base URL to catalog body (or an Error). */
+/**
+ * A fetch double that answers from a map of base URL to catalog body (or an Error).
+ * @param {Record<string, any>} answers
+ */
 function fakeFetch(answers) {
   return vi.fn(async (url) => {
     const base = url.replace(/\/api\/v1\/discovery$/, '');
@@ -100,7 +108,8 @@ describe('createDiscoveryFederation.merge', () => {
     const remote = merged.services[1];
     expect(remote.source).toBe('https://up.example.org');
     expect(remote.owner_client_id).toBeUndefined();
-    expect(fetchImpl.mock.calls[0][1].headers['x-tunnus-discovery-hops']).toBe('1');
+    const init = /** @type {any} */ (fetchImpl.mock.calls[0])[1];
+    expect(init.headers['x-tunnus-discovery-hops']).toBe('1');
   });
 
   it('lets local services win over upstream services with the same id', async () => {
@@ -209,6 +218,7 @@ describe('createDiscoveryFederation.merge', () => {
 
   it('falls back to the last good result when an upstream fails, and skips it when there is none', async () => {
     let clock = 0;
+    /** @type {Record<string, any>} */
     const answers = { 'https://up.example.org': remoteCatalog([service('remote-one')]) };
     const fetchImpl = fakeFetch(answers);
     const fed = createDiscoveryFederation({
@@ -265,11 +275,17 @@ describe('discovery router with federation', () => {
     },
   };
 
+  /**
+   * @param {import('express').Express} app
+   * @param {string} path
+   * @param {Record<string, string>} [headers]
+   * @returns {Promise<any>}
+   */
   async function request(app, path, headers = {}) {
     const server = http.createServer(app).listen(0, '127.0.0.1');
     await once(server, 'listening');
     try {
-      const { port } = server.address();
+      const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
       const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers });
       return {
         status: res.status,
@@ -292,7 +308,7 @@ describe('discovery router with federation', () => {
       logger: silentLogger,
     });
     const app = express();
-    app.use(createDiscoveryRouter({ pool, federation }));
+    app.use(createDiscoveryRouter({ pool: /** @type {any} */ (pool), federation }));
 
     const res = await request(app, '/api/v1/discovery');
 
@@ -303,7 +319,7 @@ describe('discovery router with federation', () => {
 
   it('keeps the plain catalog when no federation is configured', async () => {
     const app = express();
-    app.use(createDiscoveryRouter({ pool }));
+    app.use(createDiscoveryRouter({ pool: /** @type {any} */ (pool) }));
 
     const res = await request(app, '/api/v1/discovery');
 
