@@ -73,12 +73,7 @@ export function normalizeLocalPortUrl(value) {
   try {
     const url = new URL(str);
     const host = url.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '[::1]' ||
-      host === '::1'
-    ) {
+    if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1') {
       url.hostname = 'host.docker.internal';
       url.protocol = 'http:';
       let formatted = url.toString();
@@ -147,10 +142,11 @@ function normalizeService(input, defaultClientId) {
  * @param {DiscoveryClientOptions} options
  */
 export function createDiscoveryClient(options) {
-  const tunnusUrl = (options.tunnusUrl || options.url || 'https://tunnus.riihimaenseurakunta.fi').replace(
-    /\/+$/,
-    '',
-  );
+  const tunnusUrl = (
+    options.tunnusUrl ||
+    options.url ||
+    'https://tunnus.riihimaenseurakunta.fi'
+  ).replace(/\/+$/, '');
   const clientId = options.clientId;
   const clientSecret = options.clientSecret;
 
@@ -381,7 +377,9 @@ export function createDiscoveryClient(options) {
       } catch (err) {
         // Fatal client authentication errors do not retry endlessly at high frequency
         if (err.status === 401 || err.status === 403) {
-          logger.error?.(`[discovery] Fatal authentication error registering '${service.id}': ${err.message}`);
+          logger.error?.(
+            `[discovery] Fatal authentication error registering '${service.id}': ${err.message}`,
+          );
           return;
         }
         currentRetryDelay = Math.min(currentRetryDelay * 1.5, maxRetryIntervalMs);
@@ -445,7 +443,9 @@ export function createDiscoveryClient(options) {
     try {
       await register();
       startHeartbeatLoop();
-      logger.info?.(`[discovery] Service '${service.id}' registered with Tunnus catalog (${tunnusUrl})`);
+      logger.info?.(
+        `[discovery] Service '${service.id}' registered with Tunnus catalog (${tunnusUrl})`,
+      );
     } catch (err) {
       if (err.status === 401 || err.status === 403) {
         throw err;

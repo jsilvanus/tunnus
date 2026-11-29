@@ -57,14 +57,12 @@ describe('Central Webhook Engine (Tunnus)', () => {
         createWebhookRouter({
           pool: /** @type {any} */ (pool),
           token,
-        })
+        }),
       );
     });
 
     it('POST /api/events requires valid authorization', async () => {
-      const res = await request(app)
-        .post('/api/events')
-        .send({ event: 'asset.created' });
+      const res = await request(app).post('/api/events').send({ event: 'asset.created' });
 
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('unauthorized');

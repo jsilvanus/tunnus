@@ -216,7 +216,12 @@ export async function verifyUserTotp(
       [email.trim().toLowerCase()],
     );
     const user = rows[0];
-    if (!user || (!allowInactive && user.status !== 'active') || !user.totp_enabled_at || !user.totp_secret_enc) {
+    if (
+      !user ||
+      (!allowInactive && user.status !== 'active') ||
+      !user.totp_enabled_at ||
+      !user.totp_secret_enc
+    ) {
       await client.query('ROLLBACK');
       return { ok: false, reason: 'not_eligible' };
     }
@@ -225,7 +230,9 @@ export async function verifyUserTotp(
       return { ok: false, reason: 'locked' };
     }
     if (reverifyDays > 0) {
-      const ageMs = user.last_email_verified_at ? nowMs - new Date(user.last_email_verified_at).getTime() : Infinity;
+      const ageMs = user.last_email_verified_at
+        ? nowMs - new Date(user.last_email_verified_at).getTime()
+        : Infinity;
       if (ageMs >= reverifyDays * DAY_MS) {
         await client.query('ROLLBACK');
         return { ok: false, reason: 'reverify_required', userId: user.id };

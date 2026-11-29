@@ -59,7 +59,12 @@ export function parseClientCredentials(req) {
  */
 export async function authenticateOidcClient(pool, keyEncryptionSecret, clientId, clientSecret) {
   if (!clientId || !clientSecret) {
-    return { ok: false, status: 401, error: 'invalid_client', message: 'Client credentials required' };
+    return {
+      ok: false,
+      status: 401,
+      error: 'invalid_client',
+      message: 'Client credentials required',
+    };
   }
 
   let cleanClientId;
@@ -84,7 +89,12 @@ export async function authenticateOidcClient(pool, keyEncryptionSecret, clientId
   }
 
   if (!row.secret_enc) {
-    return { ok: false, status: 401, error: 'invalid_client', message: 'Client has no secret configured' };
+    return {
+      ok: false,
+      status: 401,
+      error: 'invalid_client',
+      message: 'Client has no secret configured',
+    };
   }
 
   const key = clientSecretKey(keyEncryptionSecret);
@@ -92,16 +102,31 @@ export async function authenticateOidcClient(pool, keyEncryptionSecret, clientId
   try {
     decryptedSecret = decryptWithKey(row.secret_enc, key);
   } catch {
-    return { ok: false, status: 500, error: 'internal_error', message: 'Failed to verify client secret' };
+    return {
+      ok: false,
+      status: 500,
+      error: 'internal_error',
+      message: 'Failed to verify client secret',
+    };
   }
 
   if (!secretEquals(decryptedSecret, clientSecret)) {
-    return { ok: false, status: 401, error: 'invalid_client', message: 'Invalid client credentials' };
+    return {
+      ok: false,
+      status: 401,
+      error: 'invalid_client',
+      message: 'Invalid client credentials',
+    };
   }
 
   const metadata = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
   if (metadata.allow_discovery_registration === false) {
-    return { ok: false, status: 403, error: 'forbidden', message: 'Client is not permitted to self-register services' };
+    return {
+      ok: false,
+      status: 403,
+      error: 'forbidden',
+      message: 'Client is not permitted to self-register services',
+    };
   }
 
   return { ok: true, client: { clientId: row.client_id, metadata } };

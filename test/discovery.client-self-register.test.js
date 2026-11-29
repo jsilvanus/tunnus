@@ -107,7 +107,18 @@ describe('Discovery Client Self-Registration API', () => {
 
         // discovery_services insert / update
         if (sql.includes('INSERT INTO discovery_services')) {
-          const [id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, owner_client_id] = params;
+          const [
+            id,
+            name,
+            type,
+            venue,
+            endpoint_url,
+            auth,
+            capabilities,
+            metadata,
+            disabled,
+            owner_client_id,
+          ] = params;
           const existed = servicesStore.has(id);
           const now = new Date();
           const record = {
@@ -286,26 +297,18 @@ describe('Discovery Client Self-Registration API', () => {
     app.use(createDiscoveryRouter({ pool: createMockPool(), keyEncryptionSecret }));
 
     // Non-owner heartbeat attempt
-    const foreignRes = await request(
-      app,
-      '/api/v1/discovery/services/sissi-signage/heartbeat',
-      {
-        method: 'POST',
-        headers: { Authorization: basicAuth('client-piprogram', clientBSecret) },
-      },
-    );
+    const foreignRes = await request(app, '/api/v1/discovery/services/sissi-signage/heartbeat', {
+      method: 'POST',
+      headers: { Authorization: basicAuth('client-piprogram', clientBSecret) },
+    });
     expect(foreignRes.status).toBe(403);
     expect(foreignRes.body.error).toBe('forbidden');
 
     // Owner heartbeat
-    const ownerRes = await request(
-      app,
-      '/api/v1/discovery/services/sissi-signage/heartbeat',
-      {
-        method: 'POST',
-        headers: { Authorization: basicAuth('client-sissi', clientASecret) },
-      },
-    );
+    const ownerRes = await request(app, '/api/v1/discovery/services/sissi-signage/heartbeat', {
+      method: 'POST',
+      headers: { Authorization: basicAuth('client-sissi', clientASecret) },
+    });
     expect(ownerRes.status).toBe(200);
     expect(ownerRes.body.ok).toBe(true);
     expect(ownerRes.body.updated_at).toBeDefined();

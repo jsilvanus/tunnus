@@ -158,14 +158,14 @@ export async function createApp({ config, pool, mailer }, options = {}) {
       pool,
       token: config.mailRelayToken,
       vapidPublicKey: config.vapid?.publicKey || '',
-    })
+    }),
   );
 
   router.use(
     createWebhookRouter({
       pool,
       token: config.mailRelayToken,
-    })
+    }),
   );
 
   if (config.mcp?.enabled && verifyOAuthToken) {

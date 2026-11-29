@@ -78,7 +78,9 @@ describe('Discovery Web Router', () => {
     expect(res.headers.get('etag')).toBeDefined();
     expect(res.body.services).toHaveLength(2);
     expect(res.body.services[0].id).toBe('keskuskirkko-piprogram');
-    expect(res.body.services[0].url).toBe('https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/program');
+    expect(res.body.services[0].url).toBe(
+      'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/program',
+    );
   });
 
   it('GET /api/v1/discovery/:type filters by service type', async () => {

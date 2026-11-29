@@ -10,11 +10,11 @@ Allow each Tunnus administrator to decide what identity information each connect
 
 The owner maintains a user-scoped identity directory containing one or more pseudonyms for a target. A target may be an existing Tunnus user, or an external person who does not yet have a Tunnus account. The directory is independent of MCP clients; the same aliases can be used by several clients. The owner can also create temporary identity references for directory subjects. References are scoped to the owner and one authenticated MCP credential, have an explicit expiry timestamp, and can be extended or revoked by the owner. For each authenticated MCP credential, the owner selects one of three modes:
 
-| Mode | Identity visible to MCP |
-| --- | --- |
-| `open` | Existing identity fields (email, display name, UUID, etc.); compatibility default |
+| Mode                                    | Identity visible to MCP                                                                                                                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `open`                                  | Existing identity fields (email, display name, UUID, etc.); compatibility default                                                                                                                |
 | `pseudo_ref` (UI: **Pseudonym + refs**) | Preferred pseudonym when available; otherwise a temporary reference. Both typed pseudonyms and references are accepted as inputs. Never expose permanent Tunnus UUIDs or direct identity fields. |
-| `ref_only` (UI: **Refs only**) | Temporary references for every user identity. Pseudonyms and permanent Tunnus UUIDs are not exposed or accepted as MCP user references. |
+| `ref_only` (UI: **Refs only**)          | Temporary references for every user identity. Pseudonyms and permanent Tunnus UUIDs are not exposed or accepted as MCP user references.                                                          |
 
 `pseudo_ref` and `ref_only` never expose permanent Tunnus UUIDs. A pseudonym is an alias, not a role or permission. Multiple aliases may refer to the same target (for example `kirkkoherra`, `Person A`, and `A`). One alias may be designated as the preferred display alias; other aliases remain valid input aliases. In `pseudo_ref`, output the preferred pseudonym when one exists, otherwise create or reuse a valid temporary reference. In `ref_only`, always output a temporary reference, even when the target has pseudonyms.
 
@@ -34,6 +34,7 @@ An external target can be pseudonymised before becoming a Tunnus user. Such a ta
 - The MCP HTTP transport is stateless and creates a server per request. Temporary references therefore must not depend on an MCP protocol session or in-memory server state; their mappings and expiry are persisted. Do not use MCP `clientInfo.name` as a security boundary: it is client-supplied metadata and is not a trustworthy or necessarily stable identity. Use the authenticated Tunnus credential as the key.
 
 The current HTTP auth paths have different client identifiers:
+
 - OAuth: use the verified token's `client_id` claim (and owner subject), after confirming that this claim is present and valid for the issued token.
 - Admin token: use the database admin-token row ID (and its owner user ID). A token label is display-only and must not be used as a key.
 - Local stdio: it has no server-side authenticated client identity beyond the configured admin token. Treat that token as the credential key. If the same token is reused by multiple MCP applications, they necessarily share one mode; separate tokens provide separate settings.
@@ -69,6 +70,7 @@ Allow multiple aliases for one subject. Every alias is accepted as an input iden
 ### `mcp_identity_refs`
 
 Persist temporary references independently of MCP transport sessions:
+
 - internal UUID primary key;
 - `owner_user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE`;
 - `auth_kind` and `auth_client_key`, matching the authenticated credential identity used by `mcp_client_settings`;
@@ -103,6 +105,7 @@ Implement a dedicated, tested module in `src/mcp/` (for example `identity.js`) t
 ### Inputs: typed pseudonym or temporary reference to canonical target
 
 For every operation that accepts or searches for a user reference (including group grant/revoke, user get/update/delete, membership checks, and all user lookup/check tools):
+
 1. Mark user-reference parameters and user-bearing query filters in `openapi.yaml` with explicit Tunnus metadata such as `x-tunnus-user-reference: true`. Do not infer solely from field names or recursively replace arbitrary strings.
 2. In `pseudo_ref` mode, accept `pseudo:<alias>` and `ref:<handle>`. In `ref_only`, accept only `ref:<handle>`. Resolve aliases only within the authenticated owner's directory. Resolve references only within the authenticated owner + credential scope and only before their expiry. Reject unknown, expired, revoked, or out-of-scope identifiers with a generic non-identifying error; never fall back to UUID, email, display name, or raw-name lookup.
 3. If the directory subject is linked to a Tunnus user, resolve it to that user's canonical UUID before invoking the admin API. If it is not linked, reject operations that require a Tunnus account with a clear `target_not_linked` error that contains no personal identity data.
@@ -114,6 +117,7 @@ For every operation that accepts or searches for a user reference (including gro
 Transform both MCP `structuredContent` and the text representation from one canonical transformed object; never sanitize only one representation. In restricted modes, map each target to the selected representation using the current credential scope. `pseudo_ref` uses the preferred pseudonym where present and otherwise creates/reuses a temporary reference. `ref_only` always creates/reuses a temporary reference. A reference may be created as a side effect of a read/list response; this is necessary because stateless MCP has no session in which to retain a transient mapping.
 
 Use explicit response-field metadata/projections for user-bearing operations. At minimum cover:
+
 - user list/get/create/update responses;
 - group membership list/grant/revoke responses;
 - any nested user objects in other admin responses;
@@ -130,6 +134,7 @@ In `pseudo_ref` and `ref_only`, all user queries/checks must obey the same proje
 ## 5. Account UI and owner APIs
 
 Add an account subpage, linked from the existing account page, for **MCP pseudonyms and references**:
+
 - list the owner's identity subjects, including external/unlinked targets, and their aliases;
 - list temporary references grouped by authenticated MCP client/credential, showing the complete copyable `ref:<handle>` and its absolute expiry time;
 - let the owner extend an active reference (another 24 hours from the action) or revoke it;
@@ -142,6 +147,7 @@ Add an account subpage, linked from the existing account page, for **MCP pseudon
 - explain that aliases are scoped to this account owner and are not shared with other administrators or MCP clients.
 
 Add a per-client selector to the existing authorized-applications list, only for MCP clients:
+
 - Open identity (current behaviour)
 - Pseudonym + temporary references
 - Temporary references only
@@ -153,6 +159,7 @@ Use account-scoped service functions shared by the page and MCP runtime. If an o
 ## 6. Authentication and client identity plumbing
 
 Extend the verified auth context without trusting request-supplied identifiers:
+
 - Preserve validated OAuth JWT claims (especially `client_id`) from `verifyMcpJwt` through `createMcpHttpApp`.
 - For admin tokens, preserve the validated token row ID from `resolveTokenUser`; do not key by token text or label.
 - Pass a normalized identity context into `createMcpServer`: owner UUID, auth kind, credential key, and selected identity mode. The same context scopes every temporary-reference lookup, creation, extension, and revocation.
@@ -164,6 +171,7 @@ The stdio path needs the same identity handling. Its configured token is not cur
 ## 7. Staged actions and audit
 
 The current commit-list mechanism persists original operation parameters and actor metadata. Ensure restricted modes do not leak canonical UUIDs, names, or emails through:
+
 - MCP responses from `getCommitList`;
 - the immediate response when an action is staged;
 - the commit list shown on the account page;
@@ -222,10 +230,10 @@ The feature is not complete until tests prove all of the following:
 - **Tool schema filtering:** decide whether to dynamically tailor `listTools` schemas/descriptions by identity mode or keep stable schemas and reject disallowed fields at call time. The latter is simpler; the former gives better model guidance. Both require server-side enforcement.
 - **`get me` operation mapping:** identify the exact OpenAPI operation that represents the authenticated caller's own profile and guarantee that it cannot be redirected to another user by a supplied UUID or pseudonym.
 
-
 ## 10. Implementation status in this PR
 
 The initial implementation is now included in this PR:
+
 - PostgreSQL tables and owner-scoped subject/pseudonym/reference persistence;
 - verified HTTP credential scope and per-credential identity mode lookup;
 - account UI and CSRF-protected routes for subjects, aliases, linking, modes, and reference lifecycle;
@@ -233,6 +241,7 @@ The initial implementation is now included in this PR:
 - focused MCP identity-mode tests.
 
 This is an initial implementation, not a release-ready completion. The following remain required before merge:
+
 - run the full test suite, lint, formatting, and typecheck;
 - add database-backed tests for reference scope, expiry, extension, revocation, uniqueness, and owner isolation;
 - verify all user-bearing response schemas and mutation/staged-action paths fail closed;

@@ -38,12 +38,17 @@ describe('Discovery Client Module', () => {
 
   it('validates required configuration', () => {
     expect(() => createDiscoveryClient({ ...validOptions, clientId: '' })).toThrow(/clientId/);
-    expect(() => createDiscoveryClient({ ...validOptions, clientSecret: '' })).toThrow(/clientSecret/);
+    expect(() => createDiscoveryClient({ ...validOptions, clientSecret: '' })).toThrow(
+      /clientSecret/,
+    );
     expect(() =>
       createDiscoveryClient({ ...validOptions, service: { ...validOptions.service, id: '' } }),
     ).toThrow(/service\.id/);
     expect(() =>
-      createDiscoveryClient({ ...validOptions, service: { ...validOptions.service, endpointUrl: '' } }),
+      createDiscoveryClient({
+        ...validOptions,
+        service: { ...validOptions.service, endpointUrl: '' },
+      }),
     ).toThrow(/service\.endpoint_url/);
   });
 
@@ -275,8 +280,12 @@ describe('Discovery Client Module', () => {
     expect(normalizeLocalPortUrl('8000')).toBe('http://host.docker.internal:8000');
     expect(normalizeLocalPortUrl(':8000')).toBe('http://host.docker.internal:8000');
     expect(normalizeLocalPortUrl('http://localhost:8000')).toBe('http://host.docker.internal:8000');
-    expect(normalizeLocalPortUrl('http://127.0.0.1:8000/stream')).toBe('http://host.docker.internal:8000/stream');
-    expect(normalizeLocalPortUrl('https://events.riihimaenseurakunta.fi')).toBe('https://events.riihimaenseurakunta.fi');
+    expect(normalizeLocalPortUrl('http://127.0.0.1:8000/stream')).toBe(
+      'http://host.docker.internal:8000/stream',
+    );
+    expect(normalizeLocalPortUrl('https://events.riihimaenseurakunta.fi')).toBe(
+      'https://events.riihimaenseurakunta.fi',
+    );
     expect(normalizeLocalPortUrl(null)).toBe(null);
   });
 

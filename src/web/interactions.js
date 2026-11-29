@@ -273,7 +273,10 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     const isTotpUser = Boolean(user && user.totp_enabled_at);
     const messageKey = isTotpUser && !totpReady ? 'reverify_email_prompt' : undefined;
     res.send(
-      codePage(ctx, `${base(d.uid)}/code`, undefined, { resendAction: `${base(d.uid)}/resend`, messageKey }),
+      codePage(ctx, `${base(d.uid)}/code`, undefined, {
+        resendAction: `${base(d.uid)}/resend`,
+        messageKey,
+      }),
     );
   });
 

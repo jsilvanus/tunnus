@@ -1,9 +1,5 @@
 import { audit } from '../audit.js';
-import {
-  ServiceError,
-  validateServiceId,
-  validateServiceInput,
-} from './validate.js';
+import { ServiceError, validateServiceId, validateServiceInput } from './validate.js';
 
 export { ServiceError };
 
@@ -56,7 +52,10 @@ export function discoveredServiceJson(row) {
  * @param {import('pg').Pool} pool
  * @param {{ includeDisabled?: boolean, type?: string, venue?: string, capability?: string }} [filters]
  */
-export async function listServices(pool, { includeDisabled = false, type, venue, capability } = {}) {
+export async function listServices(
+  pool,
+  { includeDisabled = false, type, venue, capability } = {},
+) {
   const conditions = [];
   const params = [];
 

@@ -172,7 +172,7 @@ export function createPushRouter({
         // Direct endpoint send
         const { rows } = await pool.query(
           'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE endpoint = $1',
-          [endpoint]
+          [endpoint],
         );
         targets = rows;
       } else if (userId) {

@@ -4,17 +4,9 @@ export {
   fetchDiscoveryCatalog,
 } from './discovery.js';
 
-export {
-  createApiClient,
-  ApiError,
-  describeApiError,
-} from './http.js';
+export { createApiClient, ApiError, describeApiError } from './http.js';
 
-export {
-  ConfigError,
-  resolveClientConfig,
-  defaultConfigPath,
-} from './config.js';
+export { ConfigError, resolveClientConfig, defaultConfigPath } from './config.js';
 
 export {
   isPushSupported,
@@ -25,8 +17,4 @@ export {
   urlBase64ToUint8Array,
 } from './push.js';
 
-export {
-  emitNotificationEvent,
-  sendWebPushNotification,
-  sendRelayEmail,
-} from './notify.js';
+export { emitNotificationEvent, sendWebPushNotification, sendRelayEmail } from './notify.js';

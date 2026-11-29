@@ -64,8 +64,8 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret }) {
         typeof req.params.type === 'string'
           ? req.params.type
           : typeof req.query.type === 'string'
-          ? req.query.type
-          : undefined;
+            ? req.query.type
+            : undefined;
       const venue = typeof req.query.venue === 'string' ? req.query.venue : undefined;
       const capability =
         typeof req.query.capability === 'string' ? req.query.capability : undefined;
@@ -179,9 +179,18 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret }) {
   router.get('/discovery/services/:serviceId', handleGetService);
 
   // Authenticated OIDC client self-registration endpoints
-  router.put('/api/v1/discovery/services/:serviceId', parseJson, requireClientAuth, handlePutService);
+  router.put(
+    '/api/v1/discovery/services/:serviceId',
+    parseJson,
+    requireClientAuth,
+    handlePutService,
+  );
   router.delete('/api/v1/discovery/services/:serviceId', requireClientAuth, handleDeleteService);
-  router.post('/api/v1/discovery/services/:serviceId/heartbeat', requireClientAuth, handleHeartbeat);
+  router.post(
+    '/api/v1/discovery/services/:serviceId/heartbeat',
+    requireClientAuth,
+    handleHeartbeat,
+  );
   router.put('/discovery/services/:serviceId', parseJson, requireClientAuth, handlePutService);
   router.delete('/discovery/services/:serviceId', requireClientAuth, handleDeleteService);
   router.post('/discovery/services/:serviceId/heartbeat', requireClientAuth, handleHeartbeat);

@@ -156,7 +156,14 @@ describe('PII-Safe CLI Identity Enforcement', () => {
           const alias = params[1];
           if (alias === 'kirkkoherra') {
             return {
-              rows: [{ id: 'subj-1', tunnus_user_id: userAId, label: 'Kirkkoherra', pseudonym: 'kirkkoherra' }],
+              rows: [
+                {
+                  id: 'subj-1',
+                  tunnus_user_id: userAId,
+                  label: 'Kirkkoherra',
+                  pseudonym: 'kirkkoherra',
+                },
+              ],
             };
           }
           return { rows: [] };
@@ -166,7 +173,8 @@ describe('PII-Safe CLI Identity Enforcement', () => {
         if (sql.includes('mcp_identity_subjects')) {
           if (params[1] === userAId) return { rows: [{ id: 'subj-1', tunnus_user_id: userAId }] };
           if (params[1] === userBId) return { rows: [{ id: 'subj-2', tunnus_user_id: userBId }] };
-          if (params[1] === adminUserId) return { rows: [{ id: 'subj-admin', tunnus_user_id: adminUserId }] };
+          if (params[1] === adminUserId)
+            return { rows: [{ id: 'subj-admin', tunnus_user_id: adminUserId }] };
           return { rows: [] };
         }
 
@@ -199,9 +207,12 @@ describe('PII-Safe CLI Identity Enforcement', () => {
           if (sql.includes('r.handle = $2')) {
             const handle = params[1];
             const subjectId = mockRefs.get(handle);
-            if (subjectId === 'subj-1') return { rows: [{ id: 'subj-1', tunnus_user_id: userAId }] };
-            if (subjectId === 'subj-2') return { rows: [{ id: 'subj-2', tunnus_user_id: userBId }] };
-            if (handle.startsWith('ref-b')) return { rows: [{ id: 'subj-2', tunnus_user_id: userBId }] };
+            if (subjectId === 'subj-1')
+              return { rows: [{ id: 'subj-1', tunnus_user_id: userAId }] };
+            if (subjectId === 'subj-2')
+              return { rows: [{ id: 'subj-2', tunnus_user_id: userBId }] };
+            if (handle.startsWith('ref-b'))
+              return { rows: [{ id: 'subj-2', tunnus_user_id: userBId }] };
           }
           if (sql.includes('r.subject_id = $4')) {
             return { rows: [] };
@@ -210,7 +221,10 @@ describe('PII-Safe CLI Identity Enforcement', () => {
         }
 
         // group membership
-        if (sql.includes('FROM group_memberships') || sql.includes('INSERT INTO group_memberships')) {
+        if (
+          sql.includes('FROM group_memberships') ||
+          sql.includes('INSERT INTO group_memberships')
+        ) {
           return { rows: [], rowCount: 1 };
         }
 
@@ -339,7 +353,9 @@ describe('PII-Safe CLI Identity Enforcement', () => {
 
     const exitCode = await main(['users', 'list', '--email', 'matti@evl.fi'], io);
     expect(exitCode).toBe(1);
-    expect(errText.join('')).toContain('Search by direct email or name is disabled in restricted identity mode');
+    expect(errText.join('')).toContain(
+      'Search by direct email or name is disabled in restricted identity mode',
+    );
   });
 
   it('in ref_only mode, pseudonym inputs are rejected and only ref: handles are accepted', async () => {

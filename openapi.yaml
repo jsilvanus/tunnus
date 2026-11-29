@@ -1239,7 +1239,18 @@ components:
 
     AdminToken:
       type: object
-      required: [id, user_id, label, created_at, created_by, expires_at, last_used_at, revoked_at, identity_mode]
+      required:
+        [
+          id,
+          user_id,
+          label,
+          created_at,
+          created_by,
+          expires_at,
+          last_used_at,
+          revoked_at,
+          identity_mode,
+        ]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -1279,7 +1290,18 @@ components:
       type: object
       description: An AdminToken plus the token value, which is shown only in this response
       required:
-        [id, user_id, label, created_at, created_by, expires_at, last_used_at, revoked_at, identity_mode, token]
+        [
+          id,
+          user_id,
+          label,
+          created_at,
+          created_by,
+          expires_at,
+          last_used_at,
+          revoked_at,
+          identity_mode,
+          token,
+        ]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }

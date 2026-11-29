@@ -168,7 +168,11 @@ export function validateServiceInput(body, { isUpdate = false } = {}) {
   if (!isUpdate || body.name !== undefined) {
     if (!isUpdate && body.name === undefined) {
       details.push({ path: 'name', message: 'name is required' });
-    } else if (typeof body.name !== 'string' || body.name.trim().length === 0 || body.name.length > 100) {
+    } else if (
+      typeof body.name !== 'string' ||
+      body.name.trim().length === 0 ||
+      body.name.length > 100
+    ) {
       details.push({ path: 'name', message: 'name must be 1-100 characters' });
     } else {
       result.name = body.name.trim();
@@ -227,7 +231,10 @@ export function validateServiceInput(body, { isUpdate = false } = {}) {
   }
 
   if (body.capabilities !== undefined) {
-    if (!Array.isArray(body.capabilities) || !body.capabilities.every((c) => typeof c === 'string')) {
+    if (
+      !Array.isArray(body.capabilities) ||
+      !body.capabilities.every((c) => typeof c === 'string')
+    ) {
       details.push({ path: 'capabilities', message: 'capabilities must be an array of strings' });
     } else {
       result.capabilities = body.capabilities.map((c) => c.trim()).filter(Boolean);

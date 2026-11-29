@@ -12,7 +12,7 @@ describe('Web Push Relay Router & Validation', () => {
       validateSubscriptionBody({
         endpoint: 'https://push.example.com',
         keys: { p256dh: 'abc' },
-      }).ok
+      }).ok,
     ).toBe(false);
 
     const valid = validateSubscriptionBody({
@@ -38,7 +38,7 @@ describe('Web Push Relay Router & Validation', () => {
           pool: /** @type {any} */ (pool),
           token,
           vapidPublicKey,
-        })
+        }),
       );
     });
 
@@ -83,7 +83,7 @@ describe('Web Push Relay Router & Validation', () => {
       expect(res.body).toEqual({ ok: true });
       expect(pool.query).toHaveBeenCalledWith(
         'DELETE FROM push_subscriptions WHERE endpoint = $1',
-        ['https://push.example.com/sub1']
+        ['https://push.example.com/sub1'],
       );
     });
 
