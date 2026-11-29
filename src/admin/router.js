@@ -29,7 +29,7 @@ const INTERNAL = errorBody('internal', 'Internal error');
  *   reloadKeys: () => Promise<void>,
  *   getProvider?: () => any | any,
  *   validateResponses?: boolean,
- *   verifyOAuthToken?: (token: string) => Promise<{ ok: true, sub: string } | { ok: false, reason: string }>,
+ *   verifyOAuthToken?: (token: string) => Promise<{ ok: true, sub: string, claims?: Record<string, any> } | { ok: false, reason: string }>,
  * }} deps
  * @returns {express.Router}
  */
