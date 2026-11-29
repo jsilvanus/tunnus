@@ -33,7 +33,7 @@ function service(id, overrides = {}) {
 
 /** A fetch double that answers from a map of base URL to catalog body (or an Error). */
 function fakeFetch(answers) {
-  return vi.fn(async (url, init) => {
+  return vi.fn(async (url) => {
     const base = url.replace(/\/api\/v1\/discovery$/, '');
     const answer = answers[base];
     if (answer instanceof Error) throw answer;
