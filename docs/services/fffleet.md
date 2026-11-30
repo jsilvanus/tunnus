@@ -14,6 +14,6 @@ Two audiences: the orchestrator's job API and registration (`aud` = the orchestr
 | `prometheus`                                                     | metrics scraper                  | `fleet:metrics`                                                            | orchestrator |
 | existing app logins (Saarnavideo and others)                     | apps that submit directly        | `fleet:submit`, same client id as their fffleet login so jobs stay visible | orchestrator |
 
-No app gets `fleet:admin`; operators use the static token. Consumers of the relay (Sissi, Saarnavideo) never hold a fleet token: they hold `stt:use` or `fleet:flash` for the relay only.
+No app gets `fleet:admin`; operators use the static token. Consumers of the relay (Sissi, Saarnavideo) never hold a fleet token: they hold `stt:use` or `media:flash` for the relay only.
 
 Tunnus changes: add the `fleet:*` scopes to the service scope list and bind each client to one audience; no new discovery type is needed for the orchestrator itself. Client secrets go into the deploy side's secret store and each host's environment (`FFFLEET_CLIENT_ID`, `FFFLEET_CLIENT_SECRET`, `FFFLEET_TOKEN_URL`, `FFFLEET_TOKEN_RESOURCE`).
