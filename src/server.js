@@ -1,4 +1,5 @@
 import { createApp } from './app.js';
+import { configureServiceScopes } from './oidc/serviceScopes.js';
 import { loadClients, loadConfig } from './config.js';
 import { createPool, migrate } from './db.js';
 import { ensureDefaultGroups } from './accounts.js';
@@ -11,6 +12,7 @@ import { errorFields, logger } from './logger.js';
 const SHUTDOWN_GRACE_MS = 10_000;
 
 const config = loadConfig();
+configureServiceScopes(config.serviceScopes);
 const pool = createPool(config.databaseUrl);
 await migrate(pool);
 await ensureDefaultGroups(pool, config.defaultGroups);

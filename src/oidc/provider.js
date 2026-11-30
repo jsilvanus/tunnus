@@ -7,7 +7,9 @@ import { accountIdOf, touchLastLogin } from './loginActivity.js';
 import { pickLocale } from '../i18n.js';
 import { alwaysGroupsOf, scopeWithGroups } from './alwaysGroups.js';
 import {
-  SERVICE_SCOPES,
+  configureServiceScopes,
+  serviceScopeList,
+  isInServiceFamily,
   isServiceOnlyClient,
   isServiceScope,
   serviceScopesOf,
@@ -180,6 +182,8 @@ export function createResourceServerInfoResolver({ config, clients }) {
  * @param {{ config: import('../config.js').Config, pool: import('pg').Pool, clients: Record<string, any>[], jwks: { keys: any[] } }} deps
  */
 export function createProvider({ config, pool, clients, jwks }) {
+  // Same registry the client validation uses (server.js also sets it before the clients load).
+  configureServiceScopes(config.serviceScopes);
   const alwaysGroups = alwaysGroupsOf(clients);
   const day = 24 * 60 * 60;
   /** @param {any} ctx */
@@ -204,7 +208,7 @@ export function createProvider({ config, pool, clients, jwks }) {
   );
 
   const mcpOauth = Boolean(config.mcp?.oauthEnabled);
-  const scopes = ['openid', 'offline_access', 'email', 'profile', 'groups', ...SERVICE_SCOPES];
+  const scopes = ['openid', 'offline_access', 'email', 'profile', 'groups', ...serviceScopeList()];
   if (mcpOauth) scopes.push('mcp');
 
   const findAccount = createFindAccount(pool);
@@ -378,8 +382,11 @@ export function createProvider({ config, pool, clients, jwks }) {
       // Service scopes belong to the client credentials grant only; never to a person's sign-in.
       const asked = splitScope(params.get('scope') ?? '');
       let changed = false;
-      if (asked.some(isServiceScope)) {
-        params.set('scope', asked.filter((sc) => !isServiceScope(sc)).join(' '));
+      if (asked.some((sc) => isServiceScope(sc) || isInServiceFamily(sc))) {
+        params.set(
+          'scope',
+          asked.filter((sc) => !isServiceScope(sc) && !isInServiceFamily(sc)).join(' '),
+        );
         changed = true;
       }
       const scope = scopeWithGroups(

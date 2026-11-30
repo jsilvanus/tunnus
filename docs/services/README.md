@@ -17,9 +17,9 @@ Rules that apply to every row: hostnames, IPs, secrets and real group names are 
 | Canva app                         | people sign in (Canva listener on pigateway)    | code flow                                    | built                                                               | [canva.md](canva.md)                             |
 | picontrol and pigateway listeners | people                                          | PIN today; Tunnus on the Canva listener only | live (PIN), no service tokens yet                                   | [picontrol-pigateway.md](picontrol-pigateway.md) |
 
-## Service scopes registry (proposed)
+## Service scopes registry (built, 0.14.0)
 
-`src/oidc/serviceScopes.js` is a fixed list: only `stt:*` exists today. Every row below needs a Tunnus change; the notify plan proposes turning the list into a registry per capability so a new capability does not edit one constant. Never grant a wildcard or an `admin`-style service scope that is not listed here.
+`src/oidc/serviceScopes.js` is a registry of families with built-in actions for every row below; a deployment adds instances (printer ids, feeds, streams) or new families with `SERVICE_SCOPES` (see `docs/deployment.md`, "Service scopes"). Families marked with instances also have `<family>:<action>:<instance>` and `<family>:<action>:*` scopes: `media`, `print`, `relay`, `publish`; any family can be given instances in the config. Never grant an `admin`-style service scope that is not listed here (`print:admin` stays reserved and is not registered).
 
 | Capability                                | Scopes                                                                                    | Resource (`aud`)                                  | Plan                                          |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------- |

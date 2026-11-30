@@ -93,6 +93,32 @@ the scope is not even granted. `clients.example.json` lists both types
 (`["authorization_code", "refresh_token"]`) for that reason. JSON has no comments,
 so the explanation is here.
 
+### Service scopes
+
+Service scopes come from a registry of families: `<family>:<action>`, and for families with instances
+`<family>:<action>:<instance>` and `<family>:<action>:*` (every instance), for example
+`print:submit:hall` (one printer) or `print:submit:*`. Built-in families: `stt`, `media`, `fleet`,
+`print`, `notify`, `relay`, `events`, `publish` (`docs/services/README.md` lists the actions). A
+deployment adds instances or new families with `SERVICE_SCOPES`, a JSON string, without a release:
+
+```
+SERVICE_SCOPES={"families":{"print":{"instances":["hall","office"]},"signage":{"actions":["push"],"instances":["lobby"]}}}
+```
+
+- For a built-in family `actions` are added and `instances` replace the built-in list; a new family
+  needs `actions`. Names are lowercase (`a-z`, digits, `-`, max 32), instances too. The restart
+  picks the change up; a client record that names a scope the registry does not know is refused.
+- Reserved, never a service family: `openid`, `offline_access`, `email`, `profile`, `groups`, `mcp`,
+  `canva`, `sissi`, `picontrol`, `sound`, `pa`.
+- Service scopes never reach a person: any scope starting with a registered family name is removed
+  from `GET /auth`, and a resource server is offered them only on `client_credentials`.
+- Ask for the scopes in the token request (`scope=`): the token carries only the scopes asked for
+  (within the client's list). `createServiceTokenSource` does this from the catalog entry.
+- A resource server decides per instance with `scopeAllows(scopes, 'print:submit', 'hall')`
+  (`src/client/scopeAllows.js`, also exported from the client entry): granted for the instance scope,
+  the wildcard, or the plain action scope (as "all instances"; pass `{ bareMeansAll: false }` to
+  refuse that). `scopeInstances` lists the instances a token names.
+
 ### Service clients (client credentials)
 
 A service (an app on the VPS, a worker) that has no user gets tokens with the client credentials
@@ -101,8 +127,8 @@ updated or loaded from the file):
 
 - `grant_types` is exactly `["client_credentials"]`. It cannot be combined with sign-in grants.
 - `token_endpoint_auth_method` is `client_secret_basic` or `client_secret_post` (never `none`).
-- `scope` lists the service scopes it may ask for: `stt:use`, `stt:read`, `stt:admin`. Nothing else
-  is accepted (no `openid`, `groups`, `mcp`).
+- `scope` lists the service scopes it may ask for (see "Service scopes" below). Nothing else is
+  accepted (no `openid`, `groups`, `mcp`).
 - `allowed_resources` lists the resource URIs it may get tokens for. A token request for another
   resource is refused (`invalid_target`); without a `resource` parameter the first listed one is used.
 - No `redirect_uris` are needed.

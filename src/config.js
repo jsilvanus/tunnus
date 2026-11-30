@@ -1,3 +1,4 @@
+import { parseServiceScopesConfig } from './oidc/serviceScopes.js';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { findLocalLogoFile, findLocalFaviconFile } from './branding.js';
@@ -304,6 +305,8 @@ export function loadConfig(env = process.env, io = {}) {
       intervalHours,
     },
     allowedResourceOrigins: parseList(env.ALLOWED_RESOURCE_ORIGINS),
+    // Service scope families (print printers, new capabilities); see src/oidc/serviceScopes.js.
+    serviceScopes: parseServiceScopesConfig(env.SERVICE_SCOPES),
     mcp: {
       enabled: mcpEnabled,
       oauthEnabled: mcpOauthEnabled,
