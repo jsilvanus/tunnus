@@ -9,8 +9,9 @@ Sources read: this repo (`src/oidc/serviceScopes.js`, `src/clients/validate.js`,
 Let any parish app send a notification (email now, SMS now, phone call later) through one place, without holding provider keys or contact details, and without a person signed in. Apps authenticate to `pinotify` with a Tunnus service token; `pinotify` decides who may be told what and how often.
 
 Two products, one design:
+
 - **pinotify** is the parish-wide sender. It owns contacts, consent, provider secrets and the log. It is the resource server for this capability.
-- **lcyt-notify** stays LCYT's own per-project sender (LCYT users, LCYT sessions). It does not take Tunnus tokens. It moves to `notify-core` later (library swap, no new auth). If LCYT itself wants to raise a church-level alert, it is a *client* of pinotify like any other app.
+- **lcyt-notify** stays LCYT's own per-project sender (LCYT users, LCYT sessions). It does not take Tunnus tokens. It moves to `notify-core` later (library swap, no new auth). If LCYT itself wants to raise a church-level alert, it is a _client_ of pinotify like any other app.
 
 People (admins editing contacts and providers) keep using user sign-in. Service tokens never carry write access to contacts or providers.
 
@@ -19,22 +20,23 @@ People (admins editing contacts and providers) keep using user sign-in. Service 
 Built in 0.13.0 [V: read in this repo]: `client_credentials` for clients whose `grant_types` is exactly `["client_credentials"]`, per-client `scope` and `allowed_resources`, RS256 JWT of 10 minutes with `aud`, `scope`, `client_id`, no user claims, service scopes never reach a person's token, `SERVICE_TYPES`, `GET /api/v1/discovery?fresh=`, and the helpers `createServiceTokenSource` and `createTokenVerifier`.
 
 Gaps for notify:
+
 1. `SERVICE_SCOPES` is a fixed list that names only `stt:*`. `notify:*` scopes must be added, and the list should become "scopes per capability" so the next capability does not edit the same constant.
 2. `SERVICE_TYPES` has no `notify`.
-3. A token tells the resource server *who* the caller is (`client_id`, also `sub`) and *what coarse thing* it may do (scope). It does not say *which contacts* the caller may reach. Tunnus does not know contact slugs, so that stays in pinotify (section 4).
+3. A token tells the resource server _who_ the caller is (`client_id`, also `sub`) and _what coarse thing_ it may do (scope). It does not say _which contacts_ the caller may reach. Tunnus does not know contact slugs, so that stays in pinotify (section 4).
 
 No change is needed to the token endpoint, the DB schema, the verifier or the token source.
 
 ## 3. Tunnus changes (small, same shape as stt)
 
-| # | Change |
-|---|---|
-| N1 | Scopes `notify:send` (send to a contact or role), `notify:read` (read the log entries the caller itself produced). Added to the service scope registry; never in a person's token. |
-| N2 | No `notify:admin` for services. Contacts and providers are edited by a signed-in person with the superuser group (suggested group `notify-admin`), not by a token. Revisit only if automation of contact lists is ever wanted. |
-| N3 | `SERVICE_TYPES.NOTIFY = 'notify'`; discovery docs and `openapi.yaml`; `auth` shape `{ type: 'tunnus-client-credentials', resource, scopes: ['notify:send'] }` as for stt. |
-| N4 | Refactor `serviceScopes.js` to a registry (`{ stt: [...], notify: [...] }`) with the same exports (`SERVICE_SCOPES` stays the flat list, `isServiceScope` unchanged) so nothing else moves. |
-| N5 | `clients.example.json` entries, `docs/deployment.md` "Service clients" gets a notify paragraph, a handoff doc `docs/notify-deploy-handoff.md` for the deploy project (client records and secrets are deploy work). |
-| N6 | Tests next to the stt ones: a notify client gets `notify:send` for the notify resource, gets `invalid_scope` for `stt:use`, `invalid_target` for another resource, a person's token never contains `notify:*`. Version bump 0.14.0, no migration. |
+| #   | Change                                                                                                                                                                                                                                            |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| N1  | Scopes `notify:send` (send to a contact or role), `notify:read` (read the log entries the caller itself produced). Added to the service scope registry; never in a person's token.                                                                |
+| N2  | No `notify:admin` for services. Contacts and providers are edited by a signed-in person with the superuser group (suggested group `notify-admin`), not by a token. Revisit only if automation of contact lists is ever wanted.                    |
+| N3  | `SERVICE_TYPES.NOTIFY = 'notify'`; discovery docs and `openapi.yaml`; `auth` shape `{ type: 'tunnus-client-credentials', resource, scopes: ['notify:send'] }` as for stt.                                                                         |
+| N4  | Refactor `serviceScopes.js` to a registry (`{ stt: [...], notify: [...] }`) with the same exports (`SERVICE_SCOPES` stays the flat list, `isServiceScope` unchanged) so nothing else moves.                                                       |
+| N5  | `clients.example.json` entries, `docs/deployment.md` "Service clients" gets a notify paragraph, a handoff doc `docs/notify-deploy-handoff.md` for the deploy project (client records and secrets are deploy work).                                |
+| N6  | Tests next to the stt ones: a notify client gets `notify:send` for the notify resource, gets `invalid_scope` for `stt:use`, `invalid_target` for another resource, a person's token never contains `notify:*`. Version bump 0.14.0, no migration. |
 
 Resource URI: the exact base URL of pinotify's API, for example `https://<pinotify host>/api/v1/notify`. Caller and pinotify must use the same string (as for stt). A wrong string fails with `invalid_target`, which is the intended early failure.
 
@@ -71,24 +73,25 @@ pinotify registers itself like other services: `PUT /api/v1/discovery/services/<
 
 One client per consumer, one scope, one resource (least privilege). Suggested set, in priority order:
 
-| Client id | Wants to tell | Targets (policy) |
-|---|---|---|
-| `pirundown` | rule firing (candle check, cue not done) | operator roles |
-| `pitimer` | scheduled job failed, YouTube timer could not edit broadcast | ops |
-| `pitube` | broadcast or caption failure | ops |
-| `saarnavideo` | render or transcription finished or failed | the project owner role |
-| `piperception` via pigateway | candles lit/unlit, person detected (only if wanted) | candle-watch |
-| `picontrol` | needs a person's attention (system alarm) | ops |
-| `lcyt` | stream down, church-level alert | ops |
-| `sipsi` | print job failed | ops |
+| Client id                    | Wants to tell                                                | Targets (policy)       |
+| ---------------------------- | ------------------------------------------------------------ | ---------------------- |
+| `pirundown`                  | rule firing (candle check, cue not done)                     | operator roles         |
+| `pitimer`                    | scheduled job failed, YouTube timer could not edit broadcast | ops                    |
+| `pitube`                     | broadcast or caption failure                                 | ops                    |
+| `saarnavideo`                | render or transcription finished or failed                   | the project owner role |
+| `piperception` via pigateway | candles lit/unlit, person detected (only if wanted)          | candle-watch           |
+| `picontrol`                  | needs a person's attention (system alarm)                    | ops                    |
+| `lcyt`                       | stream down, church-level alert                              | ops                    |
+| `sipsi`                      | print job failed                                             | ops                    |
 
 Signage (Sissi) and fffleet are not obvious senders; add only when a real use appears.
 
 ## 8. Resilience: alerts must not depend on the VPS
 
-Tunnus runs on the church VPS; most senders and pinotify may run on the Pi or the operator PC. A notification system that goes quiet when the VPS or the internet is down is worst exactly when it is needed. Token facts: access tokens live 10 minutes and the token source caches them; JWKS can be cached long; a *new* token needs Tunnus reachable.
+Tunnus runs on the church VPS; most senders and pinotify may run on the Pi or the operator PC. A notification system that goes quiet when the VPS or the internet is down is worst exactly when it is needed. Token facts: access tokens live 10 minutes and the token source caches them; JWKS can be cached long; a _new_ token needs Tunnus reachable.
 
 Proposed rules:
+
 - The verifier caches JWKS for hours and keeps using the cached keys when Tunnus is unreachable. Tokens already held keep working until `exp`.
 - The token source refreshes early (for example 2 minutes before expiry) so a short Tunnus outage does not cause failures.
 - For **LAN-local** callers on the same Pi, pinotify also accepts a per-caller static bearer from its environment (not in git), as the fallback and as the first step before Tunnus is deployed. Remote callers (operator PC, VPS) use Tunnus only.
@@ -104,14 +107,14 @@ Proposed rules:
 
 ## 10. Phases
 
-| Phase | Work | Where | Needs |
-|---|---|---|---|
-| P1 | N1 to N6 | tunnus (one PR) | Juha's go |
-| P2 | `notify-core` gets the sender-aware limits and the secret box/JSON storage already planned | notify-core | licence decision (extraction plan) |
-| P3 | `pinotify` with token verify, caller policy, discovery registration, static-bearer fallback; first caller is its own test button | pinotify | host decision (Pi or VPS) |
-| P4 | client records and secrets | deploy project ("Seurakunnan appit") per `notify-deploy-handoff.md` | P1 deployed |
-| P5 | consumers one by one: `pirundown`, `pitimer`, `pitube`, then the rest, each through `createServiceTokenSource` | each app's repo | each owner's go; sound/PA rules are unaffected (notification only, no audio) |
-| P6 | LCYT: `lcyt-notify` imports `notify-core` (separate, already planned); `lcyt` as a pinotify client only if wanted | live-captions-yt | LCYT thread |
+| Phase | Work                                                                                                                             | Where                                                               | Needs                                                                        |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| P1    | N1 to N6                                                                                                                         | tunnus (one PR)                                                     | Juha's go                                                                    |
+| P2    | `notify-core` gets the sender-aware limits and the secret box/JSON storage already planned                                       | notify-core                                                         | licence decision (extraction plan)                                           |
+| P3    | `pinotify` with token verify, caller policy, discovery registration, static-bearer fallback; first caller is its own test button | pinotify                                                            | host decision (Pi or VPS)                                                    |
+| P4    | client records and secrets                                                                                                       | deploy project ("Seurakunnan appit") per `notify-deploy-handoff.md` | P1 deployed                                                                  |
+| P5    | consumers one by one: `pirundown`, `pitimer`, `pitube`, then the rest, each through `createServiceTokenSource`                   | each app's repo                                                     | each owner's go; sound/PA rules are unaffected (notification only, no audio) |
+| P6    | LCYT: `lcyt-notify` imports `notify-core` (separate, already planned); `lcyt` as a pinotify client only if wanted                | live-captions-yt                                                    | LCYT thread                                                                  |
 
 Nothing here is deployed from the media project; P4 and anything on the VPS belong to the deploy project.
 
