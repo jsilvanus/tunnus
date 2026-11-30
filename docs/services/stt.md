@@ -6,11 +6,11 @@ Status: **built.** Tunnus 0.13.0 has the grant, scopes and `stt` discovery type.
 - Providers behind the relay: the operator PC GPU host through a tunnel now; an fffleet worker or Hetzner burst machine later (see [fffleet.md](fffleet.md)). Consumers never see the provider.
 - Grant: `client_credentials`. Scopes: `stt:use` (submit, read own jobs), `stt:read`, `stt:admin` (relay management, not for apps).
 
-| Client id | Scopes | Resource | Status |
-|---|---|---|---|
-| `saarnavideo` | `stt:use` | relay stt base URL | proposed |
-| `sissi` | `stt:use` | relay stt base URL | proposed |
-| relay discovery client (existing) | none; registers the `stt-batch` catalog entry | n/a | live pattern (as `media-relay`) |
+| Client id                         | Scopes                                        | Resource           | Status                          |
+| --------------------------------- | --------------------------------------------- | ------------------ | ------------------------------- |
+| `saarnavideo`                     | `stt:use`                                     | relay stt base URL | proposed                        |
+| `sissi`                           | `stt:use`                                     | relay stt base URL | proposed                        |
+| relay discovery client (existing) | none; registers the `stt-batch` catalog entry | n/a                | live pattern (as `media-relay`) |
 
 Groups: none. People do not call this by hand yet (group-based use through the code flow is not built).
 
