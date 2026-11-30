@@ -1510,7 +1510,7 @@ components:
           items: { type: string }
         scope:
           type: string
-          description: Space-separated scopes. Required for a service client (grant_types client_credentials), which may only list stt:use, stt:read and stt:admin.
+          description: Space-separated scopes. Required for a service client (grant_types client_credentials), which may only list registered service scopes (families such as stt, media, fleet, print, notify, relay, events, publish, with optional instance scopes like print:submit:hall and print:submit:*; see docs/deployment.md, "Service scopes").
         backchannel_logout_uri: { type: string }
         backchannel_logout_session_required: { type: boolean }
         id_token_signed_response_alg: { type: string }
@@ -1551,7 +1551,7 @@ components:
           items: { type: string }
         scope:
           type: string
-          description: Space-separated scopes. Required for a service client (grant_types client_credentials), which may only list stt:use, stt:read and stt:admin.
+          description: Space-separated scopes. Required for a service client (grant_types client_credentials), which may only list registered service scopes (families such as stt, media, fleet, print, notify, relay, events, publish, with optional instance scopes like print:submit:hall and print:submit:*; see docs/deployment.md, "Service scopes").
         backchannel_logout_uri: { type: [string, 'null'] }
         backchannel_logout_session_required: { type: boolean }
         id_token_signed_response_alg: { type: string }

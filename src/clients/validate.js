@@ -1,7 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import Provider, { errors as oidcErrors } from 'oidc-provider';
 import { generateKey } from '../oidc/keys.js';
-import { SERVICE_SCOPES, isServiceOnlyClient, splitScope } from '../oidc/serviceScopes.js';
+import {
+  isServiceOnlyClient,
+  isServiceScope,
+  serviceScopeList,
+  splitScope,
+} from '../oidc/serviceScopes.js';
 
 export const CLIENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
@@ -317,7 +322,7 @@ export function serviceClientRuleDetails(meta) {
   const details = [];
   const grants = Array.isArray(meta.grant_types) ? meta.grant_types : [];
   if (!grants.includes('client_credentials')) {
-    if (splitScope(meta.scope).some((sc) => SERVICE_SCOPES.includes(sc))) {
+    if (splitScope(meta.scope).some((sc) => isServiceScope(sc))) {
       details.push({
         path: '/scope',
         message: 'service scopes are only for clients with the client_credentials grant',
@@ -340,10 +345,10 @@ export function serviceClientRuleDetails(meta) {
   const scopes = splitScope(meta.scope);
   if (scopes.length === 0) {
     details.push({ path: '/scope', message: 'a service client must list its scopes' });
-  } else if (scopes.some((sc) => !SERVICE_SCOPES.includes(sc))) {
+  } else if (scopes.some((sc) => !isServiceScope(sc))) {
     details.push({
       path: '/scope',
-      message: `a service client may only use: ${SERVICE_SCOPES.join(', ')}`,
+      message: `a service client may only use registered service scopes (${serviceScopeList().join(', ')})`,
     });
   }
   if (!Array.isArray(meta.allowed_resources) || meta.allowed_resources.length === 0) {
@@ -400,20 +405,24 @@ class DummyAdapter {
 
 /** @type {Provider | undefined} */
 let fallbackProvider;
+/** Scope list the cached provider was built with (rebuilt when the service scopes change). */
+let fallbackScopesKey = '';
 
 /**
  * Cached fallback provider for validating client metadata when no live provider is passed.
  * @returns {Provider}
  */
 function getFallbackProvider() {
-  if (!fallbackProvider) {
+  const scopesKey = serviceScopeList().join(' ');
+  if (!fallbackProvider || fallbackScopesKey !== scopesKey) {
+    fallbackScopesKey = scopesKey;
     const { priv } = generateKey();
     fallbackProvider = new Provider('https://tunnus.invalid', {
       adapter: DummyAdapter,
       jwks: { keys: [priv] },
       cookies: { keys: ['tunnus-client-validation-cookie-key'] },
       extraClientMetadata: { properties: EXTRA_CLIENT_METADATA_PROPERTIES },
-      scopes: ['openid', 'offline_access', 'email', 'profile', 'groups', ...SERVICE_SCOPES],
+      scopes: ['openid', 'offline_access', 'email', 'profile', 'groups', ...serviceScopeList()],
       features: {
         clientCredentials: { enabled: true },
         devInteractions: { enabled: false },

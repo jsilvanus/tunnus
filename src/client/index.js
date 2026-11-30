@@ -8,6 +8,8 @@ export { createServiceTokenSource, authRequirementOf } from './serviceToken.js';
 
 export { createTokenVerifier, verifyAccessToken } from './verifyToken.js';
 
+export { scopeAllows, scopeInstances } from './scopeAllows.js';
+
 export { createApiClient, ApiError, describeApiError } from './http.js';
 
 export { ConfigError, resolveConfig as resolveClientConfig, defaultConfigPath } from './config.js';

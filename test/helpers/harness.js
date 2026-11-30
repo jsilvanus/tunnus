@@ -1,3 +1,4 @@
+import { configureServiceScopes } from '../../src/oidc/serviceScopes.js';
 import http from 'node:http';
 import * as client from 'openid-client';
 import { expect, vi } from 'vitest';
@@ -94,6 +95,7 @@ export async function startTunnus({ schema, env = {}, clients, transport }) {
     KEY_RELOAD_INTERVAL_SECONDS: '0',
     ...env,
   });
+  configureServiceScopes(config.serviceScopes);
   const pool = createPool(config.databaseUrl, schema);
   await migrate(pool);
   await ensureDefaultGroups(pool, config.defaultGroups);
