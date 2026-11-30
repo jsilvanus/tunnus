@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import Provider, { errors as oidcErrors } from 'oidc-provider';
 import { generateKey } from '../oidc/keys.js';
+import { SERVICE_SCOPES, isServiceOnlyClient, splitScope } from '../oidc/serviceScopes.js';
 
 export const CLIENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
@@ -13,6 +14,7 @@ export const ALLOWED_METADATA_KEYS = new Set([
   'first_party',
   'always_include_groups',
   'allowed_resources',
+  'scope',
   'backchannel_logout_uri',
   'backchannel_logout_session_required',
   'id_token_signed_response_alg',
@@ -213,6 +215,16 @@ export function validateMetadata(metadata, { allowNullClear = false } = {}) {
       continue;
     }
 
+    if (key === 'scope') {
+      const scopes = typeof value === 'string' ? splitScope(value) : null;
+      if (scopes === null || scopes.length === 0) {
+        details.push({ path: '/scope', message: 'must be a space-separated list of scopes' });
+      } else {
+        cleaned[key] = scopes.join(' ');
+      }
+      continue;
+    }
+
     if (key === 'backchannel_logout_uri') {
       if (value === null && allowNullClear) {
         cleaned[key] = null;
@@ -293,6 +305,57 @@ export function validateMetadata(metadata, { allowNullClear = false } = {}) {
 }
 
 /**
+ * Rules for the client credentials grant. A client that may use it is a service client:
+ * it holds a secret, it is limited to the service scopes it lists in `scope`, and it can only get
+ * tokens for resources named in `allowed_resources`. It cannot mix the grant with sign-in grants
+ * (least privilege: a leaked service secret never yields a person's token path).
+ * @param {Record<string, any>} meta Cleaned metadata (a full record on create/put, merged on patch).
+ * @returns {{ path: string, message: string }[]}
+ */
+export function serviceClientRuleDetails(meta) {
+  /** @type {{ path: string, message: string }[]} */
+  const details = [];
+  const grants = Array.isArray(meta.grant_types) ? meta.grant_types : [];
+  if (!grants.includes('client_credentials')) {
+    if (splitScope(meta.scope).some((sc) => SERVICE_SCOPES.includes(sc))) {
+      details.push({
+        path: '/scope',
+        message: 'service scopes are only for clients with the client_credentials grant',
+      });
+    }
+    return details;
+  }
+  if (!isServiceOnlyClient(meta)) {
+    details.push({
+      path: '/grant_types',
+      message: 'client_credentials cannot be combined with other grant types',
+    });
+  }
+  if ((meta.token_endpoint_auth_method ?? 'client_secret_basic') === 'none') {
+    details.push({
+      path: '/token_endpoint_auth_method',
+      message: 'client_credentials needs client_secret_basic or client_secret_post',
+    });
+  }
+  const scopes = splitScope(meta.scope);
+  if (scopes.length === 0) {
+    details.push({ path: '/scope', message: 'a service client must list its scopes' });
+  } else if (scopes.some((sc) => !SERVICE_SCOPES.includes(sc))) {
+    details.push({
+      path: '/scope',
+      message: `a service client may only use: ${SERVICE_SCOPES.join(', ')}`,
+    });
+  }
+  if (!Array.isArray(meta.allowed_resources) || meta.allowed_resources.length === 0) {
+    details.push({
+      path: '/allowed_resources',
+      message: 'a service client must list the resources it may get tokens for',
+    });
+  }
+  return details;
+}
+
+/**
  * Normalize a client definition into the shape expected by oidc-provider.
  * Strips null/undefined fields so optional cleared properties do not fail oidc-provider's schema.
  * @param {Record<string, any>} client
@@ -305,8 +368,11 @@ export function normalizeClientForProvider(client) {
   for (const [k, v] of Object.entries(rest)) {
     if (v !== undefined && v !== null) cleaned[k] = v;
   }
+  // A service client signs nobody in: no response types, and its token endpoint auth is a secret.
+  const serviceOnly = isServiceOnlyClient(cleaned);
   return {
     id_token_signed_response_alg: 'RS256',
+    ...(serviceOnly ? { response_types: [] } : {}),
     ...cleaned,
     client_id: String(client_id),
     always_include_groups: Boolean(always_include_groups),
@@ -347,7 +413,9 @@ function getFallbackProvider() {
       jwks: { keys: [priv] },
       cookies: { keys: ['tunnus-client-validation-cookie-key'] },
       extraClientMetadata: { properties: EXTRA_CLIENT_METADATA_PROPERTIES },
+      scopes: ['openid', 'offline_access', 'email', 'profile', 'groups', ...SERVICE_SCOPES],
       features: {
+        clientCredentials: { enabled: true },
         devInteractions: { enabled: false },
         backchannelLogout: { enabled: true },
         rpInitiatedLogout: { enabled: true },
@@ -364,6 +432,10 @@ function getFallbackProvider() {
  * @param {Provider} [provider]
  */
 export async function validateWithOidcProvider(clientObj, provider) {
+  const ruleDetails = serviceClientRuleDetails(clientObj);
+  if (ruleDetails.length > 0) {
+    throw new ClientError('invalid_request', ruleDetails[0].message, ruleDetails);
+  }
   const targetProvider = provider ?? getFallbackProvider();
   try {
     await targetProvider.Client.validate(

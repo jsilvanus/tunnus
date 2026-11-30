@@ -93,6 +93,31 @@ the scope is not even granted. `clients.example.json` lists both types
 (`["authorization_code", "refresh_token"]`) for that reason. JSON has no comments,
 so the explanation is here.
 
+### Service clients (client credentials)
+
+A service (an app on the VPS, a worker) that has no user gets tokens with the client credentials
+grant. It is a separate kind of client, with strict rules (enforced when the client is created,
+updated or loaded from the file):
+
+- `grant_types` is exactly `["client_credentials"]`. It cannot be combined with sign-in grants.
+- `token_endpoint_auth_method` is `client_secret_basic` or `client_secret_post` (never `none`).
+- `scope` lists the service scopes it may ask for: `stt:use`, `stt:read`, `stt:admin`. Nothing else
+  is accepted (no `openid`, `groups`, `mcp`).
+- `allowed_resources` lists the resource URIs it may get tokens for. A token request for another
+  resource is refused (`invalid_target`); without a `resource` parameter the first listed one is used.
+- No `redirect_uris` are needed.
+
+The access token is a short-lived (10 minutes) RS256 JWT: `aud` = the resource, `scope`, `client_id`,
+`sub` = the client id, no user claims. There is no refresh token; ask again when it is close to
+expiry (`createServiceTokenSource` in `src/client/serviceToken.js` caches and renews). Revocation is
+the short lifetime plus disabling or rotating the client. Service scopes are never put into a
+person's token: they are stripped from `GET /auth`, and the resource server only offers them to a
+`client_credentials` request.
+
+A resource server verifies the token with `createTokenVerifier` (`src/client/verifyToken.js`: JWKS from
+`<issuer>/jwks`, issuer, audience, expiry with skew, required scope). `clients.example.json` has an
+example service client.
+
 `offline_access` is also dropped unless the request has `prompt=consent`. This
 is how oidc-provider follows the specification; a client that wants refresh
 tokens must send `prompt=consent` in the authorization request.

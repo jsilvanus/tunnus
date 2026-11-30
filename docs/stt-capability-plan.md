@@ -1,12 +1,27 @@
 # Plan: transcription (`stt`) as a Tunnus-discoverable capability
 
-Status: DRAFT, 2026-11-30. Planning only. Companion to `jsilvanus/web-radio-relay` `docs/stt-tunnel-plan.md`: the relay fronts the capability (providers: operator-PC tunnel now, fffleet or Hetzner burst later) and registers it here. This document lists what **Tunnus** needs so that any current or future parish service can find transcription and authenticate to it without knowing who provides it.
+Status: BUILT 2026-11-30 (T1 to T6, T8); T7 (client records) is deploy work, see the handoff in `docs/stt-deploy-handoff.md`. Companion to `jsilvanus/web-radio-relay` `docs/stt-tunnel-plan.md`: the relay fronts the capability (providers: operator-PC tunnel now, fffleet or Hetzner burst later) and registers it here. This document lists what **Tunnus** needs so that any current or future parish service can find transcription and authenticate to it without knowing who provides it.
 
 ## 1. What exists today [V: read in this repo]
 
 - Discovery: `GET /api/v1/discovery` with `type`, `venue`, `capability` filters; self-registration `PUT /api/v1/discovery/services/{id}` by an OIDC client (client id and secret), heartbeat, ownership by `owner_client_id`; table `discovery_services` with a free `auth jsonb`; `SERVICE_TYPES` and `fetchDiscoveryCatalog` in `src/client/discovery.js` (also the `@tunnus/discovery` package).
-- Tokens: authorization-code and refresh-token grants only (`grant_types` per client, default `authorization_code`). RS256 tokens verified by apps against `<issuer>/jwks`. Resource indicators are limited to `config.mcp.resourceUrl`; `docs/mcp-centralization-plan.md` already plans `allowed_resources` per client for downstream resources.
+- Tokens: authorization-code and refresh-token grants only (`grant_types` per client, default `authorization_code`). RS256 tokens verified by apps against `<issuer>/jwks`. Per-client `allowed_resources` already existed (resource indicators, RFC 8707).
 - No service-to-service grant: a VPS service cannot obtain a token without a user.
+
+## Implemented (version 0.13.0)
+
+| #   | Done as                                                                                                                                                                                                                                                                                                                                                                  |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| T1  | `features.clientCredentials` on; `ClientCredentials` TTL 600 s; token is an RS256 JWT with `aud`, `scope`, `client_id`, `sub` = client id, no user claims. Only for clients whose `grant_types` is exactly `["client_credentials"]` (`src/oidc/provider.js`, `src/clients/validate.js` `serviceClientRuleDetails`, applied on create, put, patch and for `CLIENTS_FILE`) |
+| T2  | `allowed_resources` was already there; new `scope` client metadata is the per-client allowed scopes. A service client must list its scopes and resources; another resource answers `invalid_target`, another scope `invalid_scope`                                                                                                                                       |
+| T3  | Service scopes `stt:use`, `stt:read`, `stt:admin` (`src/oidc/serviceScopes.js`). Never in a person's token: stripped from `GET /auth`, and only offered to a resource server on a `client_credentials` request. Group-based use by people is **not** built (open)                                                                                                        |
+| T4  | `SERVICE_TYPES.STT`, discovery docs, the `auth` shape                                                                                                                                                                                                                                                                                                                    |
+| T5  | `GET /api/v1/discovery?fresh=<seconds>` (and `fetchDiscoveryCatalog({ freshSeconds })`) leaves out services that stopped heartbeating                                                                                                                                                                                                                                    |
+| T6  | `src/client/serviceToken.js` (`createServiceTokenSource`, `authRequirementOf`) and `src/client/verifyToken.js` (`createTokenVerifier`, `verifyAccessToken`), exported from `src/client/index.js`; zero dependencies                                                                                                                                                      |
+| T7  | Deploy work (client records, secrets): `docs/stt-deploy-handoff.md`                                                                                                                                                                                                                                                                                                      |
+| T8  | `docs/deployment.md` ("Service clients"), `docs/discovery-api.md`, `clients.example.json`, `openapi.yaml`; tests `test/serviceClients.test.js`, `test/serviceClients.integration.test.js`, discovery tests                                                                                                                                                               |
+
+The rest of this document is the original plan, kept for the reasoning.
 
 ## 2. What Tunnus needs
 

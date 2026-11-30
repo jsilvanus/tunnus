@@ -1419,6 +1419,7 @@ components:
         grant_types: { type: array, items: { type: string } }
         response_types: { type: array, items: { type: string } }
         allowed_resources: { type: array, items: { type: string } }
+        scope: { type: [string, 'null'] }
         backchannel_logout_uri: { type: [string, 'null'] }
         backchannel_logout_session_required: { type: [boolean, 'null'] }
         id_token_signed_response_alg: { type: string }
@@ -1460,6 +1461,7 @@ components:
         grant_types: { type: array, items: { type: string } }
         response_types: { type: array, items: { type: string } }
         allowed_resources: { type: array, items: { type: string } }
+        scope: { type: [string, 'null'] }
         backchannel_logout_uri: { type: [string, 'null'] }
         backchannel_logout_session_required: { type: [boolean, 'null'] }
         id_token_signed_response_alg: { type: string }
@@ -1483,7 +1485,6 @@ components:
 
     ClientPut:
       type: object
-      required: [redirect_uris]
       additionalProperties: false
       properties:
         redirect_uris:
@@ -1507,6 +1508,9 @@ components:
         allowed_resources:
           type: array
           items: { type: string }
+        scope:
+          type: string
+          description: Space-separated scopes. Required for a service client (grant_types client_credentials), which may only list stt:use, stt:read and stt:admin.
         backchannel_logout_uri: { type: string }
         backchannel_logout_session_required: { type: boolean }
         id_token_signed_response_alg: { type: string }
@@ -1545,6 +1549,9 @@ components:
         allowed_resources:
           type: array
           items: { type: string }
+        scope:
+          type: string
+          description: Space-separated scopes. Required for a service client (grant_types client_credentials), which may only list stt:use, stt:read and stt:admin.
         backchannel_logout_uri: { type: [string, 'null'] }
         backchannel_logout_session_required: { type: boolean }
         id_token_signed_response_alg: { type: string }

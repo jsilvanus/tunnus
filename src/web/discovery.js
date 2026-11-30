@@ -92,7 +92,19 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret, federation = 
       const capability =
         typeof req.query.capability === 'string' ? req.query.capability : undefined;
 
-      let catalog = await getDiscoveryCatalog(pool, { type, venue, capability });
+      let freshSeconds;
+      if (req.query.fresh !== undefined) {
+        const n = Number(req.query.fresh);
+        if (!Number.isInteger(n) || n < 1 || n > 86400) {
+          return res.status(400).json({
+            error: 'invalid_request',
+            message: 'fresh must be a whole number of seconds from 1 to 86400',
+          });
+        }
+        freshSeconds = n;
+      }
+
+      let catalog = await getDiscoveryCatalog(pool, { type, venue, capability, freshSeconds });
       if (federation) {
         catalog = await federation.merge(catalog, {
           incomingHops: readIncomingHops(req.headers),

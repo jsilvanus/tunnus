@@ -52,6 +52,14 @@ paths:
           description: Filter by required capability (e.g. `slides`, `export_target`, `camera_control`)
           schema:
             type: string
+        - name: fresh
+          in: query
+          required: false
+          description: Only services registered or heartbeated within this many seconds (1 to 86400), so a service that stopped heartbeating is not listed as alive. Applies to local services; federated entries are not filtered.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 86400
       responses:
         '200':
           description: List of discovered services matching the criteria
