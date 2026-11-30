@@ -10,5 +10,13 @@
     "grant_types": ["authorization_code", "refresh_token"],
     "backchannel_logout_uri": "https://app.example.org/auth/backchannel-logout",
     "allowed_resources": ["https://app.example.org/mcp"]
+  },
+  {
+    "client_id": "example-service",
+    "client_secret": "${EXAMPLE_SERVICE_CLIENT_SECRET}",
+    "token_endpoint_auth_method": "client_secret_basic",
+    "grant_types": ["client_credentials"],
+    "scope": "stt:use",
+    "allowed_resources": ["https://relay.example.org/api/v1/stt"]
   }
 ]

@@ -287,4 +287,20 @@ describe('Services Store', () => {
     expect(catalog.services[0].url).toBe(sampleService.endpoint_url);
     expect(catalog.updated_at).toBeDefined();
   });
+
+  it('filters the catalog by freshness with a bound parameter', async () => {
+    /** @type {{ sql: string, params: unknown[] }[]} */
+    const seen = [];
+    const pool = /** @type {any} */ ({
+      query: async (/** @type {string} */ sql, /** @type {unknown[]} */ params = []) => {
+        seen.push({ sql, params });
+        return { rows: [] };
+      },
+    });
+    await getDiscoveryCatalog(pool, { type: 'stt', freshSeconds: 120 });
+    expect(seen[0].sql).toContain('updated_at > now() - make_interval(secs => $2)');
+    expect(seen[0].params).toEqual(['stt', 120]);
+    await getDiscoveryCatalog(pool, { type: 'stt' });
+    expect(seen[1].sql).not.toContain('make_interval');
+  });
 });

@@ -2,11 +2,13 @@ import { timingSafeEqual } from 'node:crypto';
 import { audit } from '../audit.js';
 import { errorFields, logger as defaultLogger } from '../logger.js';
 import { decryptWithKey, deriveSubkey, encryptWithKey } from '../oidc/keys.js';
+import { isServiceOnlyClient } from '../oidc/serviceScopes.js';
 import {
   ALLOWED_METADATA_KEYS,
   CLIENT_ID_PATTERN,
   ClientError,
   generateClientSecret,
+  serviceClientRuleDetails,
   validateClientId,
   validateMetadata,
   validateSuppliedSecret,
@@ -87,10 +89,11 @@ export function clientJson(row) {
     post_logout_redirect_uris: [...(m.post_logout_redirect_uris ?? [])],
     token_endpoint_auth_method: m.token_endpoint_auth_method ?? 'client_secret_basic',
     grant_types: [...(m.grant_types ?? ['authorization_code'])],
-    response_types: [...(m.response_types ?? ['code'])],
+    response_types: [...(m.response_types ?? (isServiceOnlyClient(m) ? [] : ['code']))],
     first_party: Boolean(m.first_party),
     always_include_groups: Boolean(m.always_include_groups),
     allowed_resources: [...(m.allowed_resources ?? [])],
+    ...(m.scope ? { scope: String(m.scope) } : {}),
     backchannel_logout_uri: m.backchannel_logout_uri ?? null,
     backchannel_logout_session_required:
       m.backchannel_logout_session_required === undefined
@@ -961,6 +964,10 @@ export async function syncFromFile(pool, fileClients, keyEncryptionSecret, logge
       raw.client_secret !== undefined && raw.client_secret !== null
         ? String(raw.client_secret)
         : undefined;
+    const ruleDetails = serviceClientRuleDetails(metadata);
+    if (ruleDetails.length > 0) {
+      throw new Error(`Invalid client ${clientId} in CLIENTS_FILE: ${ruleDetails[0].message}`);
+    }
     parsed.push({
       clientId,
       metadata,

@@ -1,4 +1,4 @@
-import Provider, { interactionPolicy } from 'oidc-provider';
+import Provider, { errors as oidcErrors, interactionPolicy } from 'oidc-provider';
 import { createRequire } from 'node:module';
 import { createAdapterClass } from './adapter.js';
 import { createFindAccount } from '../accounts.js';
@@ -6,6 +6,13 @@ import { errorFields, logger } from '../logger.js';
 import { accountIdOf, touchLastLogin } from './loginActivity.js';
 import { pickLocale } from '../i18n.js';
 import { alwaysGroupsOf, scopeWithGroups } from './alwaysGroups.js';
+import {
+  SERVICE_SCOPES,
+  isServiceOnlyClient,
+  isServiceScope,
+  serviceScopesOf,
+  splitScope,
+} from './serviceScopes.js';
 import { logoutDonePage, logoutPage } from '../web/pages.js';
 import {
   EXTRA_CLIENT_METADATA_PROPERTIES,
@@ -61,6 +68,9 @@ export function defaultResourceUriFor(client, clients, issuer) {
   return `${String(issuer).replace(/\/+$/, '')}/resource/${encodeURIComponent(String(id))}`;
 }
 
+/** Lifetime in seconds of a client credentials access token (consumers cache it until close to this). */
+export const SERVICE_TOKEN_TTL = 600;
+
 /**
  * Create the getResourceServerInfo resolver for RFC 8707 / RFC 9728 resource indicators.
  * @param {{ config: import('../config.js').Config, clients: Record<string, any>[] }} deps
@@ -72,6 +82,29 @@ export function createResourceServerInfoResolver({ config, clients }) {
     /** @type {any} */ client,
   ) => {
     const c = client || ctx?.oidc?.client;
+
+    // Client credentials: a service client gets a token only for a resource it lists, and only
+    // the service scopes it lists. Nothing else (no MCP resource, no origin matching) applies.
+    if (ctx?.oidc?.params?.grant_type === 'client_credentials') {
+      const grantTypes = c?.grantTypes ?? c?.grant_types;
+      const listed = clientAllowedResourcesOf(c, clients);
+      const scopes = serviceScopesOf(c);
+      if (
+        !isServiceOnlyClient({ grant_types: grantTypes }) ||
+        !listed.includes(resourceIndicator) ||
+        scopes.length === 0
+      ) {
+        throw new oidcErrors.InvalidTarget('resource not allowed for this client');
+      }
+      return {
+        scope: scopes.join(' '),
+        audience: resourceIndicator,
+        accessTokenTTL: SERVICE_TOKEN_TTL,
+        accessTokenFormat: 'jwt',
+        jwt: { sign: { alg: 'RS256' } },
+      };
+    }
+
     const rawClient = clients?.find((cl) => cl.client_id === (c?.clientId || c?.client_id));
     const clientAllowedResources = c?.allowed_resources || rawClient?.allowed_resources;
     const isFirstParty = Boolean(c?.first_party || rawClient?.first_party);
@@ -171,7 +204,7 @@ export function createProvider({ config, pool, clients, jwks }) {
   );
 
   const mcpOauth = Boolean(config.mcp?.oauthEnabled);
-  const scopes = ['openid', 'offline_access', 'email', 'profile', 'groups'];
+  const scopes = ['openid', 'offline_access', 'email', 'profile', 'groups', ...SERVICE_SCOPES];
   if (mcpOauth) scopes.push('mcp');
 
   const findAccount = createFindAccount(pool);
@@ -202,6 +235,7 @@ export function createProvider({ config, pool, clients, jwks }) {
       Interaction: 600,
       Session: config.sessionTtlDays * day,
       Grant: 30 * day,
+      ClientCredentials: SERVICE_TOKEN_TTL,
     },
     issueRefreshToken: async (_ctx, client, source) => {
       if (!client.grantTypeAllowed('refresh_token')) return false;
@@ -237,6 +271,8 @@ export function createProvider({ config, pool, clients, jwks }) {
       },
       // Clients may revoke their own access and refresh tokens (RFC 7009).
       revocation: { enabled: true },
+      // Service clients (client_credentials grant) only; see serviceScopes.js and validate.js.
+      clientCredentials: { enabled: true },
       backchannelLogout: { enabled: true },
       resourceIndicators: {
         enabled: true,
@@ -339,6 +375,13 @@ export function createProvider({ config, pool, clients, jwks }) {
   provider.use(async (ctx, next) => {
     if (ctx.oidc?.route === undefined && ctx.path.endsWith('/auth') && ctx.method === 'GET') {
       const params = new URLSearchParams(ctx.querystring);
+      // Service scopes belong to the client credentials grant only; never to a person's sign-in.
+      const asked = splitScope(params.get('scope') ?? '');
+      let changed = false;
+      if (asked.some(isServiceScope)) {
+        params.set('scope', asked.filter((sc) => !isServiceScope(sc)).join(' '));
+        changed = true;
+      }
       const scope = scopeWithGroups(
         params.get('scope') ?? undefined,
         params.get('client_id') ?? undefined,
@@ -346,8 +389,9 @@ export function createProvider({ config, pool, clients, jwks }) {
       );
       if (scope !== undefined) {
         params.set('scope', scope);
-        ctx.querystring = params.toString();
+        changed = true;
       }
+      if (changed) ctx.querystring = params.toString();
     }
     await next();
   });

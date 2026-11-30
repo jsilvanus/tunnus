@@ -4,6 +4,10 @@ export {
   fetchDiscoveryCatalog,
 } from './discovery.js';
 
+export { createServiceTokenSource, authRequirementOf } from './serviceToken.js';
+
+export { createTokenVerifier, verifyAccessToken } from './verifyToken.js';
+
 export { createApiClient, ApiError, describeApiError } from './http.js';
 
 export { ConfigError, resolveConfig as resolveClientConfig, defaultConfigPath } from './config.js';

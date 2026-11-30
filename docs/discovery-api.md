@@ -158,6 +158,21 @@ const catalog = await fetchDiscoveryCatalog({
 
 ---
 
+#### Service type `stt` (transcription)
+
+A transcription capability registers as `type: "stt"` (`SERVICE_TYPES.STT`). Its `auth` object tells a consumer how to get a token without knowing anything else:
+
+```json
+{
+  "type": "oidc",
+  "resource": "https://relay.example.org/api/v1/stt",
+  "scope": "stt:use",
+  "grant": "client_credentials"
+}
+```
+
+A consumer calls `fetchDiscoveryCatalog({ type: 'stt' })`, then `createServiceTokenSource(...).getToken(entry)` (client credentials, see `docs/deployment.md`, "Service clients") and calls `endpoint_url` with the Bearer token. The provider (a tunnel to a GPU host, an fffleet worker, ...) is the registering service's business. While no provider is healthy it keeps heartbeating and sets `metadata.state` to `unavailable`.
+
 ### C. Admin Management API (`<issuer>/admin/api/v1`)
 
 Requires an admin token (`Authorization: Bearer tun_...`).

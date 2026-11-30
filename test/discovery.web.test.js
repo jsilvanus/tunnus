@@ -103,6 +103,17 @@ describe('Discovery Web Router', () => {
     expect(res.body.services[0].type).toBe('piprogram');
   });
 
+  it('rejects an invalid fresh value and passes a valid one on to the query', async () => {
+    const app = express();
+    app.use(createDiscoveryRouter({ pool: createMockPool() }));
+    for (const bad of ['0', 'abc', '90000', '1.5']) {
+      const res = await request(app, `/api/v1/discovery?fresh=${bad}`);
+      expect(res.status).toBe(400);
+    }
+    const ok = await request(app, '/api/v1/discovery?fresh=120');
+    expect(ok.status).toBe(200);
+  });
+
   it('returns 304 Not Modified when If-None-Match matches ETag', async () => {
     const app = express();
     app.use(createDiscoveryRouter({ pool: createMockPool() }));

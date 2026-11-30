@@ -65,8 +65,8 @@ describe('isAllowedUrl', () => {
 });
 
 describe('validateMetadata', () => {
-  it('allows exact 12 metadata keys', () => {
-    expect(ALLOWED_METADATA_KEYS.size).toBe(12);
+  it('allows exact 13 metadata keys', () => {
+    expect(ALLOWED_METADATA_KEYS.size).toBe(13);
     const input = {
       redirect_uris: ['https://app.example.org/cb'],
       post_logout_redirect_uris: ['https://app.example.org/bye'],
@@ -80,6 +80,7 @@ describe('validateMetadata', () => {
       backchannel_logout_session_required: false,
       id_token_signed_response_alg: 'RS256',
       client_name: 'My App',
+      scope: 'openid email',
     };
     expect(validateMetadata(input)).toEqual(input);
   });

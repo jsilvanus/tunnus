@@ -455,9 +455,11 @@ export async function deleteService(pool, id, { userId } = {}) {
 /**
  * Public discovery endpoint catalog provider.
  * @param {import('pg').Pool} pool
- * @param {{ type?: string, venue?: string, capability?: string }} [filters]
+ * `freshSeconds` leaves out services whose registration or heartbeat is older than that many
+ * seconds, so a service that stopped heartbeating (crashed, host down) is not listed as alive.
+ * @param {{ type?: string, venue?: string, capability?: string, freshSeconds?: number }} [filters]
  */
-export async function getDiscoveryCatalog(pool, { type, venue, capability } = {}) {
+export async function getDiscoveryCatalog(pool, { type, venue, capability, freshSeconds } = {}) {
   const conditions = ['disabled = false'];
   const params = [];
 
@@ -472,6 +474,10 @@ export async function getDiscoveryCatalog(pool, { type, venue, capability } = {}
   if (capability) {
     params.push(capability.trim());
     conditions.push(`$${params.length} = ANY(capabilities)`);
+  }
+  if (freshSeconds !== undefined) {
+    params.push(freshSeconds);
+    conditions.push(`updated_at > now() - make_interval(secs => $${params.length})`);
   }
 
   const whereClause = `WHERE ${conditions.join(' AND ')}`;

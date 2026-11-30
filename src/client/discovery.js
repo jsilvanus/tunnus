@@ -56,6 +56,7 @@ export const SERVICE_TYPES = Object.freeze({
   PICONTROL: 'picontrol',
   MCP: 'mcp',
   ANNO_API: 'anno-api',
+  STT: 'stt',
 });
 
 /**
@@ -509,7 +510,7 @@ export async function startServiceDiscovery(options) {
 
 /**
  * Helper to fetch the parish discovery catalog.
- * @param {{ tunnusUrl?: string, url?: string, type?: string, venue?: string, capability?: string, fetch?: typeof globalThis.fetch }} [query]
+ * @param {{ tunnusUrl?: string, url?: string, type?: string, venue?: string, capability?: string, freshSeconds?: number, fetch?: typeof globalThis.fetch }} [query]
  */
 export async function fetchDiscoveryCatalog({
   tunnusUrl = 'https://tunnus.riihimaenseurakunta.fi',
@@ -517,6 +518,7 @@ export async function fetchDiscoveryCatalog({
   type,
   venue,
   capability,
+  freshSeconds,
   fetch = globalThis.fetch,
 } = {}) {
   const base = (url || tunnusUrl).replace(/\/+$/, '');
@@ -524,6 +526,7 @@ export async function fetchDiscoveryCatalog({
   if (type) params.set('type', type);
   if (venue) params.set('venue', venue);
   if (capability) params.set('capability', capability);
+  if (freshSeconds) params.set('fresh', String(freshSeconds));
 
   const qs = params.toString();
   const endpoint = `${base}/api/v1/discovery${qs ? `?${qs}` : ''}`;
