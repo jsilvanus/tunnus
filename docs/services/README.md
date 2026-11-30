@@ -21,15 +21,15 @@ Rules that apply to every row: hostnames, IPs, secrets and real group names are 
 
 `src/oidc/serviceScopes.js` is a fixed list: only `stt:*` exists today. Every row below needs a Tunnus change; the notify plan proposes turning the list into a registry per capability so a new capability does not edit one constant. Never grant a wildcard or an `admin`-style service scope that is not listed here.
 
-| Capability                                                    | Scopes                                                                                    | Resource (`aud`)                                  | Plan                                          |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------- |
-| `stt`                                                         | `stt:use`, `stt:read`, `stt:admin`                                                        | the relay's stt base URL                          | built                                         |
-| `media` (relay-fronted, consumer facing; `media:probe` later) | `media:flash`, `media:read`                                                               | the relay's fleet base URL                        | Sissi flash plan (simple-smart-signage PR 31) |
-| fffleet itself (orchestrator and workers)                     | `fleet:submit`, `fleet:work`, `fleet:dispatch`, `fleet:admin`, `fleet:metrics`            | orchestrator and worker resources (two audiences) | fffleet PR 42                                 |
-| `print`                                                       | `print:submit`, `print:generate`, `print:read` (`print:admin` reserved)                   | SiPSi base URL                                    | simple-print-service PR 16                    |
-| `notify`                                                      | `notify:send`, `notify:read`                                                              | pinotify base URL                                 | Tunnus PR 41                                  |
-| Pi to VPS                                                     | `relay:lifecycle`, `relay:captions:write`, `events:read`, `publish:read`, `publish:write` | relay, pigateway, piprogram                       | piecosystem PR 36                             |
+| Capability                                | Scopes                                                                                    | Resource (`aud`)                                  | Plan                                          |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------- |
+| `stt`                                     | `stt:use`, `stt:read`, `stt:admin`                                                        | the relay's stt base URL                          | built                                         |
+| `media` (relay-fronted, consumer facing)  | `media:flash`, `media:probe`, `media:read`, `media:admin`, `media:jobs`                   | the relay's fleet base URL                        | Sissi flash plan (simple-smart-signage PR 31) |
+| fffleet itself (orchestrator and workers) | `fleet:submit`, `fleet:work`, `fleet:dispatch`, `fleet:admin`, `fleet:metrics`            | orchestrator and worker resources (two audiences) | fffleet PR 42                                 |
+| `print`                                   | `print:submit`, `print:generate`, `print:read` (`print:admin` reserved)                   | SiPSi base URL                                    | simple-print-service PR 16                    |
+| `notify`                                  | `notify:send`, `notify:read`                                                              | pinotify base URL                                 | Tunnus PR 41                                  |
+| Pi to VPS                                 | `relay:lifecycle`, `relay:captions:write`, `events:read`, `publish:read`, `publish:write` | relay, pigateway, piprogram                       | piecosystem PR 36                             |
 
-Decided: `fleet:*` is for fffleet's own roles; the relay-facing scopes use the `media:` prefix (`media:flash`, `media:read`, `media:probe` later).
+Decided: `fleet:*` is for fffleet's own roles; the relay-facing scopes use the `media:` prefix (`media:flash`, `media:probe`, `media:read`, `media:admin`, `media:jobs`; service type `fleet`, path `/api/v1/fleet`).
 
 Not scopes, never to be added for services: `canva:*` rights, picontrol operate and setup routes, anything for sound or the PA. Those are people's rights or stay on the LAN behind Juha's confirmation rule.
