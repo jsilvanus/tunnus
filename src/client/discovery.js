@@ -52,6 +52,7 @@ export const SERVICE_TYPES = Object.freeze({
   PIECOSYSTEM: 'piecosystem',
   PIPROGRAM: 'piprogram',
   SIGNAGE: 'signage',
+  PRINT: 'print',
   CANVA: 'canva',
   PICONTROL: 'picontrol',
   MCP: 'mcp',
