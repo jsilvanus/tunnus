@@ -65,8 +65,8 @@ describe('isAllowedUrl', () => {
 });
 
 describe('validateMetadata', () => {
-  it('allows exact 13 metadata keys', () => {
-    expect(ALLOWED_METADATA_KEYS.size).toBe(13);
+  it('allows exact 14 metadata keys', () => {
+    expect(ALLOWED_METADATA_KEYS.size).toBe(14);
     const input = {
       redirect_uris: ['https://app.example.org/cb'],
       post_logout_redirect_uris: ['https://app.example.org/bye'],
@@ -75,6 +75,7 @@ describe('validateMetadata', () => {
       response_types: ['code'],
       first_party: true,
       always_include_groups: true,
+      allow_anonymous: true,
       allowed_resources: ['https://app.example.org/mcp'],
       backchannel_logout_uri: 'https://app.example.org/backchannel',
       backchannel_logout_session_required: false,
@@ -156,6 +157,7 @@ describe('secrets and oidc-provider validation', () => {
       client_id: 'app',
       redirect_uris: ['https://app.example.org/cb'],
       always_include_groups: false,
+      allow_anonymous: false,
       first_party: false,
       disabled: false,
     });

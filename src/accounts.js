@@ -134,11 +134,29 @@ export async function ensureDefaultGroups(pool, names) {
 }
 
 /**
+ * True for ephemeral anonymous subjects (`anon:<id>`).
+ * @param {unknown} id
+ * @returns {boolean}
+ */
+export function isAnonymousAccountId(id) {
+  return typeof id === 'string' && id.startsWith('anon:');
+}
+
+/**
  * Account lookup for oidc-provider's findAccount.
  * @param {import('pg').Pool} pool
  */
 export function createFindAccount(pool) {
   return async (/** @type {any} */ _ctx, /** @type {string} */ id) => {
+    if (isAnonymousAccountId(id)) {
+      return {
+        accountId: id,
+        /** @returns {Promise<{ sub: string } & Record<string, any>>} */
+        async claims() {
+          return { sub: id };
+        },
+      };
+    }
     const user = await loadUser(pool, id);
     if (!user || !isAccountActive(user)) return undefined;
     return {

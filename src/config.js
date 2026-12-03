@@ -254,6 +254,8 @@ export function loadConfig(env = process.env, io = {}) {
       perEmailPerHour: int(env, 'RATE_LIMIT_EMAIL_PER_HOUR', 5),
       perIpPerHour: int(env, 'RATE_LIMIT_IP_PER_HOUR', 20),
       mailPerDay: int(env, 'MAIL_DAILY_CAP', 500),
+      anonymousPerIpPerMinute: int(env, 'RATE_LIMIT_ANON_PER_IP_PER_MINUTE', 30),
+      anonymousIpRetentionSeconds: int(env, 'RATE_LIMIT_ANON_IP_RETENTION_SECONDS', 60),
     },
     controller: {
       name: env.CONTROLLER_NAME ?? '',

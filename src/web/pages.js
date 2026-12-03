@@ -63,15 +63,21 @@ const errorLine = (error, ctx) => (error ? `<p class="err">${esc(t(ctx.locale, e
  * @param {Ctx} ctx
  * @param {string} action
  * @param {string} [error] message key
+ * @param {{ anonymousAction?: string }} [opts]
  */
-export function emailPage(ctx, action, error) {
+export function emailPage(ctx, action, error, opts = {}) {
   const { locale } = ctx;
+  const anonForm = opts.anonymousAction
+    ? `\n<div class="actions" style="margin-top:.8rem">
+<form method="post" action="${esc(opts.anonymousAction)}"><button class="alt">${esc(t(locale, 'continue_anonymous'))}</button></form>
+</div>`
+    : '';
   return layout(
     ctx,
     t(locale, 'signin'),
     `<form method="post" action="${esc(action)}">
 <label>${esc(t(locale, 'email'))}<input type="email" name="email" autocomplete="email" required autofocus></label>
-${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'send_code'))}</button></form>`,
+${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'send_code'))}</button></form>${anonForm}`,
   );
 }
 
@@ -100,11 +106,14 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
 /**
  * "Continue as" page shown when a Tunnus session already exists.
  * @param {Ctx} ctx
- * @param {{ continueAction: string, otherAction: string, logoutAction?: string, name: string, email: string }} p
+ * @param {{ continueAction: string, otherAction: string, logoutAction?: string, anonymousAction?: string, name: string, email: string }} p
  */
 export function continuePage(ctx, p) {
   const { locale } = ctx;
   const displayName = p.name || p.email;
+  const anonForm = p.anonymousAction
+    ? `\n<form method="post" action="${esc(p.anonymousAction)}"><button class="alt">${esc(t(locale, 'continue_anonymous'))}</button></form>`
+    : '';
   const logoutForm = p.logoutAction
     ? `\n<form method="post" action="${esc(p.logoutAction)}"><button class="secondary">${esc(t(locale, 'logout_title'))}</button></form>`
     : '';
@@ -114,7 +123,7 @@ export function continuePage(ctx, p) {
     `<p>${esc(p.email)}</p>
 <div class="actions">
 <form method="post" action="${esc(p.continueAction)}"><button>${esc(t(locale, 'continue_as', { name: displayName }))}</button></form>
-<form method="post" action="${esc(p.otherAction)}"><button class="alt">${esc(t(locale, 'other_account'))}</button></form>${logoutForm}
+<form method="post" action="${esc(p.otherAction)}"><button class="alt">${esc(t(locale, 'other_account'))}</button></form>${anonForm}${logoutForm}
 </div>`,
   );
 }

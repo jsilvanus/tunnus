@@ -92,6 +92,7 @@ export function clientJson(row) {
     response_types: [...(m.response_types ?? (isServiceOnlyClient(m) ? [] : ['code']))],
     first_party: Boolean(m.first_party),
     always_include_groups: Boolean(m.always_include_groups),
+    allow_anonymous: Boolean(m.allow_anonymous),
     allowed_resources: [...(m.allowed_resources ?? [])],
     ...(m.scope ? { scope: String(m.scope) } : {}),
     backchannel_logout_uri: m.backchannel_logout_uri ?? null,

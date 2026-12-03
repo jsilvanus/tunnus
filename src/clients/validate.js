@@ -18,6 +18,7 @@ export const ALLOWED_METADATA_KEYS = new Set([
   'response_types',
   'first_party',
   'always_include_groups',
+  'allow_anonymous',
   'allowed_resources',
   'scope',
   'backchannel_logout_uri',
@@ -29,6 +30,7 @@ export const ALLOWED_METADATA_KEYS = new Set([
 export const EXTRA_CLIENT_METADATA_PROPERTIES = [
   'first_party',
   'always_include_groups',
+  'allow_anonymous',
   'disabled',
   'allowed_resources',
   'backchannel_logout_uri',
@@ -42,6 +44,7 @@ const STRING_ARRAY_KEYS = new Set(['grant_types', 'response_types']);
 const BOOLEAN_KEYS = new Set([
   'first_party',
   'always_include_groups',
+  'allow_anonymous',
   'backchannel_logout_session_required',
 ]);
 
@@ -336,6 +339,12 @@ export function serviceClientRuleDetails(meta) {
       message: 'client_credentials cannot be combined with other grant types',
     });
   }
+  if (meta.allow_anonymous) {
+    details.push({
+      path: '/allow_anonymous',
+      message: 'allow_anonymous is not supported for client_credentials service clients',
+    });
+  }
   if ((meta.token_endpoint_auth_method ?? 'client_secret_basic') === 'none') {
     details.push({
       path: '/token_endpoint_auth_method',
@@ -367,7 +376,8 @@ export function serviceClientRuleDetails(meta) {
  * @returns {import('oidc-provider').ClientMetadata}
  */
 export function normalizeClientForProvider(client) {
-  const { client_id, always_include_groups, first_party, disabled, ...rest } = client;
+  const { client_id, always_include_groups, allow_anonymous, first_party, disabled, ...rest } =
+    client;
   /** @type {Record<string, any>} */
   const cleaned = {};
   for (const [k, v] of Object.entries(rest)) {
@@ -381,6 +391,7 @@ export function normalizeClientForProvider(client) {
     ...cleaned,
     client_id: String(client_id),
     always_include_groups: Boolean(always_include_groups),
+    allow_anonymous: Boolean(allow_anonymous),
     first_party: Boolean(first_party),
     disabled: Boolean(disabled),
   };

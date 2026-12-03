@@ -1,3 +1,5 @@
+import { isAnonymousAccountId } from '../accounts.js';
+
 /**
  * The account an oidc-provider event is about: the session for an authorization, or the account
  * of the code or refresh token for a token request. Undefined for grants without an account.
@@ -22,6 +24,7 @@ export function accountIdOf(ctx) {
  * @param {string} accountId
  */
 export async function touchLastLogin(pool, accountId) {
+  if (!accountId || isAnonymousAccountId(accountId)) return;
   await pool.query(
     `UPDATE users SET last_login_at = now(), inactive_warned_at = NULL
       WHERE id = $1 AND (last_login_at IS NULL OR last_login_at < now() - interval '1 hour')`,

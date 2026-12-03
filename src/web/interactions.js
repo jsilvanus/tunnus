@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { audit } from '../audit.js';
 import { createUser, findUserByEmail, isAccountActive, loadUser } from '../accounts.js';
@@ -18,12 +19,14 @@ import {
   consentPage,
   continuePage,
   emailPage,
+  errorPage,
   linkCodePage,
   linkConfirmPage,
   linkInvalidPage,
   logoutDonePage,
   namePage,
 } from './pages.js';
+import { rateLimit } from './rateLimit.js';
 
 /**
  * Send a mail without waiting for it. A failure is audited with the error name only: provider
@@ -51,10 +54,23 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
   const router = express.Router();
   const canSignUp = createSignupRule({ allow: config.signupAllow, deny: config.signupDeny });
   const form = express.urlencoded({ extended: false });
+  const anonLimiter = rateLimit({
+    capacity: config.limits?.anonymousPerIpPerMinute ?? 30,
+    windowMs: 60_000,
+    retentionMs: (config.limits?.anonymousIpRetentionSeconds ?? 60) * 1000,
+    key: (req) => req.ip,
+  });
   router.use((_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
   });
+
+  /** @param {string | undefined} clientId */
+  async function allowAnonymousFor(clientId) {
+    if (!clientId) return false;
+    const client = await getProvider().Client.find(clientId);
+    return Boolean(client?.allow_anonymous);
+  }
 
   /** @param {any} req */
   const ctxOf = (req) => ({ config, locale: pickLocale(req, config.defaultLocale) });
@@ -175,6 +191,9 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     if (!d) return expired(req, res);
     const ctx = ctxOf(req);
     if (d.prompt.name === 'login') {
+      const anonymousAction = (await allowAnonymousFor(d.params.client_id))
+        ? `${base(d.uid)}/anonymous`
+        : undefined;
       const forceLogin = String(d.params.prompt ?? '')
         .split(' ')
         .includes('login');
@@ -186,13 +205,14 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
               continueAction: `${base(d.uid)}/continue`,
               otherAction: `${base(d.uid)}/other`,
               logoutAction: `${base(d.uid)}/logout`,
+              anonymousAction,
               name: user.display_name || user.email,
               email: user.email,
             }),
           );
         }
       }
-      return void res.send(emailPage(ctx, `${base(d.uid)}/email`));
+      return void res.send(emailPage(ctx, `${base(d.uid)}/email`, undefined, { anonymousAction }));
     }
     const client = await getProvider().Client.find(d.params.client_id);
     const scopes = String(d.params.scope ?? '')
@@ -237,7 +257,33 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     const d = await details(req, res);
     if (!d) return expired(req, res);
     await clearBrowserSession(d);
-    res.send(emailPage(ctxOf(req), `${base(d.uid)}/email`));
+    const anonymousAction = (await allowAnonymousFor(d.params.client_id))
+      ? `${base(d.uid)}/anonymous`
+      : undefined;
+    res.send(emailPage(ctxOf(req), `${base(d.uid)}/email`, undefined, { anonymousAction }));
+  });
+
+  router.post('/interaction/:uid/anonymous', anonLimiter, form, async (req, res) => {
+    const d = await details(req, res);
+    if (!d) return expired(req, res);
+    if (!(await allowAnonymousFor(d.params.client_id))) {
+      return void res.status(403).send(errorPage(ctxOf(req)));
+    }
+    const accountId = `anon:${randomUUID()}`;
+    await audit(pool, {
+      actorUserId: null,
+      action: 'signin_anonymous',
+      targetType: 'client',
+      targetId: d.params.client_id,
+      ip: null,
+      details: { anonymous: true },
+    });
+    await getProvider().interactionFinished(
+      req,
+      res,
+      { anonymous: { accountId, amr: ['anonymous'] } },
+      { mergeWithLastSubmission: false },
+    );
   });
 
   router.post('/interaction/:uid/logout', form, async (req, res) => {

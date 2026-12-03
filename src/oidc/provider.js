@@ -1,7 +1,7 @@
 import Provider, { errors as oidcErrors, interactionPolicy } from 'oidc-provider';
 import { createRequire } from 'node:module';
 import { createAdapterClass } from './adapter.js';
-import { createFindAccount } from '../accounts.js';
+import { createFindAccount, isAnonymousAccountId } from '../accounts.js';
 import { errorFields, logger } from '../logger.js';
 import { accountIdOf, touchLastLogin } from './loginActivity.js';
 import { pickLocale } from '../i18n.js';
@@ -177,6 +177,19 @@ export function createResourceServerInfoResolver({ config, clients }) {
   };
 }
 
+/** Non-privileged scopes permitted when a caller chooses "Continue anonymous". */
+const ANONYMOUS_ALLOWED_SCOPES = new Set(['openid', 'mcp', 'offline_access']);
+
+/**
+ * @param {unknown} scope
+ * @returns {string}
+ */
+function filterAnonymousScopes(scope) {
+  return splitScope(typeof scope === 'string' ? scope : '')
+    .filter((sc) => ANONYMOUS_ALLOWED_SCOPES.has(sc))
+    .join(' ');
+}
+
 /**
  * Build the oidc-provider instance.
  * @param {{ config: import('../config.js').Config, pool: import('pg').Pool, clients: Record<string, any>[], jwks: { keys: any[] } }} deps
@@ -194,7 +207,12 @@ export function createProvider({ config, pool, clients, jwks }) {
   policy.get('login')?.checks.add(
     new interactionPolicy.Check('continue_as', 'Confirm the signed-in account', (ctx) => {
       const oidc = /** @type {any} */ (ctx.oidc);
-      if (!oidc.session?.accountId || oidc.result?.login)
+      if (
+        !oidc.session?.accountId ||
+        isAnonymousAccountId(oidc.session.accountId) ||
+        oidc.result?.login ||
+        oidc.result?.anonymous
+      )
         return interactionPolicy.Check.NO_NEED_TO_PROMPT;
       if (
         String(oidc.params?.prompt ?? '')
@@ -310,6 +328,15 @@ export function createProvider({ config, pool, clients, jwks }) {
             structuredToken.payload.aud = allowed.length === 1 ? allowed[0] : [...allowed];
           }
           const accountId = 'accountId' in token ? token.accountId : undefined;
+          if (accountId && isAnonymousAccountId(String(accountId))) {
+            structuredToken.payload.anonymous = true;
+            structuredToken.payload.amr = ['anonymous'];
+            delete structuredToken.payload.email;
+            delete structuredToken.payload.email_verified;
+            delete structuredToken.payload.name;
+            delete structuredToken.payload.groups;
+            return;
+          }
           if (accountId) {
             const account =
               ctx?.oidc?.entities?.Account || (await findAccount(ctx, String(accountId)));
@@ -344,6 +371,22 @@ export function createProvider({ config, pool, clients, jwks }) {
     loadExistingGrant: async (ctx) => {
       const oidc = /** @type {any} */ (ctx.oidc);
       const client = oidc.client;
+      if (isAnonymousAccountId(oidc.session?.accountId)) {
+        const scope = filterAnonymousScopes(oidc.params.scope ?? '');
+        oidc.params.scope = scope;
+        const grant = new oidc.provider.Grant({
+          clientId: client.clientId,
+          accountId: oidc.session.accountId,
+        });
+        if (scope) {
+          grant.addOIDCScope(scope);
+          for (const indicator of Object.keys(oidc.resourceServers ?? {})) {
+            grant.addResourceScope(indicator, scope);
+          }
+        }
+        await grant.save();
+        return grant;
+      }
       const grantId = oidc.result?.consent?.grantId || oidc.session.grantIdFor(client.clientId);
       if (grantId) {
         const grant = await oidc.provider.Grant.find(grantId);
@@ -415,6 +458,30 @@ export function createProvider({ config, pool, clients, jwks }) {
   provider.on('grant.success', recordActivity);
 
   if (config.trustProxy) provider.proxy = true;
+
+  const origSessionGet = provider.Session.get.bind(provider.Session);
+  provider.Session.get = async (ctx) => {
+    const uid = ctx?.params?.uid ?? ctx?.oidc?.params?.uid;
+    if (ctx?.oidc?.route === 'resume' && typeof uid === 'string' && uid) {
+      const interaction = /** @type {any} */ (await provider.Interaction.find(uid));
+      const anonId = interaction?.result?.anonymous?.accountId;
+      if (
+        typeof anonId === 'string' &&
+        isAnonymousAccountId(anonId) &&
+        interaction?.params?.client_id
+      ) {
+        const client = await provider.Client.find(interaction.params.client_id);
+        if (client?.allow_anonymous) {
+          const session = new provider.Session();
+          session.accountId = anonId;
+          if (interaction.session?.uid) session.uid = interaction.session.uid;
+          /** @type {any} */ (session).destroyed = true;
+          return session;
+        }
+      }
+    }
+    return origSessionGet(ctx);
+  };
 
   const origFindClient = provider.Client.find.bind(provider.Client);
   provider.Client.find = async (id) => {
