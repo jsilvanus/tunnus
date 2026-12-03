@@ -58,7 +58,6 @@ export const SERVICE_TYPES = Object.freeze({
   MCP: 'mcp',
   ANNO_API: 'anno-api',
   STT: 'stt',
-  PRINT: 'print',
 });
 
 /**
