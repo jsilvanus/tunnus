@@ -231,6 +231,7 @@ export function loadConfig(env = process.env, io = {}) {
     port: int(env, 'PORT', 3000),
     keyEncryptionSecret: /** @type {string} */ (env.KEY_ENCRYPTION_SECRET),
     discoveryUpstreams: parseDiscoveryUpstreams(parseList(env.DISCOVERY_UPSTREAMS)),
+    discoveryCorsOrigins: parseList(env.DISCOVERY_CORS_ORIGINS),
     cookieSecrets: parseList(env.COOKIE_SECRETS),
     trustProxy,
     clientsFile: env.CLIENTS_FILE ?? '',
