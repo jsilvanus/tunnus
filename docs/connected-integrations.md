@@ -5,6 +5,7 @@
 This document describes a proposed Tunnus feature for showing users which external services they have connected through an application such as an MCP Gateway.
 
 The goal is to give a user one understandable view in Tunnus of:
+
 - applications the user has authorized directly with Tunnus; and
 - external accounts or services the user has connected inside those applications.
 
@@ -46,6 +47,7 @@ Where the provider permits multiple accounts, the gateway may store more than on
 - Tunnus must never store downstream access tokens, refresh tokens, authorization codes, client secrets, or other provider credentials as part of this feature.
 
 A metadata record could contain:
+
 - Tunnus user subject (sub);
 - owning Tunnus client ID (for example, the MCP Gateway client);
 - stable integration/provider identifier (for example, helmet);
@@ -58,6 +60,7 @@ Avoid storing unnecessary personal data from the external provider. The gateway 
 ## Lifecycle and synchronization
 
 The gateway should notify Tunnus when a user:
+
 - connects an external account;
 - disconnects it;
 - changes or removes an account;
