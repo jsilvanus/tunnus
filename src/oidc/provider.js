@@ -168,7 +168,7 @@ export function createResourceServerInfoResolver({ config, clients }) {
     if (!isAllowed) return /** @type {any} */ (undefined);
 
     return {
-      scope: ctx?.oidc ? 'openid offline_access email profile groups mcp' : 'mcp',
+      scope: ctx?.oidc ? 'openid offline_access email profile phone groups mcp' : 'mcp',
       audience: resourceIndicator,
       accessTokenTTL: 3600,
       accessTokenFormat: 'jwt',
@@ -226,10 +226,18 @@ export function createProvider({ config, pool, clients, jwks }) {
   );
 
   const mcpOauth = Boolean(config.mcp?.oauthEnabled);
-  const scopes = ['openid', 'offline_access', 'email', 'profile', 'groups', ...serviceScopeList()];
+  const scopes = [
+    'openid',
+    'offline_access',
+    'email',
+    'profile',
+    'phone',
+    'groups',
+    ...serviceScopeList(),
+  ];
   if (mcpOauth) scopes.push('mcp');
 
-  const findAccount = createFindAccount(pool);
+  const findAccount = createFindAccount(pool, config.issuer);
 
   const provider = new Provider(config.issuer, {
     adapter: createAdapterClass(pool),
@@ -243,7 +251,8 @@ export function createProvider({ config, pool, clients, jwks }) {
     claims: {
       openid: ['sub'],
       email: ['email', 'email_verified'],
-      profile: ['name'],
+      profile: ['name', 'picture', 'title'],
+      phone: ['phone_number', 'phone_number_verified'],
       groups: ['groups'],
     },
     scopes,
@@ -334,6 +343,10 @@ export function createProvider({ config, pool, clients, jwks }) {
             delete structuredToken.payload.email;
             delete structuredToken.payload.email_verified;
             delete structuredToken.payload.name;
+            delete structuredToken.payload.picture;
+            delete structuredToken.payload.title;
+            delete structuredToken.payload.phone_number;
+            delete structuredToken.payload.phone_number_verified;
             delete structuredToken.payload.groups;
             return;
           }
@@ -358,9 +371,21 @@ export function createProvider({ config, pool, clients, jwks }) {
               if (scopeSet.has('profile') && claims.name) {
                 structuredToken.payload.name = claims.name;
               }
+              if (scopeSet.has('profile') && claims.picture) {
+                structuredToken.payload.picture = claims.picture;
+              }
+              if (scopeSet.has('profile') && claims.title) {
+                structuredToken.payload.title = claims.title;
+              }
               if (scopeSet.has('email') && claims.email) {
                 structuredToken.payload.email = claims.email;
                 structuredToken.payload.email_verified = Boolean(claims.email_verified);
+              }
+              if (scopeSet.has('phone') && claims.phone_number) {
+                structuredToken.payload.phone_number = claims.phone_number;
+                structuredToken.payload.phone_number_verified = Boolean(
+                  claims.phone_number_verified,
+                );
               }
             }
           }

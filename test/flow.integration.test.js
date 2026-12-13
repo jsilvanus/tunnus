@@ -46,12 +46,27 @@ describe('sign-up and token issue', () => {
     const named = await b.post(`${t.origin}${path}/name`, { name: 'Anna V.' });
     expect(named.finalUrl.startsWith(REDIRECT)).toBe(true);
 
+    const photo = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const photoRow = await t.pool.query(
+      `UPDATE users
+          SET phone_number = '+358401234567',
+              profile_photo = $1,
+              profile_photo_mime = 'image/png'
+        WHERE email = 'anna.virtanen@example.org'
+        RETURNING profile_photo_id`,
+      [photo],
+    );
+    const photoId = photoRow.rows[0].profile_photo_id;
+
     const tokens = await t.exchange(named.finalUrl, verifier, state);
     const claims = /** @type {any} */ (tokens.claims());
     expect(claims.iss).toBe(t.issuer);
     expect(claims.email).toBe('anna.virtanen@example.org');
     expect(claims.email_verified).toBe(true);
     expect(claims.name).toBe('Anna V.');
+    expect(claims.phone_number).toBe('+358401234567');
+    expect(claims.phone_number_verified).toBe(false);
+    expect(claims.picture).toBe(`${t.issuer}/profile-photo/${photoId}`);
     expect(claims.groups).toEqual(['all']); // always_include_groups
 
     const info = await client.fetchUserInfo(t.rp, tokens.access_token, claims.sub);

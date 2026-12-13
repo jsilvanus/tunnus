@@ -37,7 +37,8 @@ export async function loadUser(pool, id) {
          JOIN all_group_edges age ON age.source_group_id = ug.group_id
         WHERE ug.user_id = $1
      )
-     SELECT u.id, u.email, u.display_name, u.title, u.phone_number, u.status,
+     SELECT u.id, u.email, u.display_name, u.title, u.phone_number,
+            u.profile_photo_id, u.profile_photo_mime, u.profile_photo_updated_at, u.status,
             u.activates_at, u.disables_at, u.disabled_at,
             COALESCE(array_agg(DISTINCT g.name ORDER BY g.name) FILTER (WHERE g.name IS NOT NULL), '{}') AS groups
        FROM users u
@@ -146,7 +147,7 @@ export function isAnonymousAccountId(id) {
  * Account lookup for oidc-provider's findAccount.
  * @param {import('pg').Pool} pool
  */
-export function createFindAccount(pool) {
+export function createFindAccount(pool, issuer = '') {
   return async (/** @type {any} */ _ctx, /** @type {string} */ id) => {
     if (isAnonymousAccountId(id)) {
       return {
@@ -167,6 +168,13 @@ export function createFindAccount(pool) {
           email: user.email,
           email_verified: true,
           name: user.display_name,
+          picture:
+            issuer && user.profile_photo_id && user.profile_photo_mime
+              ? `${String(issuer).replace(/\/+$/, '')}/profile-photo/${user.profile_photo_id}`
+              : undefined,
+          title: user.title,
+          phone_number: user.phone_number,
+          phone_number_verified: false,
           groups: user.groups,
         };
       },
