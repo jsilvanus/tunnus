@@ -82,7 +82,7 @@ tunnus-subjects rotate-secret <id>
 2. Pick the events: `tunnus-subjects subscribe --client <client_id> --url <https url> --events <list>`. Copy the printed secret into the receiver's secret store. It is shown once.
 3. Check the subscription with `tunnus-subjects list`. Test with a 2xx response before enabling sending.
 
-### PyLookup client (lookup consumer on the Pi side)
+### kirkonpi-subject-lookup client (lookup consumer on the Pi side)
 
 Client definition for `clients put` (the secret is generated, never written in this repo):
 
