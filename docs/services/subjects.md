@@ -24,7 +24,7 @@ Purpose: services that keep records about a person under a Tunnus subject (the `
 
 Results come in request order. Only `sub` and `status` are returned: no names, e-mail addresses or groups.
 
-- Errors: `400 invalid_request` (bad or oversized batch), `401 unauthorized` (no, invalid or expired token; unknown or disabled client), `403 forbidden` with `WWW-Authenticate: Bearer error="insufficient_scope"` (token lacks `subject:lookup`).
+- Errors: `400 invalid_request` (bad or oversized batch), `429 rate_limited` with `Retry-After` (per client, default 60 requests a minute, `SUBJECT_LOOKUP_RATE_PER_MINUTE`), `401 unauthorized` (no, invalid or expired token; unknown or disabled client), `403 forbidden` with `WWW-Authenticate: Bearer error="insufficient_scope"` (token lacks `subject:lookup`).
 
 Client record (deploy work): `grant_types: ["client_credentials"]`, `scope: ["subject:lookup"]`, `allowed_resources: ["<lookup resource>"]`, secret auth.
 
@@ -83,6 +83,6 @@ tunnus-subjects rotate-secret <id>
 
 ## Not in this change
 
-- No rate limit on lookup beyond the token lifetime (10 minutes) and batch size. Add one if a caller is noisy.
+- The rate limit is per Tunnus instance (in memory). With several instances the effective limit is higher.
 - No admin UI for subscriptions; the CLI is the operator tool.
 - No back-fill: subjects deleted before the feature was enabled produce no events.

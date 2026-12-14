@@ -167,6 +167,7 @@ export async function createApp({ config, pool, mailer }, options = {}) {
       issuer: config.issuer,
       lookupResource: config.subjectLookupResource || `${config.issuer}/api/v1/subjects`,
       keyEncryptionSecret: config.keyEncryptionSecret,
+      rateLimitPerMinute: config.subjectLookupRatePerMinute,
     }),
   );
 

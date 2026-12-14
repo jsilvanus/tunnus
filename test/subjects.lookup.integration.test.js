@@ -129,6 +129,30 @@ describe.skipIf(!process.env.DATABASE_URL)('POST /api/v1/subjects/lookup (databa
     expect(Object.keys(res.body.results[2])).toEqual(['sub', 'status']);
   });
 
+  it('answers 429 with Retry-After once the per-client limit is reached', async () => {
+    const limited = express();
+    limited.use(
+      createSubjectLookupRouter({
+        pool,
+        issuer: ISSUER,
+        lookupResource: RESOURCE,
+        keyEncryptionSecret: KEK,
+        rateLimitPerMinute: 2,
+      }),
+    );
+    const auth = `Bearer ${token()}`;
+    const send = () =>
+      request(limited)
+        .post('/api/v1/subjects/lookup')
+        .set('Authorization', auth)
+        .send({ subjects: [activeId] });
+    expect((await send()).status).toBe(200);
+    expect((await send()).status).toBe(200);
+    const third = await send();
+    expect(third.status).toBe(429);
+    expect(Number(third.headers['retry-after'])).toBeGreaterThan(0);
+  });
+
   it('rejects malformed or oversized batches with 400', async () => {
     const auth = `Bearer ${token()}`;
     for (const body of [

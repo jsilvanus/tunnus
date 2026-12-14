@@ -315,6 +315,7 @@ export function loadConfig(env = process.env, io = {}) {
     },
     // Resource indicator the subject lookup accepts; a client must list it in allowed_resources.
     subjectLookupResource: env.SUBJECT_LOOKUP_RESOURCE ?? '',
+    subjectLookupRatePerMinute: int(env, 'SUBJECT_LOOKUP_RATE_PER_MINUTE', 60),
     allowedResourceOrigins: parseList(env.ALLOWED_RESOURCE_ORIGINS),
     // Service scope families (print printers, new capabilities); see src/oidc/serviceScopes.js.
     serviceScopes: parseServiceScopesConfig(env.SERVICE_SCOPES),

@@ -7,6 +7,8 @@ import { verifyMcpJwt } from '../mcp/oauth.js';
 export const LOOKUP_SCOPE = 'subject:lookup';
 /** Largest batch one request may ask about. */
 export const MAX_LOOKUP_BATCH = 500;
+/** Default requests per client per minute (SUBJECT_LOOKUP_RATE_PER_MINUTE overrides). */
+export const DEFAULT_LOOKUP_RATE_PER_MINUTE = 60;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -37,12 +39,39 @@ export async function lookupSubjects(pool, subjects) {
  *   issuer: string,
  *   lookupResource: string,
  *   keyEncryptionSecret: string,
+ *   rateLimitPerMinute?: number,
  *   now?: () => number,
  * }} deps
  */
-export function createSubjectLookupRouter({ pool, issuer, lookupResource, keyEncryptionSecret }) {
+export function createSubjectLookupRouter({
+  pool,
+  issuer,
+  lookupResource,
+  keyEncryptionSecret,
+  rateLimitPerMinute = DEFAULT_LOOKUP_RATE_PER_MINUTE,
+  now = () => Date.now(),
+}) {
   const router = express.Router();
   const jsonBody = express.json({ limit: '64kb' });
+  /** Fixed one-minute window per client_id: { start, count }. In-process, so per instance. */
+  /** @type {Map<string, { start: number, count: number }>} */
+  const windows = new Map();
+
+  /**
+   * @param {string} clientId
+   * @returns {number} seconds to wait, or 0 when the request is allowed
+   */
+  const takeRate = (clientId) => {
+    const t = now();
+    const w = windows.get(clientId);
+    if (!w || t - w.start >= 60_000) {
+      windows.set(clientId, { start: t, count: 1 });
+      return 0;
+    }
+    if (w.count >= rateLimitPerMinute) return Math.ceil((w.start + 60_000 - t) / 1000);
+    w.count++;
+    return 0;
+  };
 
   /** @type {{ keys: any[] } | undefined} */
   let cachedJwks;
@@ -81,13 +110,20 @@ export function createSubjectLookupRouter({ pool, issuer, lookupResource, keyEnc
         return void sendError(res, 401, 'unauthorized', 'Invalid or expired token');
       }
 
+      const clientId = String(verified.claims.client_id ?? '');
       const { rows: clientRows } = await pool.query(
         'SELECT disabled FROM oidc_clients WHERE client_id = $1',
-        [String(verified.claims.client_id ?? '')],
+        [clientId],
       );
       if (!clientRows[0] || clientRows[0].disabled) {
         res.set('WWW-Authenticate', 'Bearer error="invalid_token"');
         return void sendError(res, 401, 'unauthorized', 'Client is unknown or disabled');
+      }
+
+      const retryAfter = takeRate(clientId);
+      if (retryAfter > 0) {
+        res.set('Retry-After', String(retryAfter));
+        return void sendError(res, 429, 'rate_limited', 'Too many lookups; try again later');
       }
 
       const subjects = req.body?.subjects;
