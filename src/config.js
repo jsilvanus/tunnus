@@ -307,6 +307,14 @@ export function loadConfig(env = process.env, io = {}) {
       startDelaySeconds: int(env, 'CLEANUP_START_DELAY_SECONDS', 60),
       intervalHours,
     },
+    // Subject events (user.deleted to subscribed services). Off by default: nothing is sent until
+    // SUBJECT_EVENTS_ENABLED=true and an operator adds a subscription (bin/tunnus-subjects.js).
+    subjectEvents: {
+      enabled: env.SUBJECT_EVENTS_ENABLED === 'true',
+      intervalSeconds: int(env, 'SUBJECT_EVENTS_INTERVAL_SECONDS', 30),
+    },
+    // Resource indicator the subject lookup accepts; a client must list it in allowed_resources.
+    subjectLookupResource: env.SUBJECT_LOOKUP_RESOURCE ?? '',
     allowedResourceOrigins: parseList(env.ALLOWED_RESOURCE_ORIGINS),
     // Service scope families (print printers, new capabilities); see src/oidc/serviceScopes.js.
     serviceScopes: parseServiceScopesConfig(env.SERVICE_SCOPES),

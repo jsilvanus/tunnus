@@ -14,6 +14,7 @@ Rules that apply to every row: hostnames, IPs, secrets and real group names are 
 | SiPSi (print service)             | admins sign in; apps print                      | code flow, client credentials                | admin sign-in built, service tokens planned                         | [sipsi.md](sipsi.md)                             |
 | Notifications (`notify`)          | pinotify as resource; apps as senders           | client credentials                           | planned                                                             | [notify.md](notify.md)                           |
 | Pi to VPS relays                  | pigateway, relay, piprogram callers             | client credentials                           | planned                                                             | [pi-vps-relays.md](pi-vps-relays.md)             |
+| Subject lookup and `user.deleted` | services keeping records per user `sub`         | client credentials (lookup); signed webhook  | built, 0.15.0, off by default                                       | [subjects.md](subjects.md)                       |
 | Canva app                         | people sign in (Canva listener on pigateway)    | code flow                                    | built                                                               | [canva.md](canva.md)                             |
 | picontrol and pigateway listeners | people                                          | PIN today; Tunnus on the Canva listener only | live (PIN), no service tokens yet                                   | [picontrol-pigateway.md](picontrol-pigateway.md) |
 
@@ -29,6 +30,7 @@ Rules that apply to every row: hostnames, IPs, secrets and real group names are 
 | `print`                                   | `print:submit`, `print:generate`, `print:read` (`print:admin` reserved)                   | SiPSi base URL                                    | simple-print-service PR 16                    |
 | `notify`                                  | `notify:send`, `notify:read`                                                              | pinotify base URL                                 | Tunnus PR 41                                  |
 | Pi to VPS                                 | `relay:lifecycle`, `relay:captions:write`, `events:read`, `publish:read`, `publish:write` | relay, pigateway, piprogram                       | piecosystem PR 36                             |
+| `subject` (lookup)                        | `subject:lookup`                                                                          | Tunnus lookup endpoint (`/api/v1/subjects`)       | built, 0.15.0, see [subjects.md](subjects.md) |
 
 Decided: `fleet:*` is for fffleet's own roles; the relay-facing scopes use the `media:` prefix (`media:flash`, `media:probe`, `media:read`, `media:admin`, `media:jobs`; service type `fleet`, path `/api/v1/fleet`).
 

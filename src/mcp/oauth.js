@@ -63,7 +63,8 @@ function matchesAudience(aud, expected) {
  *   audience: string,
  *   getJwks: (forceRefresh?: boolean) => Promise<{ keys: any[] }>,
  *   now?: () => number,
- * }} opts
+ *   requiredScope?: string,
+ * }} opts `requiredScope` defaults to `mcp`; service endpoints pass their own scope.
  * @returns {Promise<{ ok: true, sub: string, claims: Record<string, any> } | { ok: false, reason: string }>}
  */
 export async function verifyMcpJwt({
@@ -72,6 +73,7 @@ export async function verifyMcpJwt({
   audience,
   getJwks,
   now = () => Math.floor(Date.now() / 1000),
+  requiredScope = 'mcp',
 }) {
   const parts = token.split('.');
   if (parts.length !== 3 || parts.some((p) => !p)) return { ok: false, reason: 'malformed' };
@@ -116,7 +118,7 @@ export async function verifyMcpJwt({
   }
   if (claims.iss !== issuer) return { ok: false, reason: 'bad_issuer' };
   if (!matchesAudience(claims.aud, audience)) return { ok: false, reason: 'bad_audience' };
-  if (!hasScope(claims.scope, 'mcp')) return { ok: false, reason: 'missing_scope' };
+  if (!hasScope(claims.scope, requiredScope)) return { ok: false, reason: 'missing_scope' };
   if (typeof claims.sub !== 'string' || !claims.sub) return { ok: false, reason: 'missing_sub' };
 
   return { ok: true, sub: claims.sub, claims };

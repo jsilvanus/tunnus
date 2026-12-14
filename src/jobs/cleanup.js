@@ -210,7 +210,7 @@ export async function deleteInactiveUsers({ pool, config, now }) {
           [row.id, deleteBefore, warnBefore],
         );
         if (!locked[0]) return false;
-        return (await deleteUserAccount(client, row.id)) === 1;
+        return (await deleteUserAccount(client, row.id, { reason: 'inactive' })) === 1;
       });
       if (removed) {
         roundDeleted++;
