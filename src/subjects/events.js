@@ -1,11 +1,18 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { decryptWithKey, deriveSubkey, encryptWithKey } from '../oidc/keys.js';
 
-/** Events a subscription can ask for. Only `user.deleted` exists so far. */
-export const SUBJECT_EVENTS = Object.freeze(['user.deleted']);
+/** Events a subscription can ask for. */
+export const SUBJECT_EVENTS = Object.freeze(['user.deleted', 'user.disabled', 'user.enabled']);
 
-/** Reasons a user row can be deleted for. Sent in the payload, never a personal detail. */
-export const DELETE_REASONS = Object.freeze(['admin', 'inactive']);
+/**
+ * Why the change happened. Sent in the payload, never a personal detail.
+ * deleted: admin | inactive. disabled and enabled: admin | scheduled.
+ */
+export const EVENT_REASONS = Object.freeze({
+  'user.deleted': ['admin', 'inactive'],
+  'user.disabled': ['admin', 'scheduled'],
+  'user.enabled': ['admin', 'scheduled'],
+});
 
 /** @param {string} secret */
 function subscriptionKey(secret) {
@@ -13,29 +20,42 @@ function subscriptionKey(secret) {
 }
 
 /**
- * Write one outbox row per active subscription that asked for `user.deleted`. Called inside the
- * same transaction as the DELETE, so the event exists if and only if the deletion happened.
+ * Write one outbox row per active subscription that asked for `event`. Called inside the same
+ * transaction as the change it describes, so the event exists if and only if the change happened.
  * With no subscriptions (the default) this inserts nothing.
+ *
+ * Payload: `{ event, sub, <time>, reason }`. For user.deleted the time key is `deleted_at` (the
+ * original contract); for user.disabled and user.enabled it is `changed_at`.
+ *
  * @param {{ query: (sql: string, params?: any[]) => Promise<any> }} db
+ * @param {'user.deleted' | 'user.disabled' | 'user.enabled'} event
  * @param {string} userId
- * @param {string} reason one of DELETE_REASONS
+ * @param {string} reason one of EVENT_REASONS[event]
  * @param {Date} [now]
  * @returns {Promise<number>} outbox rows written
  */
-export async function enqueueUserDeleted(db, userId, reason, now = new Date()) {
-  const payload = {
-    event: 'user.deleted',
-    sub: userId,
-    deleted_at: now.toISOString(),
-    reason,
-  };
+export async function enqueueSubjectEvent(db, event, userId, reason, now = new Date()) {
+  if (!SUBJECT_EVENTS.includes(event)) throw new Error(`unknown event: ${event}`);
+  const timeKey = event === 'user.deleted' ? 'deleted_at' : 'changed_at';
+  const payload = { event, sub: userId, [timeKey]: now.toISOString(), reason };
   const { rowCount } = await db.query(
     `INSERT INTO subject_event_outbox (subscription_id, event, payload)
-     SELECT id, 'user.deleted', $1::jsonb FROM subject_subscriptions
-     WHERE active AND 'user.deleted' = ANY(events)`,
-    [JSON.stringify(payload)],
+     SELECT id, $1, $2::jsonb FROM subject_subscriptions
+     WHERE active AND $1 = ANY(events)`,
+    [event, JSON.stringify(payload)],
   );
   return rowCount ?? 0;
+}
+
+/**
+ * user.deleted, queued when a user row is deleted.
+ * @param {{ query: (sql: string, params?: any[]) => Promise<any> }} db
+ * @param {string} userId
+ * @param {string} reason 'admin' or 'inactive'
+ * @param {Date} [now]
+ */
+export function enqueueUserDeleted(db, userId, reason, now = new Date()) {
+  return enqueueSubjectEvent(db, 'user.deleted', userId, reason, now);
 }
 
 /**

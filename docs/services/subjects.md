@@ -60,20 +60,42 @@ Delivery rules:
 - Any 2xx response is success. Redirects are not followed. Timeout 10 s.
 - Otherwise retried with backoff: 1, 2, 4 ... minutes, capped at 6 hours, up to 12 attempts. Then the row is parked as `dead` (kept for inspection, not sent again).
 - Receivers must accept a delivery more than once.
+- Each subscription sees only the events it asked for.
 
 ### Enabling (operator)
 
 - Server: `SUBJECT_EVENTS_ENABLED=true` starts the delivery loop (`SUBJECT_EVENTS_INTERVAL_SECONDS`, default 30). Unset or false = nothing is sent. Events queued while disabled are sent once it is enabled.
-- Subscription, per receiving service, run on the Tunnus host:
+- Subscription, per receiving service, run on the Tunnus host. Choose the events with `--events`, comma separated (default `user.deleted`):
 
 ```sh
-tunnus-subjects subscribe --client <client_id> --url https://<service>/hooks/tunnus [--events user.deleted]
+tunnus-subjects subscribe --client <client_id> --url https://<service>/hooks/tunnus --events user.deleted,user.disabled,user.enabled
 tunnus-subjects list [--json]
 tunnus-subjects disable <id>   # or enable <id>
 tunnus-subjects rotate-secret <id>
 ```
 
 `subscribe` and `rotate-secret` print the signing secret once. The secret is stored encrypted with `KEY_ENCRYPTION_SECRET`. The URL must be `https` (plain `http` only for localhost), with no query string or credentials.
+
+### Registering a receiver, step by step
+
+1. Create the receiver's client, which it uses for lookups (section 1), or skip if it only receives events: `tunnus-admin clients put <client_id> --metadata-file <file> --generate-secret`.
+2. Pick the events: `tunnus-subjects subscribe --client <client_id> --url <https url> --events <list>`. Copy the printed secret into the receiver's secret store. It is shown once.
+3. Check the subscription with `tunnus-subjects list`. Test with a 2xx response before enabling sending.
+
+### PyLookup client (lookup consumer on the Pi side)
+
+Client definition for `clients put` (the secret is generated, never written in this repo):
+
+```json
+{
+  "grant_types": ["client_credentials"],
+  "token_endpoint_auth_method": "client_secret_basic",
+  "scope": "subject:lookup",
+  "allowed_resources": ["<issuer>/api/v1/subjects"]
+}
+```
+
+`<issuer>` is the Tunnus issuer on the deploy host. The deploy project fills in the real value.
 
 ## 3. Privacy notes for the receiving service
 

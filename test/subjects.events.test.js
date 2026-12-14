@@ -49,8 +49,8 @@ describe('enqueueUserDeleted', () => {
     expect(n).toBe(2);
     const [sql, params] = /** @type {any} */ (query.mock.calls[0]);
     expect(sql).toMatch(/INSERT INTO subject_event_outbox/);
-    expect(sql).toMatch(/'user\.deleted' = ANY\(events\)/);
-    expect(JSON.parse(params[0])).toEqual({
+    expect(sql).toMatch(/\$1 = ANY\(events\)/);
+    expect(JSON.parse(params[1])).toEqual({
       event: 'user.deleted',
       sub: '11111111-2222-3333-4444-555555555555',
       deleted_at: '2026-12-14T00:00:00.000Z',
