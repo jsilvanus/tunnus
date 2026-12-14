@@ -41,6 +41,8 @@ export const BUILTIN_FAMILIES = Object.freeze({
   // Pi to VPS calls.
   relay: { actions: ['lifecycle', 'captions:write'], instances: [] },
   events: { actions: ['read'] },
+  // Service lookup of user subjects (exists / active / disabled). Batch, no personal data.
+  subject: { actions: ['lookup'] },
   publish: { actions: ['read', 'write'], instances: [] },
 });
 

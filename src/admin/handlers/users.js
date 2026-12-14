@@ -464,7 +464,7 @@ export const handlers = {
       const user = rows[0];
       if (!user) throw notFound('User not found');
       if (user.status === 'active' && user.is_admin) assertOtherAdminRemains(activeAdmins, userId);
-      await deleteUserAccount(client, userId);
+      await deleteUserAccount(client, userId, { reason: 'admin' });
     });
     return { status: 204, audit: { targetType: 'user', targetId: userId } };
   },
