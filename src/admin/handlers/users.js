@@ -1,3 +1,4 @@
+import { enqueueSubjectEvent } from '../../subjects/events.js';
 import {
   createUser,
   deleteUserAccount,
@@ -418,6 +419,15 @@ export const handlers = {
         const details = { fields };
         if (fields.includes('status')) details.status = body.status;
         if (fields.includes('is_admin')) details.is_admin = body.is_admin;
+
+        if (fields.includes('status')) {
+          await enqueueSubjectEvent(
+            client,
+            body.status === 'disabled' ? 'user.disabled' : 'user.enabled',
+            userId,
+            'admin',
+          );
+        }
 
         const updated = await client.query(USER_BY_ID, [userId]);
         return { row: updated.rows[0], details };

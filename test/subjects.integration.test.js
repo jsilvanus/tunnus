@@ -2,6 +2,7 @@ import http from 'node:http';
 import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deleteUserAccount } from '../src/accounts.js';
+import { autoActivateScheduledUsers, autoDisableExpiredUsers } from '../src/jobs/cleanup.js';
 import { createPool, migrate } from '../src/db.js';
 import { deliverDueEvents } from '../src/subjects/delivery.js';
 import { createSubscription, rotateSubscriptionSecret } from '../src/subjects/events.js';
@@ -124,6 +125,47 @@ describe.skipIf(!process.env.DATABASE_URL)('subject events (database)', () => {
     expect(received.map((r) => r.headers['x-tunnus-delivery'])).toHaveLength(2);
     // The same delivery id is reused on retry so the receiver can de-duplicate.
     expect(new Set(received.map((r) => r.headers['x-tunnus-delivery'])).size).toBe(1);
+  });
+
+  it('queues user.disabled and user.enabled from the scheduled status changes', async () => {
+    await createSubscription(pool, KEK, {
+      clientId: 'x',
+      url: receiverUrl,
+      events: ['user.disabled', 'user.enabled'],
+    });
+    const now = new Date('2026-12-14T12:00:00Z');
+    const past = new Date('2026-12-01T00:00:00Z').toISOString();
+    const toDisable = await pool.query(
+      "INSERT INTO users (email, display_name, disables_at) VALUES ('d@subjects.test', 'D', $1) RETURNING id",
+      [past],
+    );
+    const toEnable = await pool.query(
+      "INSERT INTO users (email, display_name, status, activates_at) VALUES ('e@subjects.test', 'E', 'disabled', $1) RETURNING id",
+      [past],
+    );
+    const logger = /** @type {any} */ (silentLogger());
+    await autoDisableExpiredUsers({
+      pool,
+      config: /** @type {any} */ ({ backchannel: {} }),
+      getProvider: () => null,
+      logger,
+      now,
+    });
+    await autoActivateScheduledUsers({ pool, logger, now });
+
+    const { rows } = await pool.query(
+      'SELECT event, payload FROM subject_event_outbox ORDER BY id',
+    );
+    const byEvent = Object.fromEntries(rows.map((r) => [r.event, r.payload]));
+    expect(byEvent['user.disabled']).toMatchObject({
+      sub: String(toDisable.rows[0].id),
+      reason: 'scheduled',
+      changed_at: now.toISOString(),
+    });
+    expect(byEvent['user.enabled']).toMatchObject({
+      sub: String(toEnable.rows[0].id),
+      reason: 'scheduled',
+    });
   });
 
   it('rotates the signing secret', async () => {
