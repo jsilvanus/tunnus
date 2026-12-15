@@ -1,4 +1,5 @@
 import { displayNameFromEmail } from './displayName.js';
+import { enqueueUserDeleted } from './subjects/events.js';
 
 /**
  * Check whether a user account is active at the given time.
@@ -113,13 +114,18 @@ export async function revokeUserSessions(db, userId) {
 /**
  * Delete a user: end their sessions, then delete the row. Group memberships and admin tokens
  * go with the row (ON DELETE CASCADE). The admin API and the inactivity cleanup both use it.
+ * When the row is deleted, a `user.deleted` event is queued for subscribed services in the same
+ * transaction (see src/subjects/events.js). Callers run inside a transaction, or accept that the
+ * delete and the queued event commit together.
  * @param {Queryable} db
  * @param {string} userId
+ * @param {{ reason?: 'admin' | 'inactive' }} [options] why the account goes; sent to subscribers
  * @returns {Promise<number>} rows deleted (0 or 1)
  */
-export async function deleteUserAccount(db, userId) {
+export async function deleteUserAccount(db, userId, { reason = 'admin' } = {}) {
   await revokeUserSessions(db, userId);
   const { rowCount } = await db.query('DELETE FROM users WHERE id = $1', [userId]);
+  if (rowCount === 1) await enqueueUserDeleted(db, userId, reason);
   return rowCount ?? 0;
 }
 

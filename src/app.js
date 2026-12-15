@@ -15,8 +15,10 @@ import { createHealthRouter, PACKAGE_VERSION } from './health.js';
 import { createPrivacyRouter } from './web/privacy.js';
 import { createDiscoveryRouter } from './web/discovery.js';
 import { createDirectoryRouter } from './web/directory.js';
+import { createDiscoveryCors } from './web/discoveryCors.js';
 import { createDiscoveryFederation } from './services/discoveryFederation.js';
 import { createMailRelayRouter } from './web/mailRelay.js';
+import { createSubjectLookupRouter } from './subjects/lookup.js';
 import { createPushRouter } from './web/pushRelay.js';
 import { createWebhookRouter } from './web/webhookRouter.js';
 import { configureWebPush } from './push.js';
@@ -95,6 +97,7 @@ export async function createApp({ config, pool, mailer }, options = {}) {
           selfOrigin: new URL(config.issuer).origin,
         })
       : null;
+  router.use(createDiscoveryCors({ allowedOrigins: config.discoveryCorsOrigins }));
   router.use(
     createDiscoveryRouter({
       pool,
@@ -166,6 +169,15 @@ export async function createApp({ config, pool, mailer }, options = {}) {
     }),
   );
   router.use(createMailRelayRouter({ pool, token: config.mailRelayToken, mailer }));
+  router.use(
+    createSubjectLookupRouter({
+      pool,
+      issuer: config.issuer,
+      lookupResource: config.subjectLookupResource || `${config.issuer}/api/v1/subjects`,
+      keyEncryptionSecret: config.keyEncryptionSecret,
+      rateLimitPerMinute: config.subjectLookupRatePerMinute,
+    }),
+  );
 
   if (config.vapid?.publicKey && config.vapid?.privateKey) {
     configureWebPush({

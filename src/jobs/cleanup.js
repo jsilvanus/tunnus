@@ -1,6 +1,7 @@
 import { deleteUserAccount } from '../accounts.js';
 import { dispatchAllBackchannelLogouts } from '../oidc/backchannel.js';
 import { audit } from '../audit.js';
+import { enqueueSubjectEvent } from '../subjects/events.js';
 
 /**
  * Cleanup tasks and the runner that executes them in order. Every time comparison uses the
@@ -210,7 +211,7 @@ export async function deleteInactiveUsers({ pool, config, now }) {
           [row.id, deleteBefore, warnBefore],
         );
         if (!locked[0]) return false;
-        return (await deleteUserAccount(client, row.id)) === 1;
+        return (await deleteUserAccount(client, row.id, { reason: 'inactive' })) === 1;
       });
       if (removed) {
         roundDeleted++;
@@ -260,6 +261,7 @@ export async function autoDisableExpiredUsers({ pool, config, getProvider, logge
           WHERE id = $2 AND status = 'active'`,
         [now, row.id],
       );
+      if (rowCount) await enqueueSubjectEvent(client, 'user.disabled', row.id, 'scheduled', now);
       return (rowCount ?? 0) > 0;
     });
 
@@ -321,6 +323,7 @@ export async function autoActivateScheduledUsers({ pool, logger, now }) {
           WHERE id = $1 AND status = 'disabled'`,
         [row.id],
       );
+      if (rowCount) await enqueueSubjectEvent(client, 'user.enabled', row.id, 'scheduled', now);
       return (rowCount ?? 0) > 0;
     });
 

@@ -1,3 +1,4 @@
+import { enqueueSubjectEvent } from '../../subjects/events.js';
 import {
   createUser,
   deleteUserAccount,
@@ -419,6 +420,15 @@ export const handlers = {
         if (fields.includes('status')) details.status = body.status;
         if (fields.includes('is_admin')) details.is_admin = body.is_admin;
 
+        if (fields.includes('status')) {
+          await enqueueSubjectEvent(
+            client,
+            body.status === 'disabled' ? 'user.disabled' : 'user.enabled',
+            userId,
+            'admin',
+          );
+        }
+
         const updated = await client.query(USER_BY_ID, [userId]);
         return { row: updated.rows[0], details };
       });
@@ -464,7 +474,7 @@ export const handlers = {
       const user = rows[0];
       if (!user) throw notFound('User not found');
       if (user.status === 'active' && user.is_admin) assertOtherAdminRemains(activeAdmins, userId);
-      await deleteUserAccount(client, userId);
+      await deleteUserAccount(client, userId, { reason: 'admin' });
     });
     return { status: 204, audit: { targetType: 'user', targetId: userId } };
   },

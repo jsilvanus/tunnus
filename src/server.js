@@ -7,6 +7,7 @@ import { ensureSigningKey } from './oidc/keys.js';
 import { syncFromFile } from './clients/store.js';
 import { createMailerFromConfig } from './mail.js';
 import { startCleanupScheduler } from './jobs/scheduler.js';
+import { startSubjectDeliveryScheduler } from './subjects/delivery.js';
 import { errorFields, logger } from './logger.js';
 
 const SHUTDOWN_GRACE_MS = 10_000;
@@ -34,6 +35,14 @@ const cleanup = startCleanupScheduler({
   metrics,
   getProvider: () => holder.current,
 });
+const subjectEvents = config.subjectEvents.enabled
+  ? startSubjectDeliveryScheduler({
+      pool,
+      keyEncryptionSecret: config.keyEncryptionSecret,
+      intervalMs: config.subjectEvents.intervalSeconds * 1000,
+      logger,
+    })
+  : { stop: () => Promise.resolve() };
 const server = app.listen(config.port, () =>
   logger.info({ issuer: config.issuer, port: config.port }, 'tunnus listening'),
 );
@@ -67,6 +76,7 @@ async function shutdown(signal) {
   logger.info({ signal }, 'shutting down');
   await holder.stop();
   const cleanupDone = cleanup.stop();
+  const subjectEventsDone = subjectEvents.stop();
 
   const closed = new Promise((resolve) => server.close(resolve));
   const forced = setTimeout(() => server.closeAllConnections(), SHUTDOWN_GRACE_MS);
@@ -74,7 +84,7 @@ async function shutdown(signal) {
   clearTimeout(forced);
   // A cleanup run in progress gets the same grace period before the pool closes.
   await Promise.race([
-    cleanupDone,
+    Promise.all([cleanupDone, subjectEventsDone]),
     new Promise((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS).unref()),
   ]);
 

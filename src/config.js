@@ -231,6 +231,7 @@ export function loadConfig(env = process.env, io = {}) {
     port: int(env, 'PORT', 3000),
     keyEncryptionSecret: /** @type {string} */ (env.KEY_ENCRYPTION_SECRET),
     discoveryUpstreams: parseDiscoveryUpstreams(parseList(env.DISCOVERY_UPSTREAMS)),
+    discoveryCorsOrigins: parseList(env.DISCOVERY_CORS_ORIGINS),
     cookieSecrets: parseList(env.COOKIE_SECRETS),
     trustProxy,
     clientsFile: env.CLIENTS_FILE ?? '',
@@ -306,6 +307,15 @@ export function loadConfig(env = process.env, io = {}) {
       startDelaySeconds: int(env, 'CLEANUP_START_DELAY_SECONDS', 60),
       intervalHours,
     },
+    // Subject events (user.deleted to subscribed services). Off by default: nothing is sent until
+    // SUBJECT_EVENTS_ENABLED=true and an operator adds a subscription (bin/tunnus-subjects.js).
+    subjectEvents: {
+      enabled: env.SUBJECT_EVENTS_ENABLED === 'true',
+      intervalSeconds: int(env, 'SUBJECT_EVENTS_INTERVAL_SECONDS', 30),
+    },
+    // Resource indicator the subject lookup accepts; a client must list it in allowed_resources.
+    subjectLookupResource: env.SUBJECT_LOOKUP_RESOURCE ?? '',
+    subjectLookupRatePerMinute: int(env, 'SUBJECT_LOOKUP_RATE_PER_MINUTE', 60),
     allowedResourceOrigins: parseList(env.ALLOWED_RESOURCE_ORIGINS),
     // Service scope families (print printers, new capabilities); see src/oidc/serviceScopes.js.
     serviceScopes: parseServiceScopesConfig(env.SERVICE_SCOPES),
