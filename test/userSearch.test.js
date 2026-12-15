@@ -92,4 +92,38 @@ describe('user directory and autofill account search', () => {
     expect(capturedParams[7]).toBe('%Pastori%');
     expect(capturedParams[9]).toBe(26);
   });
+
+  it('filters by scheduled activates_at and disables_at bounds', async () => {
+    /** @type {any[]} */
+    let capturedParams = [];
+    /** @type {any} */
+    const pool = {
+      query: async (/** @type {string} */ _sql, /** @type {any[]} */ params) => {
+        capturedParams = params;
+        return { rows: [] };
+      },
+    };
+
+    await handlers.listUsers(
+      /** @type {any} */ ({
+        pool,
+        query: {
+          has_activates_at: true,
+          activates_after: '2026-12-01T00:00:00.000Z',
+          activates_before: '2026-12-31T23:59:59.000Z',
+          has_disables_at: false,
+          disables_after: '2027-01-01T00:00:00.000Z',
+          disables_before: '2027-02-01T00:00:00.000Z',
+          limit: 10,
+        },
+      }),
+    );
+
+    expect(capturedParams[10]).toBe(true);
+    expect(capturedParams[11]).toEqual(new Date('2026-12-01T00:00:00.000Z'));
+    expect(capturedParams[12]).toEqual(new Date('2026-12-31T23:59:59.000Z'));
+    expect(capturedParams[13]).toBe(false);
+    expect(capturedParams[14]).toEqual(new Date('2027-01-01T00:00:00.000Z'));
+    expect(capturedParams[15]).toEqual(new Date('2027-02-01T00:00:00.000Z'));
+  });
 });

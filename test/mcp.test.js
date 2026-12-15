@@ -98,6 +98,27 @@ describe('tool list', () => {
     }
   });
 
+  it('exposes lifecycle timestamp filters on listUsers and anyOf NullableTimestamp on updateUser', () => {
+    const listProps = byName('listUsers').inputSchema.properties;
+    for (const key of [
+      'has_activates_at',
+      'activates_after',
+      'activates_before',
+      'has_disables_at',
+      'disables_after',
+      'disables_before',
+    ]) {
+      expect(listProps[key], key).toBeDefined();
+    }
+    const updateBodyProps = byName('updateUser').inputSchema.properties.body.properties;
+    expect(updateBodyProps.disables_at).toEqual({
+      anyOf: [{ type: 'string', format: 'date-time' }, { type: 'null' }],
+    });
+    expect(updateBodyProps.activates_at).toEqual({
+      anyOf: [{ type: 'string', format: 'date-time' }, { type: 'null' }],
+    });
+  });
+
   it('puts path and query parameters at the top level and the body under body', () => {
     expect(byName('getUser').inputSchema.properties).toHaveProperty('userId');
     expect(byName('getUser').inputSchema.required).toEqual(['userId']);

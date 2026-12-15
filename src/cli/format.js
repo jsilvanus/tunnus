@@ -18,6 +18,9 @@ function typesOf(schema) {
  * @param {any} schema
  */
 function isColumn(schema) {
+  if (Array.isArray(schema?.anyOf ?? schema?.oneOf)) {
+    return (schema.anyOf ?? schema.oneOf).every(isColumn);
+  }
   const types = typesOf(schema);
   if (types.every((t) => SCALAR_TYPES.has(t))) return true;
   return (

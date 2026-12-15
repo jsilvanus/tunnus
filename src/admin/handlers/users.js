@@ -114,6 +114,12 @@ export const handlers = {
       is_admin: isAdmin,
       group_id: groupId,
       group_prefix: groupPrefix,
+      has_activates_at: hasActivatesAt,
+      activates_after: activatesAfter,
+      activates_before: activatesBefore,
+      has_disables_at: hasDisablesAt,
+      disables_after: disablesAfter,
+      disables_before: disablesBefore,
       limit,
     } = ctx.query;
     const pattern = q === undefined ? null : `%${escapeLike(q)}%`;
@@ -139,6 +145,12 @@ export const handlers = {
           AND ($7::text IS NULL OR u.display_name ILIKE $7)
           AND ($8::text IS NULL OR u.title ILIKE $8)
           AND ($9::text IS NULL OR u.email > $9)
+          AND ($11::boolean IS NULL OR (($11 AND u.activates_at IS NOT NULL) OR (NOT $11 AND u.activates_at IS NULL)))
+          AND ($12::timestamptz IS NULL OR u.activates_at >= $12)
+          AND ($13::timestamptz IS NULL OR u.activates_at < $13)
+          AND ($14::boolean IS NULL OR (($14 AND u.disables_at IS NOT NULL) OR (NOT $14 AND u.disables_at IS NULL)))
+          AND ($15::timestamptz IS NULL OR u.disables_at >= $15)
+          AND ($16::timestamptz IS NULL OR u.disables_at < $16)
         ${USER_GROUP_BY}
         ORDER BY u.email
         LIMIT $10`,
@@ -153,6 +165,12 @@ export const handlers = {
         titlePattern,
         after,
         limit + 1,
+        hasActivatesAt ?? null,
+        activatesAfter === undefined ? null : new Date(activatesAfter),
+        activatesBefore === undefined ? null : new Date(activatesBefore),
+        hasDisablesAt ?? null,
+        disablesAfter === undefined ? null : new Date(disablesAfter),
+        disablesBefore === undefined ? null : new Date(disablesBefore),
       ],
     );
     const result = page(rows, limit, (row) => ({ email: row.email }));

@@ -160,6 +160,30 @@ paths:
           in: query
           description: Membership in the exact group or any descendant group (slash-boundary aware)
           schema: { $ref: '#/components/schemas/GroupName' }
+        - name: has_activates_at
+          in: query
+          description: Filter by whether `activates_at` is set (`true`) or unset (`false`)
+          schema: { type: boolean }
+        - name: activates_after
+          in: query
+          description: Inclusive lower bound on `activates_at`
+          schema: { $ref: '#/components/schemas/Timestamp' }
+        - name: activates_before
+          in: query
+          description: Exclusive upper bound on `activates_at`
+          schema: { $ref: '#/components/schemas/Timestamp' }
+        - name: has_disables_at
+          in: query
+          description: Filter by whether `disables_at` is set (`true`) or unset (`false`)
+          schema: { type: boolean }
+        - name: disables_after
+          in: query
+          description: Inclusive lower bound on `disables_at`
+          schema: { $ref: '#/components/schemas/Timestamp' }
+        - name: disables_before
+          in: query
+          description: Exclusive upper bound on `disables_at`
+          schema: { $ref: '#/components/schemas/Timestamp' }
         - { $ref: '#/components/parameters/Limit' }
         - { $ref: '#/components/parameters/Cursor' }
       responses:
@@ -998,8 +1022,9 @@ components:
       format: date-time
 
     NullableTimestamp:
-      type: [string, 'null']
-      format: date-time
+      anyOf:
+        - { type: string, format: date-time }
+        - { type: 'null' }
 
     Email:
       type: string
