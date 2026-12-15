@@ -93,7 +93,10 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret, federation = 
         typeof req.query.capability === 'string' ? req.query.capability : undefined;
       let environment;
       if (req.query.environment !== undefined) {
-        if (typeof req.query.environment !== 'string' || !ENVIRONMENT_PATTERN.test(req.query.environment)) {
+        if (
+          typeof req.query.environment !== 'string' ||
+          !ENVIRONMENT_PATTERN.test(req.query.environment)
+        ) {
           return res.status(400).json({
             error: 'invalid_request',
             message: 'environment must be 1-32 chars matching ^[a-z0-9_-]+$',
@@ -114,7 +117,13 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret, federation = 
         freshSeconds = n;
       }
 
-      let catalog = await getDiscoveryCatalog(pool, { type, venue, capability, environment, freshSeconds });
+      let catalog = await getDiscoveryCatalog(pool, {
+        type,
+        venue,
+        capability,
+        environment,
+        freshSeconds,
+      });
       if (federation) {
         catalog = await federation.merge(catalog, {
           incomingHops: readIncomingHops(req.headers),

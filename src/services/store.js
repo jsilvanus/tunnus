@@ -473,7 +473,10 @@ export async function deleteService(pool, id, { userId } = {}) {
  * seconds, so a service that stopped heartbeating (crashed, host down) is not listed as alive.
  * @param {{ type?: string, venue?: string, capability?: string, environment?: string, freshSeconds?: number }} [filters]
  */
-export async function getDiscoveryCatalog(pool, { type, venue, capability, environment, freshSeconds } = {}) {
+export async function getDiscoveryCatalog(
+  pool,
+  { type, venue, capability, environment, freshSeconds } = {},
+) {
   const conditions = ['disabled = false'];
   const params = [];
 

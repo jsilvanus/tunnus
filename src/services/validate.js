@@ -248,8 +248,14 @@ export function validateServiceInput(body, { isUpdate = false } = {}) {
   }
 
   if (body.environment !== undefined) {
-    if (body.environment !== null && (typeof body.environment !== 'string' || !ENVIRONMENT_PATTERN.test(body.environment))) {
-      details.push({ path: 'environment', message: 'environment must be 1-32 chars matching ^[a-z0-9_-]+$ or null' });
+    if (
+      body.environment !== null &&
+      (typeof body.environment !== 'string' || !ENVIRONMENT_PATTERN.test(body.environment))
+    ) {
+      details.push({
+        path: 'environment',
+        message: 'environment must be 1-32 chars matching ^[a-z0-9_-]+$ or null',
+      });
     } else {
       result.environment = body.environment ?? null;
     }
