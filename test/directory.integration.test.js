@@ -40,12 +40,13 @@ describe('staff directory lookup', () => {
         [g],
       );
     }
-    const gid = async (name) =>
+    const gid = async (/** @type {string} */ name) =>
       (await pool.query('SELECT id FROM groups WHERE name = $1', [name])).rows[0].id;
     await pool.query(
       'INSERT INTO group_implications (source_group_id, implied_group_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
       [await gid(OFFICE), await gid(STAFF)],
     );
+    /** @type {[string, string, string][]} */
     const people = [
       ['anna@example.org', 'Anna Staff', STAFF],
       ['olli@example.org', 'Olli Office', OFFICE],
@@ -68,16 +69,19 @@ describe('staff directory lookup', () => {
     await t.close();
   });
 
-  /** @param {string} path @param {string} id @param {string} secret */
-  const get = (path, id, secret) =>
+  /**
+   * @param {string} path
+   * @param {{ id: string, secret: string } | null} [cred]
+   */
+  const get = (path, cred = null) =>
     fetch(`${t.issuer}${path}`, {
-      headers: id
-        ? { authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}` }
+      headers: cred
+        ? { authorization: `Basic ${Buffer.from(`${cred.id}:${cred.secret}`).toString('base64')}` }
         : {},
     });
 
-  const PICKERS = ['pickers', CLIENTS[0].client_secret];
-  const RELAY = ['relay', CLIENTS[1].client_secret];
+  const PICKERS = { id: 'pickers', secret: CLIENTS[0].client_secret };
+  const RELAY = { id: 'relay', secret: CLIENTS[1].client_secret };
 
   it('refuses anonymous callers', async () => {
     const r = await get(`/api/v1/directory/groups/${encodeURIComponent(STAFF)}/members`);
@@ -85,12 +89,12 @@ describe('staff directory lookup', () => {
   });
 
   it('refuses clients without directory:read', async () => {
-    const r = await get(`/api/v1/directory/groups/${encodeURIComponent(STAFF)}/members`, ...RELAY);
+    const r = await get(`/api/v1/directory/groups/${encodeURIComponent(STAFF)}/members`, RELAY);
     expect(r.status).toBe(403);
   });
 
   it('returns a profile card for a staff member', async () => {
-    const r = await get(`/api/v1/directory/profiles/${ids['Anna Staff']}`, ...PICKERS);
+    const r = await get(`/api/v1/directory/profiles/${ids['Anna Staff']}`, PICKERS);
     expect(r.status).toBe(200);
     const body = /** @type {any} */ (await r.json());
     expect(body).toMatchObject({
@@ -102,15 +106,12 @@ describe('staff directory lookup', () => {
   });
 
   it('hides a volunteer from the profile lookup', async () => {
-    const r = await get(`/api/v1/directory/profiles/${ids['Vera Volunteer']}`, ...PICKERS);
+    const r = await get(`/api/v1/directory/profiles/${ids['Vera Volunteer']}`, PICKERS);
     expect(r.status).toBe(404);
   });
 
   it('lists members of an allowed group, including through an implying group', async () => {
-    const r = await get(
-      `/api/v1/directory/groups/${encodeURIComponent(STAFF)}/members`,
-      ...PICKERS,
-    );
+    const r = await get(`/api/v1/directory/groups/${encodeURIComponent(STAFF)}/members`, PICKERS);
     expect(r.status).toBe(200);
     const body = /** @type {any} */ (await r.json());
     const names = body.members.map((/** @type {any} */ m) => m.name).sort();
@@ -120,7 +121,7 @@ describe('staff directory lookup', () => {
   it('refuses a group outside the client directory_groups', async () => {
     const r = await get(
       `/api/v1/directory/groups/${encodeURIComponent(VOLUNTEERS)}/members`,
-      ...PICKERS,
+      PICKERS,
     );
     expect(r.status).toBe(403);
   });
