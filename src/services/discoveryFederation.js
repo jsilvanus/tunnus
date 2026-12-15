@@ -59,6 +59,7 @@ function sanitizeRemoteService(item, source) {
     name: item.name,
     type: item.type,
     venue: item.venue,
+    environment: typeof item.environment === 'string' ? item.environment : null,
     endpoint_url: item.endpoint_url ?? item.url,
     url: item.url ?? item.endpoint_url,
     auth: item.auth && typeof item.auth === 'object' ? item.auth : { type: 'none' },
@@ -149,10 +150,10 @@ export function createDiscoveryFederation({
    * Merge upstream services into a local catalog, applying the same filters the local query used.
    *
    * @param {Catalog} local
-   * @param {{ incomingHops: number, type?: string, venue?: string, capability?: string }} query
+   * @param {{ incomingHops: number, type?: string, venue?: string, capability?: string, environment?: string }} query
    * @returns {Promise<Catalog>}
    */
-  async function merge(local, { incomingHops, type, venue, capability }) {
+  async function merge(local, { incomingHops, type, venue, capability, environment }) {
     if (active.length === 0 || incomingHops >= maxHops) return local;
 
     const perUpstream = await Promise.all(active.map((base) => fetchUpstream(base, incomingHops)));
@@ -163,6 +164,7 @@ export function createDiscoveryFederation({
       if (seen.has(service.id)) continue;
       if (type && service.type !== type) continue;
       if (venue && service.venue !== venue) continue;
+      if (environment && service.environment !== environment) continue;
       if (capability && !service.capabilities.includes(capability)) continue;
       seen.add(service.id);
       remote.push(service);

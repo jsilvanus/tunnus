@@ -8,7 +8,7 @@ import {
   touchServiceHeartbeat,
 } from '../services/store.js';
 import { parseClientCredentials, authenticateOidcClient } from '../services/clientAuth.js';
-import { ServiceError } from '../services/validate.js';
+import { ServiceError, ENVIRONMENT_PATTERN } from '../services/validate.js';
 import { readIncomingHops } from '../services/discoveryFederation.js';
 
 /**
@@ -20,7 +20,7 @@ import { readIncomingHops } from '../services/discoveryFederation.js';
  * @param {{
  *   pool: import('pg').Pool,
  *   keyEncryptionSecret?: string,
- *   federation?: { merge: (catalog: any, query: { incomingHops: number, type?: string, venue?: string, capability?: string }) => Promise<any> } | null,
+ *   federation?: { merge: (catalog: any, query: { incomingHops: number, type?: string, venue?: string, capability?: string, environment?: string }) => Promise<any> } | null,
  * }} deps
  */
 export function createDiscoveryRouter({ pool, keyEncryptionSecret, federation = null }) {
@@ -91,6 +91,19 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret, federation = 
       const venue = typeof req.query.venue === 'string' ? req.query.venue : undefined;
       const capability =
         typeof req.query.capability === 'string' ? req.query.capability : undefined;
+      let environment;
+      if (req.query.environment !== undefined) {
+        if (
+          typeof req.query.environment !== 'string' ||
+          !ENVIRONMENT_PATTERN.test(req.query.environment)
+        ) {
+          return res.status(400).json({
+            error: 'invalid_request',
+            message: 'environment must be 1-32 chars matching ^[a-z0-9_-]+$',
+          });
+        }
+        environment = req.query.environment;
+      }
 
       let freshSeconds;
       if (req.query.fresh !== undefined) {
@@ -104,13 +117,20 @@ export function createDiscoveryRouter({ pool, keyEncryptionSecret, federation = 
         freshSeconds = n;
       }
 
-      let catalog = await getDiscoveryCatalog(pool, { type, venue, capability, freshSeconds });
+      let catalog = await getDiscoveryCatalog(pool, {
+        type,
+        venue,
+        capability,
+        environment,
+        freshSeconds,
+      });
       if (federation) {
         catalog = await federation.merge(catalog, {
           incomingHops: readIncomingHops(req.headers),
           type,
           venue,
           capability,
+          environment,
         });
       }
 

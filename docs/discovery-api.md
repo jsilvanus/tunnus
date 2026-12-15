@@ -325,3 +325,14 @@ Clients query `GET /api/v1/discovery?capability=export_target` to retrieve all e
   ]
 }
 ```
+
+---
+
+## Environment label
+
+A service may carry an `environment` label: a free-form string (lowercase letters, digits, `-` and `_`, 1–32 characters) that the registering app sends, for example the environment it runs in. Tunnus does not define a fixed list of values. The label is separate from the service `id`; the id is never derived from it.
+
+- Self-registration (`PUT /api/v1/discovery/services/{id}`) accepts `environment`. Omitted or `null` means unspecified.
+- Catalog filter: `GET /api/v1/discovery?environment=<value>` returns only services with exactly that value. Without the parameter, all services are returned, as before.
+- Admin create, update and list accept `environment` and the `environment` filter in the same way.
+- The discovery client takes an `environment` option, or reads `DISCOVERY_ENVIRONMENT` when the option is not set.

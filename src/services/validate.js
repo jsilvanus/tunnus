@@ -1,6 +1,8 @@
 export const SERVICE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const SERVICE_TYPE_PATTERN = /^[a-z0-9_-]{1,32}$/;
 export const VENUE_PATTERN = /^[a-z0-9_-]{1,32}$/;
+/** Free-form deployment environment label (app-chosen, e.g. a configured value); no fixed list. */
+export const ENVIRONMENT_PATTERN = /^[a-z0-9_-]{1,32}$/;
 export const ALLOWED_AUTH_TYPES = new Set(['none', 'api_key', 'bearer', 'oidc']);
 
 /**
@@ -243,6 +245,20 @@ export function validateServiceInput(body, { isUpdate = false } = {}) {
     }
   } else if (!isUpdate) {
     result.capabilities = [];
+  }
+
+  if (body.environment !== undefined) {
+    if (
+      body.environment !== null &&
+      (typeof body.environment !== 'string' || !ENVIRONMENT_PATTERN.test(body.environment))
+    ) {
+      details.push({
+        path: 'environment',
+        message: 'environment must be 1-32 chars matching ^[a-z0-9_-]+$ or null',
+      });
+    } else {
+      result.environment = body.environment ?? null;
+    }
   }
 
   if (body.metadata !== undefined) {

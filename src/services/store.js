@@ -4,7 +4,7 @@ import { ServiceError, validateServiceId, validateServiceInput } from './validat
 export { ServiceError };
 
 const SERVICE_COLUMNS =
-  'id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, owner_client_id, created_at, updated_at';
+  'id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, owner_client_id, created_at, updated_at, environment';
 
 /**
  * Format a database row as a service response object.
@@ -16,6 +16,7 @@ export function serviceJson(row) {
     name: row.name,
     type: row.type,
     venue: row.venue,
+    environment: row.environment ?? null,
     endpoint_url: row.endpoint_url,
     url: row.endpoint_url,
     auth: row.auth && typeof row.auth === 'object' ? row.auth : { type: 'none' },
@@ -38,6 +39,7 @@ export function discoveredServiceJson(row) {
     name: row.name,
     type: row.type,
     venue: row.venue,
+    environment: row.environment ?? null,
     endpoint_url: row.endpoint_url,
     url: row.endpoint_url,
     auth: row.auth && typeof row.auth === 'object' ? row.auth : { type: 'none' },
@@ -50,11 +52,11 @@ export function discoveredServiceJson(row) {
 /**
  * List all services (admin view).
  * @param {import('pg').Pool} pool
- * @param {{ includeDisabled?: boolean, type?: string, venue?: string, capability?: string }} [filters]
+ * @param {{ includeDisabled?: boolean, type?: string, venue?: string, capability?: string, environment?: string }} [filters]
  */
 export async function listServices(
   pool,
-  { includeDisabled = false, type, venue, capability } = {},
+  { includeDisabled = false, type, venue, capability, environment } = {},
 ) {
   const conditions = [];
   const params = [];
@@ -73,6 +75,10 @@ export async function listServices(
   if (capability) {
     params.push(capability.trim());
     conditions.push(`$${params.length} = ANY(capabilities)`);
+  }
+  if (environment) {
+    params.push(environment.trim());
+    conditions.push(`environment = $${params.length}`);
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -111,8 +117,8 @@ export async function createService(pool, body, { userId } = {}) {
 
   const query = `
     INSERT INTO discovery_services (
-      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, created_by, updated_by
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, created_by, updated_by, environment
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11)
     RETURNING ${SERVICE_COLUMNS}
   `;
   const values = [
@@ -126,6 +132,7 @@ export async function createService(pool, body, { userId } = {}) {
     JSON.stringify(validated.metadata),
     validated.disabled,
     userId || null,
+    validated.environment ?? null,
   ];
 
   const result = await pool.query(query, values);
@@ -153,8 +160,8 @@ export async function putService(pool, id, body, { userId } = {}) {
 
   const query = `
     INSERT INTO discovery_services (
-      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, created_by, updated_by
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, created_by, updated_by, environment
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11)
     ON CONFLICT (id) DO UPDATE SET
       name = EXCLUDED.name,
       type = EXCLUDED.type,
@@ -180,6 +187,7 @@ export async function putService(pool, id, body, { userId } = {}) {
     JSON.stringify(validated.metadata),
     validated.disabled,
     userId || null,
+    validated.environment ?? null,
   ];
 
   const result = await pool.query(query, values);
@@ -228,12 +236,13 @@ export async function putClientService(pool, id, body, { clientId }) {
 
   const query = `
     INSERT INTO discovery_services (
-      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, owner_client_id
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, owner_client_id, environment
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
     ON CONFLICT (id) DO UPDATE SET
       name = EXCLUDED.name,
       type = EXCLUDED.type,
       venue = EXCLUDED.venue,
+      environment = EXCLUDED.environment,
       endpoint_url = EXCLUDED.endpoint_url,
       auth = EXCLUDED.auth,
       capabilities = EXCLUDED.capabilities,
@@ -255,6 +264,7 @@ export async function putClientService(pool, id, body, { clientId }) {
     JSON.stringify(validated.metadata),
     validated.disabled,
     clientId,
+    validated.environment ?? null,
   ];
 
   const result = await pool.query(query, values);
@@ -376,6 +386,10 @@ export async function patchService(pool, id, body, { userId } = {}) {
     params.push(validated.venue);
     updates.push(`venue = $${params.length}`);
   }
+  if (validated.environment !== undefined) {
+    params.push(validated.environment);
+    updates.push(`environment = $${params.length}`);
+  }
   if (validated.endpoint_url !== undefined) {
     params.push(validated.endpoint_url);
     updates.push(`endpoint_url = $${params.length}`);
@@ -457,9 +471,12 @@ export async function deleteService(pool, id, { userId } = {}) {
  * @param {import('pg').Pool} pool
  * `freshSeconds` leaves out services whose registration or heartbeat is older than that many
  * seconds, so a service that stopped heartbeating (crashed, host down) is not listed as alive.
- * @param {{ type?: string, venue?: string, capability?: string, freshSeconds?: number }} [filters]
+ * @param {{ type?: string, venue?: string, capability?: string, environment?: string, freshSeconds?: number }} [filters]
  */
-export async function getDiscoveryCatalog(pool, { type, venue, capability, freshSeconds } = {}) {
+export async function getDiscoveryCatalog(
+  pool,
+  { type, venue, capability, environment, freshSeconds } = {},
+) {
   const conditions = ['disabled = false'];
   const params = [];
 
@@ -474,6 +491,10 @@ export async function getDiscoveryCatalog(pool, { type, venue, capability, fresh
   if (capability) {
     params.push(capability.trim());
     conditions.push(`$${params.length} = ANY(capabilities)`);
+  }
+  if (environment) {
+    params.push(environment.trim());
+    conditions.push(`environment = $${params.length}`);
   }
   if (freshSeconds !== undefined) {
     params.push(freshSeconds);

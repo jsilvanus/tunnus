@@ -40,6 +40,9 @@ paths:
           description: Filter by service type (e.g. `piprogram`, `pigateway`, `signage`, `anno`)
           schema:
             type: string
+        - name: environment
+          in: query
+          schema: { type: string, pattern: '^[a-z0-9_-]{1,32}$' }
         - name: venue
           in: query
           required: false
@@ -130,6 +133,9 @@ paths:
           description: Service type name
           schema:
             type: string
+        - name: environment
+          in: query
+          schema: { type: string, pattern: '^[a-z0-9_-]{1,32}$' }
         - name: venue
           in: query
           required: false
@@ -323,6 +329,9 @@ paths:
           required: false
           schema:
             type: string
+        - name: environment
+          in: query
+          schema: { type: string, pattern: '^[a-z0-9_-]{1,32}$' }
         - name: venue
           in: query
           required: false
@@ -640,6 +649,7 @@ components:
           type: string
           pattern: '^[a-z0-9_-]{1,32}$'
           example: piprogram
+        environment: { type: [string, 'null'], pattern: '^[a-z0-9_-]{1,32}$' }
         venue:
           type: string
           pattern: '^[a-z0-9_-]{1,32}$'
@@ -680,6 +690,7 @@ components:
           type: string
           pattern: '^[a-z0-9_-]{1,32}$'
           example: signage
+        environment: { type: [string, 'null'], pattern: '^[a-z0-9_-]{1,32}$' }
         venue:
           type: string
           pattern: '^[a-z0-9_-]{1,32}$'
@@ -713,6 +724,7 @@ components:
         type:
           type: string
           pattern: '^[a-z0-9_-]{1,32}$'
+        environment: { type: [string, 'null'], pattern: '^[a-z0-9_-]{1,32}$' }
         venue:
           type: string
           pattern: '^[a-z0-9_-]{1,32}$'
