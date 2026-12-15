@@ -113,7 +113,7 @@ function toBasicAuth(user, pass) {
  * Normalizes service payload from snake_case or camelCase.
  * @param {DiscoveryServiceInput} input
  * @param {string} defaultClientId
- */
+ * @param {string} [defaultEnvironment] */
 function normalizeService(input, defaultClientId, defaultEnvironment) {
   if (!input || typeof input !== 'object') {
     throw new TypeError('service object is required');
@@ -518,7 +518,7 @@ export async function startServiceDiscovery(options) {
 
 /**
  * Helper to fetch the parish discovery catalog.
- * @param {{ tunnusUrl?: string, url?: string, type?: string, venue?: string, capability?: string, freshSeconds?: number, fetch?: typeof globalThis.fetch }} [query]
+ * @param {{ tunnusUrl?: string, url?: string, type?: string, venue?: string, capability?: string, environment?: string, freshSeconds?: number, fetch?: typeof globalThis.fetch }} [query]
  */
 export async function fetchDiscoveryCatalog({
   tunnusUrl = 'https://tunnus.riihimaenseurakunta.fi',

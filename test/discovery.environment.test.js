@@ -1,3 +1,4 @@
+// @ts-nocheck -- test doubles for fetch; types are not the point here
 import { describe, it, expect, vi } from 'vitest';
 import { validateServiceInput, ENVIRONMENT_PATTERN } from '../src/services/validate.js';
 import { createDiscoveryClient, fetchDiscoveryCatalog } from '../src/client/discovery.js';
