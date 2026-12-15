@@ -42,6 +42,9 @@ export const BUILTIN_FAMILIES = Object.freeze({
   relay: { actions: ['lifecycle', 'captions:write'], instances: [] },
   events: { actions: ['read'] },
   publish: { actions: ['read', 'write'], instances: [] },
+  // Staff profile cards and group members for owner pickers (see src/web/directory.js). Only
+  // clients that list `directory:read` in their scope metadata may call it.
+  directory: { actions: ['read'] },
 });
 
 /** Families that can never be service scopes: OIDC scopes and people's rights. */
