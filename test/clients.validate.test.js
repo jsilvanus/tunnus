@@ -65,8 +65,8 @@ describe('isAllowedUrl', () => {
 });
 
 describe('validateMetadata', () => {
-  it('allows exact 14 metadata keys', () => {
-    expect(ALLOWED_METADATA_KEYS.size).toBe(14);
+  it('allows exact 15 metadata keys', () => {
+    expect(ALLOWED_METADATA_KEYS.size).toBe(15);
     const input = {
       redirect_uris: ['https://app.example.org/cb'],
       post_logout_redirect_uris: ['https://app.example.org/bye'],

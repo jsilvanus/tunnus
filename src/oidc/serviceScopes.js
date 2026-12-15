@@ -44,6 +44,9 @@ export const BUILTIN_FAMILIES = Object.freeze({
   // Service lookup of user subjects (exists / active / disabled). Batch, no personal data.
   subject: { actions: ['lookup'] },
   publish: { actions: ['read', 'write'], instances: [] },
+  // Staff profile cards and group members for owner pickers (see src/web/directory.js). Only
+  // clients that list `directory:read` in their scope metadata may call it.
+  directory: { actions: ['read'] },
 });
 
 /** Families that can never be service scopes: OIDC scopes and people's rights. */
