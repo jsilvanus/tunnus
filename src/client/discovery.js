@@ -24,6 +24,7 @@
  * @property {string[]} [capabilities] List of capabilities (e.g. ['screen_push', 'export_target'])
  * @property {Record<string, any>} [metadata] Additional metadata (e.g. export_targets)
  * @property {boolean} [disabled] Whether service is marked disabled
+ * @property {string | null} [environment] Free-form environment label the app runs in (e.g. a configured value). Sent at registration; omitted or null means unspecified.
  */
 
 /**
@@ -33,6 +34,7 @@
  * @property {string} clientId OIDC client ID
  * @property {string} clientSecret OIDC client secret
  * @property {DiscoveryServiceInput} service Service declaration to register
+ * @property {string} [environment] Environment this app runs in, sent with the service. Defaults to the DISCOVERY_ENVIRONMENT env var when set.
  * @property {number} [heartbeatIntervalSec] Heartbeat frequency in seconds (default: 60)
  * @property {number} [retryIntervalSec] Initial retry delay on network failure in seconds (default: 10)
  * @property {number} [maxRetryIntervalSec] Maximum retry delay in seconds (default: 60)
@@ -112,7 +114,7 @@ function toBasicAuth(user, pass) {
  * @param {DiscoveryServiceInput} input
  * @param {string} defaultClientId
  */
-function normalizeService(input, defaultClientId) {
+function normalizeService(input, defaultClientId, defaultEnvironment) {
   if (!input || typeof input !== 'object') {
     throw new TypeError('service object is required');
   }
@@ -142,6 +144,7 @@ function normalizeService(input, defaultClientId) {
     capabilities: Array.isArray(input.capabilities) ? [...input.capabilities] : [],
     metadata: input.metadata && typeof input.metadata === 'object' ? { ...input.metadata } : {},
     disabled: Boolean(input.disabled),
+    environment: input.environment ?? defaultEnvironment ?? null,
   };
 }
 
@@ -162,7 +165,10 @@ export function createDiscoveryClient(options) {
     throw new TypeError('clientId and clientSecret are required for service self-registration');
   }
 
-  const service = normalizeService(options.service, clientId);
+  const envFromProcess =
+    typeof process !== 'undefined' && process.env ? process.env.DISCOVERY_ENVIRONMENT : undefined;
+  const environment = options.environment || envFromProcess || undefined;
+  const service = normalizeService(options.service, clientId, environment);
   const heartbeatIntervalMs = Math.max(5, options.heartbeatIntervalSec ?? 60) * 1000;
   const retryIntervalMs = Math.max(1, options.retryIntervalSec ?? 10) * 1000;
   const maxRetryIntervalMs = Math.max(retryIntervalMs, (options.maxRetryIntervalSec ?? 60) * 1000);
@@ -209,6 +215,7 @@ export function createDiscoveryClient(options) {
       capabilities: service.capabilities,
       metadata: service.metadata,
       disabled: service.disabled,
+      environment: service.environment,
     };
 
     const res = await fetchFn(serviceEndpoint, {
@@ -519,6 +526,7 @@ export async function fetchDiscoveryCatalog({
   type,
   venue,
   capability,
+  environment,
   freshSeconds,
   fetch = globalThis.fetch,
 } = {}) {
@@ -526,6 +534,7 @@ export async function fetchDiscoveryCatalog({
   const params = new URLSearchParams();
   if (type) params.set('type', type);
   if (venue) params.set('venue', venue);
+  if (environment) params.set('environment', environment);
   if (capability) params.set('capability', capability);
   if (freshSeconds) params.set('fresh', String(freshSeconds));
 
