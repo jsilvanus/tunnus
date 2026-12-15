@@ -25,6 +25,7 @@ export const ALLOWED_METADATA_KEYS = new Set([
   'backchannel_logout_session_required',
   'id_token_signed_response_alg',
   'client_name',
+  'directory_groups',
 ]);
 
 export const EXTRA_CLIENT_METADATA_PROPERTIES = [
@@ -35,12 +36,15 @@ export const EXTRA_CLIENT_METADATA_PROPERTIES = [
   'allowed_resources',
   'backchannel_logout_uri',
   'backchannel_logout_session_required',
+  'directory_groups',
 ];
 
 export const ALLOWED_AUTH_METHODS = new Set(['client_secret_basic', 'client_secret_post', 'none']);
 
 const URL_ARRAY_KEYS = new Set(['redirect_uris', 'post_logout_redirect_uris']);
 const STRING_ARRAY_KEYS = new Set(['grant_types', 'response_types']);
+/** Group names as used for directory visibility: no '=' or ':' (Tunnus group rule). */
+export const DIRECTORY_GROUP_RE = /^[A-Za-z0-9_\u00c0-\u017e][A-Za-z0-9_\u00c0-\u017e./@-]{0,127}$/;
 const BOOLEAN_KEYS = new Set([
   'first_party',
   'always_include_groups',
@@ -223,6 +227,33 @@ export function validateMetadata(metadata, { allowNullClear = false } = {}) {
       continue;
     }
 
+    if (key === 'directory_groups') {
+      // Groups whose members this client may see in the staff directory (see src/web/directory.js).
+      if (!Array.isArray(value) || value.length > 100) {
+        details.push({
+          path: '/directory_groups',
+          message: 'must be an array of up to 100 group names',
+        });
+        continue;
+      }
+      const bad = [];
+      for (let i = 0; i < value.length; i++) {
+        const item = value[i];
+        if (typeof item !== 'string' || !DIRECTORY_GROUP_RE.test(item)) {
+          bad.push({
+            path: `/directory_groups/${i}`,
+            message: 'must be a group name of up to 128 characters without "=" or ":"',
+          });
+        }
+      }
+      if (bad.length > 0) {
+        details.push(...bad);
+      } else {
+        cleaned[key] = [...new Set(value)];
+      }
+      continue;
+    }
+
     if (key === 'scope') {
       const scopes = typeof value === 'string' ? splitScope(value) : null;
       if (scopes === null || scopes.length === 0) {
@@ -359,6 +390,14 @@ export function serviceClientRuleDetails(meta) {
       path: '/scope',
       message: `a service client may only use registered service scopes (${serviceScopeList().join(', ')})`,
     });
+  }
+  if (scopes.includes('directory:read')) {
+    if (!Array.isArray(meta.directory_groups) || meta.directory_groups.length === 0) {
+      details.push({
+        path: '/directory_groups',
+        message: 'a client with directory:read must list the groups whose members it may see',
+      });
+    }
   }
   if (!Array.isArray(meta.allowed_resources) || meta.allowed_resources.length === 0) {
     details.push({

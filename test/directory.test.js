@@ -46,3 +46,25 @@ describe('directory:read service scope', () => {
     expect(serviceScopesOf({ scope: 'directory:read openid' })).toEqual([DIRECTORY_SCOPE]);
   });
 });
+
+describe('directory_groups visibility config', () => {
+  it('reads only valid, unique group names from client metadata', async () => {
+    const { directoryGroupsOf } = await import('../src/web/directory.js');
+    expect(
+      directoryGroupsOf({
+        directory_groups: ['parish/riihimaki/staff', 'parish/riihimaki/staff', 'a=b', 'x:y'],
+      }),
+    ).toEqual(['parish/riihimaki/staff']);
+    expect(directoryGroupsOf({})).toEqual([]);
+    expect(directoryGroupsOf(null)).toEqual([]);
+  });
+
+  it('accepts group names without = or : only', async () => {
+    const { DIRECTORY_GROUP_RE } = await import('../src/clients/validate.js');
+    expect(DIRECTORY_GROUP_RE.test('parish/riihimaki/staff')).toBe(true);
+    expect(DIRECTORY_GROUP_RE.test('parish/riihimaki/staff-read')).toBe(true);
+    expect(DIRECTORY_GROUP_RE.test('bad:name')).toBe(false);
+    expect(DIRECTORY_GROUP_RE.test('bad=name')).toBe(false);
+    expect(DIRECTORY_GROUP_RE.test('')).toBe(false);
+  });
+});
