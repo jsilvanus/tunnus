@@ -322,6 +322,8 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
  *   displayName: string,
  *   title?: string | null,
  *   phoneNumber?: string | null,
+ *   profilePhoto?: string | null,
+ *   profileNotice?: string,
  *   status?: string,
  *   isActive?: boolean,
  *   activatesAt?: string | Date | null,
@@ -810,6 +812,31 @@ ${userDetail}
   const titleRow = `<tr><th>${esc(t(locale, 'title'))}</th><td>${esc(p.title || '—')}</td></tr>`;
   const phoneRow = `<tr><th>${esc(t(locale, 'phone_number'))}</th><td>${esc(p.phoneNumber || '—')}</td></tr>`;
   const statusRow = `<tr><th>${esc(t(locale, 'account_status'))}</th><td>${statusBadge}</td></tr>`;
+  const profileNotice = p.profileNotice
+    ? `<p style="color:#0f5132;background:#d1e7dd;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.profileNotice)}</p>`
+    : '';
+  const profilePhotoHtml = p.profilePhoto
+    ? `<img src="${esc(p.profilePhoto)}" alt="${esc(p.displayName)}" width="128" height="128" style="object-fit:cover;border-radius:50%;border:1px solid #cbd5e1">`
+    : `<div style="width:128px;height:128px;border-radius:50%;background:#e2e8f0;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:.85rem">${esc(t(locale, 'account_profile_photo_none'))}</div>`;
+  const removeProfilePhoto = p.profilePhoto
+    ? `<form method="post" action="${esc(p.basePath)}/account/profile-photo/remove" style="margin:.6rem 0 0">
+<input type="hidden" name="csrf" value="${esc(p.csrf)}">
+<button class="secondary">${esc(t(locale, 'account_profile_photo_remove'))}</button>
+</form>`
+    : '';
+  const profilePhotoSection = `<div style="display:flex;gap:1rem;align-items:flex-start;margin:1rem 0">
+${profilePhotoHtml}
+<div>
+<strong>${esc(t(locale, 'account_profile_photo'))}</strong>
+<form method="post" action="${esc(p.basePath)}/account/profile-photo" enctype="multipart/form-data" style="margin-top:.5rem">
+<input type="hidden" name="csrf" value="${esc(p.csrf)}">
+<input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp" required style="width:auto;max-width:18rem">
+<button>${esc(t(locale, 'account_profile_photo_upload'))}</button>
+</form>
+<small style="color:#64748b">${esc(t(locale, 'account_profile_photo_help'))}</small>
+${removeProfilePhoto}
+</div>
+</div>`;
 
   let lifecycleRows = '';
   if (p.activatesAt) {
@@ -829,6 +856,8 @@ ${userDetail}
     t(locale, 'account_title'),
     `<h2>${esc(t(locale, 'account_title'))}</h2>
 ${inactiveNotice}
+${profileNotice}
+${profilePhotoSection}
 <table>
 <tr><th>${esc(t(locale, 'name'))}</th><td>${esc(p.displayName)}</td></tr>
 <tr><th>${esc(t(locale, 'email'))}</th><td>${esc(p.email)}</td></tr>

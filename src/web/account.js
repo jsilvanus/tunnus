@@ -52,6 +52,90 @@ const ACCOUNT_SESSION_MS = 60 * 60 * 1000;
 const COOKIE_SESSION = 'tunnus_account';
 const COOKIE_CHALLENGE = 'tunnus_acct_chal';
 const COOKIE_SETUP = 'tunnus_totp_setup';
+const MAX_PROFILE_PHOTO_BYTES = 1024 * 1024;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** @param {Buffer} data @returns {string | null} */
+function profilePhotoMime(data) {
+  if (
+    data.length >= 8 &&
+    data[0] === 0x89 &&
+    data[1] === 0x50 &&
+    data[2] === 0x4e &&
+    data[3] === 0x47 &&
+    data[4] === 0x0d &&
+    data[5] === 0x0a &&
+    data[6] === 0x1a &&
+    data[7] === 0x0a
+  )
+    return 'image/png';
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff)
+    return 'image/jpeg';
+  if (data.length >= 6 && data.subarray(0, 6).toString('ascii') === 'GIF87a') return 'image/gif';
+  if (data.length >= 6 && data.subarray(0, 6).toString('ascii') === 'GIF89a') return 'image/gif';
+  if (
+    data.length >= 12 &&
+    data.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    data.subarray(8, 12).toString('ascii') === 'WEBP'
+  )
+    return 'image/webp';
+  return null;
+}
+
+/** @param {string} contentType @param {Buffer} body @returns {Buffer | null} */
+function extractProfilePhoto(contentType, body) {
+  const match = /^multipart\/form-data;\s*boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
+  const boundary = match?.[1] || match?.[2]?.trim();
+  if (!boundary) return null;
+  const marker = Buffer.from(`--${boundary}`);
+  let start = body.indexOf(marker);
+  if (start < 0) return null;
+  while (start >= 0) {
+    const headerStart = start + marker.length;
+    if (body.subarray(headerStart, headerStart + 2).toString('ascii') === '--') break;
+    if (body.subarray(headerStart, headerStart + 2).toString('ascii') === '\r\n') {
+      const headersStart = headerStart + 2;
+      const headersEnd = body.indexOf(Buffer.from('\r\n\r\n'), headersStart);
+      if (headersEnd < 0) return null;
+      const headers = body.subarray(headersStart, headersEnd).toString('ascii');
+      if (/name="photo"/i.test(headers) && /filename=/i.test(headers)) {
+        const dataStart = headersEnd + 4;
+        const boundaryAt = body.indexOf(Buffer.from(`\r\n--${boundary}`), dataStart);
+        if (boundaryAt < 0) return null;
+        return body.subarray(dataStart, boundaryAt);
+      }
+    }
+    start = body.indexOf(marker, start + marker.length);
+  }
+  return null;
+}
+
+/** @param {string} contentType @param {Buffer} body @param {string} fieldName */
+function extractMultipartField(contentType, body, fieldName) {
+  const match = /^multipart\/form-data;\s*boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
+  const boundary = match?.[1] || match?.[2]?.trim();
+  if (!boundary) return null;
+  const marker = Buffer.from(`--${boundary}`);
+  let start = body.indexOf(marker);
+  while (start >= 0) {
+    const headerStart = start + marker.length;
+    if (body.subarray(headerStart, headerStart + 2).toString('ascii') === '--') break;
+    if (body.subarray(headerStart, headerStart + 2).toString('ascii') === '\r\n') {
+      const headersStart = headerStart + 2;
+      const headersEnd = body.indexOf(Buffer.from('\r\n\r\n'), headersStart);
+      if (headersEnd < 0) return null;
+      const headers = body.subarray(headersStart, headersEnd).toString('ascii');
+      if (new RegExp(`name="${fieldName}"`, 'i').test(headers)) {
+        const dataStart = headersEnd + 4;
+        const boundaryAt = body.indexOf(Buffer.from(`\r\n--${boundary}`), dataStart);
+        if (boundaryAt < 0) return null;
+        return body.subarray(dataStart, boundaryAt).toString('utf8');
+      }
+    }
+    start = body.indexOf(marker, start + marker.length);
+  }
+  return null;
+}
 
 /** @param {string} header */
 function parseCookies(header) {
@@ -428,6 +512,10 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       displayName: acct.user.display_name || acct.user.email,
       title: acct.user.title || null,
       phoneNumber: acct.user.phone_number || null,
+      profilePhoto:
+        acct.user.profile_photo_id && acct.user.profile_photo_mime
+          ? `${config.issuer}/profile-photo/${acct.user.profile_photo_id}`
+          : null,
       status: acct.user.status,
       isActive: isAccountActive(acct.user),
       activatesAt: acct.user.activates_at || null,
@@ -438,11 +526,87 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       csrf: acct.csrf,
       apps,
       appNotice: typeof req.query.app_notice === 'string' ? req.query.app_notice : undefined,
+      profileNotice:
+        typeof req.query.profile_notice === 'string' ? req.query.profile_notice : undefined,
       mcp,
       mcpIdentities,
       adminUsers,
     };
     res.send(accountPage(ctx, pageOptions));
+  });
+
+  router.get('/profile-photo/:id', async (req, res) => {
+    const id = String(req.params.id ?? '');
+    if (!UUID_PATTERN.test(id)) return void res.status(404).send('Not found');
+    const { rows } = await pool.query(
+      'SELECT profile_photo, profile_photo_mime FROM users WHERE profile_photo_id = $1',
+      [id],
+    );
+    const row = rows[0];
+    if (!row?.profile_photo || !row.profile_photo_mime)
+      return void res.status(404).send('Not found');
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    res.type(row.profile_photo_mime);
+    return void res.send(row.profile_photo);
+  });
+
+  router.post(
+    '/account/profile-photo',
+    express.raw({ type: 'multipart/form-data', limit: '2mb' }),
+    async (req, res) => {
+      const acct = await resolveAccount(req, res);
+      if (!acct) return void res.redirect(303, `${config.basePath}/account`);
+      const contentType = String(req.headers['content-type'] ?? '');
+      const body = Buffer.isBuffer(req.body) ? req.body : null;
+      const sentCsrf =
+        String(req.headers['x-csrf-token'] ?? '') ||
+        (body ? extractMultipartField(contentType, body, 'csrf') : null);
+      if (!sentCsrf || !validCsrf(config.keyEncryptionSecret, acct.sid, sentCsrf)) {
+        return void res.status(403).send('Invalid CSRF token');
+      }
+      const photo = body ? extractProfilePhoto(contentType, body) : null;
+      if (!photo) return void res.status(400).send('A profile photo file is required');
+      if (photo.length === 0 || photo.length > MAX_PROFILE_PHOTO_BYTES) {
+        return void res.status(413).send('Profile photo must be 1 MB or smaller');
+      }
+      const mime = profilePhotoMime(photo);
+      if (!mime) return void res.status(415).send('Profile photo must be JPEG, PNG, GIF, or WebP');
+      await pool.query(
+        `UPDATE users
+            SET profile_photo = $2,
+                profile_photo_mime = $3,
+                profile_photo_id = gen_random_uuid(),
+                profile_photo_updated_at = now()
+          WHERE id = $1`,
+        [acct.user.id, photo, mime],
+      );
+      res.redirect(
+        303,
+        `${config.basePath}/account?profile_notice=${encodeURIComponent('Profile photo updated.')}`,
+      );
+    },
+  );
+
+  router.post('/account/profile-photo/remove', form, async (req, res) => {
+    const acct = await resolveAccount(req, res);
+    if (!acct) return void res.redirect(303, `${config.basePath}/account`);
+    if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)) {
+      return void res.status(403).send('Invalid CSRF token');
+    }
+    await pool.query(
+      `UPDATE users
+          SET profile_photo = NULL,
+              profile_photo_mime = NULL,
+              profile_photo_id = gen_random_uuid(),
+              profile_photo_updated_at = now()
+        WHERE id = $1`,
+      [acct.user.id],
+    );
+    res.redirect(
+      303,
+      `${config.basePath}/account?profile_notice=${encodeURIComponent('Profile photo removed.')}`,
+    );
   });
 
   router.post('/account/admin/groups/add', form, async (req, res) => {

@@ -164,7 +164,7 @@ export async function startTunnus({ schema, env = {}, clients, transport }) {
     const state = client.randomState();
     const url = client.buildAuthorizationUrl(rp, {
       redirect_uri: REDIRECT,
-      scope: 'openid email profile',
+      scope: 'openid email profile phone',
       code_challenge: await client.calculatePKCECodeChallenge(verifier),
       code_challenge_method: 'S256',
       state,

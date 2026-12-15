@@ -35,13 +35,15 @@ describe('account lifecycle and status checks', () => {
     );
   });
 
-  it('createFindAccount excludes title and phone_number from OIDC claims and rejects inactive accounts', async () => {
+  it('createFindAccount includes profile and phone claims and rejects inactive accounts', async () => {
     const activeUser = {
       id: 'user-1',
       email: 'user1@example.org',
       display_name: 'User One',
       title: 'Pastori',
       phone_number: '+358401234567',
+      profile_photo_id: '6ba7b810-9dad-11d1-80b4-00c04fd430c8',
+      profile_photo_mime: 'image/png',
       status: 'active',
       groups: ['staff'],
     };
@@ -53,7 +55,7 @@ describe('account lifecycle and status checks', () => {
       }),
     };
 
-    const findAccount = createFindAccount(pool);
+    const findAccount = createFindAccount(pool, 'https://auth.example.org');
     const account = await findAccount({}, 'user-1');
     expect(account).toBeDefined();
     expect(account?.accountId).toBe('user-1');
@@ -64,11 +66,12 @@ describe('account lifecycle and status checks', () => {
       email: 'user1@example.org',
       email_verified: true,
       name: 'User One',
+      picture: 'https://auth.example.org/profile-photo/6ba7b810-9dad-11d1-80b4-00c04fd430c8',
+      title: 'Pastori',
+      phone_number: '+358401234567',
+      phone_number_verified: false,
       groups: ['staff'],
     });
-    // Explicitly verify title and phone_number are not present in OIDC claims
-    expect(/** @type {any} */ (claims).title).toBeUndefined();
-    expect(/** @type {any} */ (claims).phone_number).toBeUndefined();
 
     // Inactive account returns undefined
     /** @type {any} */
@@ -97,6 +100,7 @@ describe('account lifecycle and status checks', () => {
       displayName: 'Anna A',
       title: 'Pastori',
       phoneNumber: '+35840111222',
+      profilePhoto: 'https://auth.example.org/profile-photo/photo-id',
       isActive: true,
       status: 'active',
       groups: ['parish/riihimaki'],
@@ -108,6 +112,8 @@ describe('account lifecycle and status checks', () => {
     expect(activeHtml).toContain('Anna A');
     expect(activeHtml).toContain('Pastori');
     expect(activeHtml).toContain('+35840111222');
+    expect(activeHtml).toContain('/profile-photo/photo-id');
+    expect(activeHtml).toContain('Lataa kuva');
     expect(activeHtml).toContain('Aktiivinen');
     expect(activeHtml).not.toContain('Tilisi ei ole aktiivinen');
 
