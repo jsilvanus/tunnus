@@ -217,15 +217,15 @@ describe('validateServiceInput', () => {
   });
 
   it('rejects invalid ui_url, mcp_url, openapi_url, and endpoints', () => {
-    expect(() =>
-      validateServiceInput({ ...validService, ui_url: 'ftp://bad.org' }),
-    ).toThrowError(ServiceError);
-    expect(() =>
-      validateServiceInput({ ...validService, mcp_url: 'not-a-url' }),
-    ).toThrowError(ServiceError);
-    expect(() =>
-      validateServiceInput({ ...validService, openapi_url: '' }),
-    ).toThrowError(ServiceError);
+    expect(() => validateServiceInput({ ...validService, ui_url: 'ftp://bad.org' })).toThrowError(
+      ServiceError,
+    );
+    expect(() => validateServiceInput({ ...validService, mcp_url: 'not-a-url' })).toThrowError(
+      ServiceError,
+    );
+    expect(() => validateServiceInput({ ...validService, openapi_url: '' })).toThrowError(
+      ServiceError,
+    );
     expect(() =>
       validateServiceInput({ ...validService, endpoints: ['https://example.org'] }),
     ).toThrowError(ServiceError);

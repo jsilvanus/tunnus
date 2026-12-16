@@ -267,8 +267,8 @@ export async function deleteIntegrationByProviderRef(
  * @param {{ userId: string, clientId: string }} params
  */
 export async function deleteClientIntegrationsForUser(pool, { userId, clientId }) {
-  await pool.query(
-    'DELETE FROM connected_integrations WHERE user_id = $1 AND client_id = $2',
-    [userId, clientId],
-  );
+  await pool.query('DELETE FROM connected_integrations WHERE user_id = $1 AND client_id = $2', [
+    userId,
+    clientId,
+  ]);
 }

@@ -47,7 +47,9 @@ async function request(app, path, { method = 'GET', headers = {}, body } = {}) {
  * @param {{ priv: any, kid: string, issuer: string, sub: string, clientId?: string }} opts
  */
 function signUserJwt({ priv, kid, issuer, sub, clientId }) {
-  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid })).toString('base64url');
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid })).toString(
+    'base64url',
+  );
   const now = Math.floor(Date.now() / 1000);
   const payload = Buffer.from(
     JSON.stringify({
@@ -122,7 +124,16 @@ describe('Connected-Integrations Validation & API', () => {
           return { rows: [] };
         }
         if (sql.includes('INSERT INTO connected_integrations')) {
-          const [userId, clientId, provider, connectionRef, accountLabel, status, manageUrl, metaJson] = params;
+          const [
+            userId,
+            clientId,
+            provider,
+            connectionRef,
+            accountLabel,
+            status,
+            manageUrl,
+            metaJson,
+          ] = params;
           const key = `${userId}:${clientId}:${provider}:${connectionRef}`;
           const existed = rows.has(key);
           const now = new Date();

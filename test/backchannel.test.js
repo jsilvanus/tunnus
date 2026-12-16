@@ -420,7 +420,9 @@ describe('multi-resource indicator support in provider', () => {
       const bodyStr = fetchMock.mock.calls[0][1].body;
       const token = new URLSearchParams(bodyStr).get('logout_token');
       expect(token).toBeTruthy();
-      const claims = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'));
+      const claims = JSON.parse(
+        Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'),
+      );
       expect(claims.sid).toBe('sid-for-client-a');
       expect(claims.sub).toBe('user-1');
       expect(claims.aud).toBe('client-a');

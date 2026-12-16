@@ -88,7 +88,9 @@ describe('Refresh token exchange with resource indicator', () => {
           });
           return { rows: [] };
         }
-        if (sql.includes('SELECT payload, consumed_at FROM oidc_payloads WHERE type = $1 AND id = $2')) {
+        if (
+          sql.includes('SELECT payload, consumed_at FROM oidc_payloads WHERE type = $1 AND id = $2')
+        ) {
           const rec = store.get(`${params[0]}:${params[1]}`);
           return { rows: rec ? [rec] : [] };
         }
