@@ -20,6 +20,13 @@
  * @property {string} venue Venue or location (e.g. 'parish-wide', 'keskuskirkko')
  * @property {string} [endpoint_url] Absolute base endpoint URL
  * @property {string} [endpointUrl] Alias for endpoint_url
+ * @property {string | null} [ui_url] Optional UI URL
+ * @property {string | null} [uiUrl] Alias for ui_url
+ * @property {string | null} [mcp_url] Optional MCP endpoint URL
+ * @property {string | null} [mcpUrl] Alias for mcp_url
+ * @property {string | null} [openapi_url] Optional OpenAPI schema URL
+ * @property {string | null} [openapiUrl] Alias for openapi_url
+ * @property {Record<string, string>} [endpoints] Optional map of named endpoint URLs (e.g. health, api, docs)
  * @property {ServiceAuthInput} [auth] Authentication spec
  * @property {string[]} [capabilities] List of capabilities (e.g. ['screen_push', 'export_target'])
  * @property {Record<string, any>} [metadata] Additional metadata (e.g. export_targets)
@@ -128,6 +135,10 @@ function normalizeService(input, defaultClientId, defaultEnvironment) {
     throw new TypeError('service.endpoint_url is required');
   }
 
+  const ui_url = input.ui_url !== undefined ? input.ui_url : input.uiUrl;
+  const mcp_url = input.mcp_url !== undefined ? input.mcp_url : input.mcpUrl;
+  const openapi_url = input.openapi_url !== undefined ? input.openapi_url : input.openapiUrl;
+
   /** @type {ServiceAuthInput} */
   const auth = input.auth ? { ...input.auth } : { type: 'none' };
   if (auth.type === 'oidc' && !auth.client_id) {
@@ -140,6 +151,12 @@ function normalizeService(input, defaultClientId, defaultEnvironment) {
     type: input.type,
     venue: input.venue,
     endpoint_url,
+    ...(ui_url !== undefined ? { ui_url } : {}),
+    ...(mcp_url !== undefined ? { mcp_url } : {}),
+    ...(openapi_url !== undefined ? { openapi_url } : {}),
+    ...(input.endpoints && typeof input.endpoints === 'object'
+      ? { endpoints: { ...input.endpoints } }
+      : {}),
     auth,
     capabilities: Array.isArray(input.capabilities) ? [...input.capabilities] : [],
     metadata: input.metadata && typeof input.metadata === 'object' ? { ...input.metadata } : {},
@@ -211,6 +228,10 @@ export function createDiscoveryClient(options) {
       type: service.type,
       venue: service.venue,
       endpoint_url: service.endpoint_url,
+      ...(service.ui_url !== undefined ? { ui_url: service.ui_url } : {}),
+      ...(service.mcp_url !== undefined ? { mcp_url: service.mcp_url } : {}),
+      ...(service.openapi_url !== undefined ? { openapi_url: service.openapi_url } : {}),
+      ...(service.endpoints !== undefined ? { endpoints: service.endpoints } : {}),
       auth: service.auth,
       capabilities: service.capabilities,
       metadata: service.metadata,

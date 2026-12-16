@@ -112,7 +112,11 @@ export function createResourceServerInfoResolver({ config, clients }) {
     const isFirstParty = Boolean(c?.first_party || rawClient?.first_party);
 
     let isAllowed = false;
-    if (config.mcp?.resourceUrl && resourceIndicator === config.mcp.resourceUrl) {
+    const mcpResourceUrls = new Set([
+      ...(Array.isArray(config.mcp?.resourceUrls) ? config.mcp.resourceUrls : []),
+      ...(config.mcp?.resourceUrl ? [config.mcp.resourceUrl] : []),
+    ]);
+    if (mcpResourceUrls.has(resourceIndicator)) {
       isAllowed = true;
     } else if (
       Array.isArray(clientAllowedResources) &&
@@ -174,6 +178,38 @@ export function createResourceServerInfoResolver({ config, clients }) {
       accessTokenFormat: 'jwt',
       jwt: { sign: { alg: 'RS256' } },
     };
+  };
+}
+
+/**
+ * Build the CIMD `allowFetch` predicate from `config.mcp`.
+ * Blocks loopback hosts by default unless `cimdAllowLoopback` is true or the host is in `cimdAllowedHosts`.
+ * When `cimdAllowedHosts` is non-empty, only listed hosts (plus loopback if `cimdAllowLoopback`) are allowed.
+ * @param {{ cimdAllowLoopback?: boolean, cimdAllowedHosts?: string[] } | undefined} mcpConfig
+ */
+export function createCimdAllowFetch(mcpConfig) {
+  const allowLoopback = Boolean(mcpConfig?.cimdAllowLoopback);
+  const allowedHosts = new Set(
+    (Array.isArray(mcpConfig?.cimdAllowedHosts) ? mcpConfig.cimdAllowedHosts : []).map((h) =>
+      h.toLowerCase(),
+    ),
+  );
+  return async (/** @type {any} */ _ctx, /** @type {string} */ clientId) => {
+    let host;
+    try {
+      host = new URL(clientId).hostname.toLowerCase();
+    } catch {
+      return false;
+    }
+    const isLoopback =
+      host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+    if (isLoopback) {
+      return allowLoopback || allowedHosts.has(host);
+    }
+    if (allowedHosts.size > 0) {
+      return allowedHosts.has(host);
+    }
+    return true;
   };
 }
 
@@ -329,6 +365,7 @@ export function createProvider({ config, pool, clients, jwks }) {
             clientIdMetadataDocument: {
               enabled: true,
               ack: getDraftAck(),
+              allowFetch: createCimdAllowFetch(config.mcp),
             },
           }
         : {}),
@@ -430,6 +467,9 @@ export function createProvider({ config, pool, clients, jwks }) {
           for (const indicator of Object.keys(oidc.resourceServers ?? {})) {
             grant.addResourceScope(indicator, oidc.params.scope);
           }
+          for (const res of clientAllowedResourcesOf(client, clients)) {
+            grant.addResourceScope(res, oidc.params.scope);
+          }
           await grant.save();
         }
         return grant;
@@ -442,6 +482,9 @@ export function createProvider({ config, pool, clients, jwks }) {
       grant.addOIDCScope(oidc.params.scope ?? '');
       for (const indicator of Object.keys(oidc.resourceServers ?? {})) {
         grant.addResourceScope(indicator, oidc.params.scope ?? '');
+      }
+      for (const res of clientAllowedResourcesOf(client, clients)) {
+        grant.addResourceScope(res, oidc.params.scope ?? '');
       }
       await grant.save();
       return grant;

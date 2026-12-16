@@ -1645,6 +1645,12 @@ components:
         venue: { type: string }
         endpoint_url: { type: string }
         url: { type: string }
+        ui_url: { type: [string, 'null'] }
+        mcp_url: { type: [string, 'null'] }
+        openapi_url: { type: [string, 'null'] }
+        endpoints:
+          type: object
+          additionalProperties: { type: string }
         auth: { $ref: '#/components/schemas/ServiceAuth' }
         capabilities:
           type: array
@@ -1674,6 +1680,12 @@ components:
           type: string
           pattern: '^[a-z0-9_-]{1,32}$'
         endpoint_url: { type: string }
+        ui_url: { type: [string, 'null'] }
+        mcp_url: { type: [string, 'null'] }
+        openapi_url: { type: [string, 'null'] }
+        endpoints:
+          type: object
+          additionalProperties: { type: string }
         auth: { $ref: '#/components/schemas/ServiceAuth' }
         capabilities:
           type: array
@@ -1698,6 +1710,12 @@ components:
           type: string
           pattern: '^[a-z0-9_-]{1,32}$'
         endpoint_url: { type: string }
+        ui_url: { type: [string, 'null'] }
+        mcp_url: { type: [string, 'null'] }
+        openapi_url: { type: [string, 'null'] }
+        endpoints:
+          type: object
+          additionalProperties: { type: string }
         auth: { $ref: '#/components/schemas/ServiceAuth' }
         capabilities:
           type: array

@@ -14,6 +14,7 @@ import { createApiClient } from './client/http.js';
 import { createHealthRouter, PACKAGE_VERSION } from './health.js';
 import { createPrivacyRouter } from './web/privacy.js';
 import { createDiscoveryRouter } from './web/discovery.js';
+import { createIntegrationsRouter } from './web/integrations.js';
 import { createDirectoryRouter } from './web/directory.js';
 import { createDiscoveryCors } from './web/discoveryCors.js';
 import { createDiscoveryFederation } from './services/discoveryFederation.js';
@@ -108,6 +109,13 @@ export async function createApp({ config, pool, mailer }, options = {}) {
       pool,
       keyEncryptionSecret: config.keyEncryptionSecret,
       federation: discoveryFederation,
+    }),
+  );
+  router.use(
+    createIntegrationsRouter({
+      pool,
+      issuer: config.issuer,
+      keyEncryptionSecret: config.keyEncryptionSecret,
     }),
   );
   router.use(

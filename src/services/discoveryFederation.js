@@ -62,6 +62,13 @@ function sanitizeRemoteService(item, source) {
     environment: typeof item.environment === 'string' ? item.environment : null,
     endpoint_url: item.endpoint_url ?? item.url,
     url: item.url ?? item.endpoint_url,
+    ui_url: typeof item.ui_url === 'string' ? item.ui_url : null,
+    mcp_url: typeof item.mcp_url === 'string' ? item.mcp_url : null,
+    openapi_url: typeof item.openapi_url === 'string' ? item.openapi_url : null,
+    endpoints:
+      item.endpoints && typeof item.endpoints === 'object' && !Array.isArray(item.endpoints)
+        ? item.endpoints
+        : {},
     auth: item.auth && typeof item.auth === 'object' ? item.auth : { type: 'none' },
     capabilities: Array.isArray(item.capabilities) ? item.capabilities : [],
     metadata: item.metadata && typeof item.metadata === 'object' ? item.metadata : {},

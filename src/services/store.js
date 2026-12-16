@@ -4,7 +4,7 @@ import { ServiceError, validateServiceId, validateServiceInput } from './validat
 export { ServiceError };
 
 const SERVICE_COLUMNS =
-  'id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, owner_client_id, created_at, updated_at, environment';
+  'id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, owner_client_id, created_at, updated_at, environment, ui_url, mcp_url, openapi_url, endpoints';
 
 /**
  * Format a database row as a service response object.
@@ -19,6 +19,13 @@ export function serviceJson(row) {
     environment: row.environment ?? null,
     endpoint_url: row.endpoint_url,
     url: row.endpoint_url,
+    ui_url: row.ui_url ?? null,
+    mcp_url: row.mcp_url ?? null,
+    openapi_url: row.openapi_url ?? null,
+    endpoints:
+      row.endpoints && typeof row.endpoints === 'object' && !Array.isArray(row.endpoints)
+        ? row.endpoints
+        : {},
     auth: row.auth && typeof row.auth === 'object' ? row.auth : { type: 'none' },
     capabilities: Array.isArray(row.capabilities) ? row.capabilities : [],
     metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
@@ -42,6 +49,13 @@ export function discoveredServiceJson(row) {
     environment: row.environment ?? null,
     endpoint_url: row.endpoint_url,
     url: row.endpoint_url,
+    ui_url: row.ui_url ?? null,
+    mcp_url: row.mcp_url ?? null,
+    openapi_url: row.openapi_url ?? null,
+    endpoints:
+      row.endpoints && typeof row.endpoints === 'object' && !Array.isArray(row.endpoints)
+        ? row.endpoints
+        : {},
     auth: row.auth && typeof row.auth === 'object' ? row.auth : { type: 'none' },
     capabilities: Array.isArray(row.capabilities) ? row.capabilities : [],
     metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
@@ -117,8 +131,8 @@ export async function createService(pool, body, { userId } = {}) {
 
   const query = `
     INSERT INTO discovery_services (
-      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, created_by, updated_by, environment
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11)
+      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, created_by, updated_by, environment, ui_url, mcp_url, openapi_url, endpoints
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14, $15)
     RETURNING ${SERVICE_COLUMNS}
   `;
   const values = [
@@ -133,6 +147,10 @@ export async function createService(pool, body, { userId } = {}) {
     validated.disabled,
     userId || null,
     validated.environment ?? null,
+    validated.ui_url ?? null,
+    validated.mcp_url ?? null,
+    validated.openapi_url ?? null,
+    JSON.stringify(validated.endpoints ?? {}),
   ];
 
   const result = await pool.query(query, values);
@@ -160,13 +178,18 @@ export async function putService(pool, id, body, { userId } = {}) {
 
   const query = `
     INSERT INTO discovery_services (
-      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, created_by, updated_by, environment
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11)
+      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, created_by, updated_by, environment, ui_url, mcp_url, openapi_url, endpoints
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14, $15)
     ON CONFLICT (id) DO UPDATE SET
       name = EXCLUDED.name,
       type = EXCLUDED.type,
       venue = EXCLUDED.venue,
+      environment = EXCLUDED.environment,
       endpoint_url = EXCLUDED.endpoint_url,
+      ui_url = EXCLUDED.ui_url,
+      mcp_url = EXCLUDED.mcp_url,
+      openapi_url = EXCLUDED.openapi_url,
+      endpoints = EXCLUDED.endpoints,
       auth = EXCLUDED.auth,
       capabilities = EXCLUDED.capabilities,
       metadata = EXCLUDED.metadata,
@@ -188,6 +211,10 @@ export async function putService(pool, id, body, { userId } = {}) {
     validated.disabled,
     userId || null,
     validated.environment ?? null,
+    validated.ui_url ?? null,
+    validated.mcp_url ?? null,
+    validated.openapi_url ?? null,
+    JSON.stringify(validated.endpoints ?? {}),
   ];
 
   const result = await pool.query(query, values);
@@ -236,14 +263,18 @@ export async function putClientService(pool, id, body, { clientId }) {
 
   const query = `
     INSERT INTO discovery_services (
-      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, owner_client_id, environment
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      id, name, type, venue, endpoint_url, auth, capabilities, metadata, disabled, owner_client_id, environment, ui_url, mcp_url, openapi_url, endpoints
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
     ON CONFLICT (id) DO UPDATE SET
       name = EXCLUDED.name,
       type = EXCLUDED.type,
       venue = EXCLUDED.venue,
       environment = EXCLUDED.environment,
       endpoint_url = EXCLUDED.endpoint_url,
+      ui_url = EXCLUDED.ui_url,
+      mcp_url = EXCLUDED.mcp_url,
+      openapi_url = EXCLUDED.openapi_url,
+      endpoints = EXCLUDED.endpoints,
       auth = EXCLUDED.auth,
       capabilities = EXCLUDED.capabilities,
       metadata = EXCLUDED.metadata,
@@ -265,6 +296,10 @@ export async function putClientService(pool, id, body, { clientId }) {
     validated.disabled,
     clientId,
     validated.environment ?? null,
+    validated.ui_url ?? null,
+    validated.mcp_url ?? null,
+    validated.openapi_url ?? null,
+    JSON.stringify(validated.endpoints ?? {}),
   ];
 
   const result = await pool.query(query, values);
@@ -393,6 +428,22 @@ export async function patchService(pool, id, body, { userId } = {}) {
   if (validated.endpoint_url !== undefined) {
     params.push(validated.endpoint_url);
     updates.push(`endpoint_url = $${params.length}`);
+  }
+  if (validated.ui_url !== undefined) {
+    params.push(validated.ui_url);
+    updates.push(`ui_url = $${params.length}`);
+  }
+  if (validated.mcp_url !== undefined) {
+    params.push(validated.mcp_url);
+    updates.push(`mcp_url = $${params.length}`);
+  }
+  if (validated.openapi_url !== undefined) {
+    params.push(validated.openapi_url);
+    updates.push(`openapi_url = $${params.length}`);
+  }
+  if (validated.endpoints !== undefined) {
+    params.push(JSON.stringify(validated.endpoints));
+    updates.push(`endpoints = $${params.length}`);
   }
   if (validated.auth !== undefined) {
     params.push(JSON.stringify(validated.auth));

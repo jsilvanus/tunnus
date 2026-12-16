@@ -81,6 +81,11 @@ function createMockPool(initialRows = []) {
           metadata,
           disabled,
           userId,
+          environment,
+          ui_url,
+          mcp_url,
+          openapi_url,
+          endpoints,
         ] = params;
         const now = new Date();
         const newRow = {
@@ -93,6 +98,11 @@ function createMockPool(initialRows = []) {
           capabilities,
           metadata: JSON.parse(metadata),
           disabled,
+          environment,
+          ui_url,
+          mcp_url,
+          openapi_url,
+          endpoints: JSON.parse(endpoints),
           created_at: now,
           updated_at: now,
           created_by: userId,
@@ -115,6 +125,11 @@ function createMockPool(initialRows = []) {
           metadata,
           disabled,
           userId,
+          environment,
+          ui_url,
+          mcp_url,
+          openapi_url,
+          endpoints,
         ] = params;
         const now = new Date();
         const idx = rows.findIndex((r) => r.id === id);
@@ -131,6 +146,11 @@ function createMockPool(initialRows = []) {
             capabilities,
             metadata: JSON.parse(metadata),
             disabled,
+            environment,
+            ui_url,
+            mcp_url,
+            openapi_url,
+            endpoints: JSON.parse(endpoints),
             updated_at: now,
             updated_by: userId,
           };
@@ -147,6 +167,11 @@ function createMockPool(initialRows = []) {
             capabilities,
             metadata: JSON.parse(metadata),
             disabled,
+            environment,
+            ui_url,
+            mcp_url,
+            openapi_url,
+            endpoints: JSON.parse(endpoints),
             created_at: now,
             updated_at: now,
             created_by: userId,
@@ -171,6 +196,10 @@ function createMockPool(initialRows = []) {
         if (text.includes('type = $')) updated.type = params[p++];
         if (text.includes('venue = $')) updated.venue = params[p++];
         if (text.includes('endpoint_url = $')) updated.endpoint_url = params[p++];
+        if (text.includes('ui_url = $')) updated.ui_url = params[p++];
+        if (text.includes('mcp_url = $')) updated.mcp_url = params[p++];
+        if (text.includes('openapi_url = $')) updated.openapi_url = params[p++];
+        if (text.includes('endpoints = $')) updated.endpoints = JSON.parse(params[p++]);
         if (text.includes('auth = $')) updated.auth = JSON.parse(params[p++]);
         if (text.includes('capabilities = $')) updated.capabilities = params[p++];
         if (text.includes('metadata = $')) updated.metadata = JSON.parse(params[p++]);
@@ -286,6 +315,38 @@ describe('Services Store', () => {
     expect(catalog.services[0].id).toBe('keskuskirkko-piprogram');
     expect(catalog.services[0].url).toBe(sampleService.endpoint_url);
     expect(catalog.updated_at).toBeDefined();
+  });
+
+  it('stores and patches ui_url, mcp_url, openapi_url, and endpoints', async () => {
+    const pool = createMockPool();
+    const created = await createService(pool, {
+      ...sampleService,
+      ui_url: 'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/ui',
+      mcp_url: 'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/mcp',
+      openapi_url: 'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/openapi.json',
+      endpoints: { health: 'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/health' },
+    });
+    expect(created.ui_url).toBe('https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/ui');
+    expect(created.mcp_url).toBe('https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/mcp');
+    expect(created.openapi_url).toBe(
+      'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/openapi.json',
+    );
+    expect(created.endpoints).toEqual({
+      health: 'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/health',
+    });
+
+    const patched = await patchService(pool, sampleService.id, {
+      ui_url: null,
+      endpoints: {
+        health: 'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/health',
+        docs: 'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/docs',
+      },
+    });
+    expect(patched.ui_url).toBeNull();
+    expect(patched.endpoints).toEqual({
+      health: 'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/health',
+      docs: 'https://gateway.keskuskirkko.riihimaenseurakunta.fi:8443/docs',
+    });
   });
 
   it('filters the catalog by freshness with a bound parameter', async () => {

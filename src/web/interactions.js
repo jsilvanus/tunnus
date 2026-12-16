@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { audit } from '../audit.js';
+import { dispatchSessionBackchannelLogouts } from '../oidc/backchannel.js';
 import { createUser, findUserByEmail, isAccountActive, loadUser } from '../accounts.js';
 import { consume, getVerified, issueCode, verifyCode, verifyLink } from '../codes.js';
 import { displayNameFromEmail } from '../displayName.js';
@@ -289,6 +290,15 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
   router.post('/interaction/:uid/logout', form, async (req, res) => {
     const d = await details(req, res);
     if (!d) return expired(req, res);
+    if (d.session?.accountId) {
+      await dispatchSessionBackchannelLogouts({
+        config,
+        pool,
+        getProvider,
+        userId: d.session.accountId,
+        authorizations: d.session.authorizations,
+      }).catch(() => undefined);
+    }
     await clearBrowserSession(d);
     await pool.query(
       "DELETE FROM oidc_payloads WHERE type = 'Interaction' AND (id = $1 OR uid = $1)",

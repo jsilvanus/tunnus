@@ -3,6 +3,7 @@ export const SERVICE_TYPE_PATTERN = /^[a-z0-9_-]{1,32}$/;
 export const VENUE_PATTERN = /^[a-z0-9_-]{1,32}$/;
 /** Free-form deployment environment label (app-chosen, e.g. a configured value); no fixed list. */
 export const ENVIRONMENT_PATTERN = /^[a-z0-9_-]{1,32}$/;
+export const ENDPOINT_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const ALLOWED_AUTH_TYPES = new Set(['none', 'api_key', 'bearer', 'oidc']);
 
 /**
@@ -73,6 +74,43 @@ function validateUrl(val, path = 'endpoint_url') {
     ]);
   }
   return parsed.toString();
+}
+
+/**
+ * Validates an optional HTTP/HTTPS URL (allows null).
+ * @param {unknown} val
+ * @param {string} path
+ * @returns {string | null}
+ */
+function validateOptionalUrl(val, path) {
+  if (val === null) return null;
+  return validateUrl(val, path);
+}
+
+/**
+ * Validates a named endpoints map (`{ [name]: url }`).
+ * @param {unknown} val
+ * @returns {Record<string, string>}
+ */
+export function validateEndpoints(val) {
+  if (!isPlainObject(val)) {
+    throw new ServiceError('invalid_request', 'endpoints must be a JSON object', [
+      { path: 'endpoints', message: 'endpoints must be a JSON object' },
+    ]);
+  }
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const [key, rawUrl] of Object.entries(val)) {
+    if (!ENDPOINT_NAME_PATTERN.test(key)) {
+      throw new ServiceError(
+        'invalid_request',
+        `endpoints key '${key}' must be 1-64 characters matching ^[a-z0-9][a-z0-9._-]{0,63}$`,
+        [{ path: `endpoints.${key}`, message: 'invalid endpoint name' }],
+      );
+    }
+    out[key] = validateUrl(rawUrl, `endpoints.${key}`);
+  }
+  return out;
 }
 
 /**
@@ -218,6 +256,36 @@ export function validateServiceInput(body, { isUpdate = false } = {}) {
         }
       }
     }
+  }
+
+  for (const field of ['ui_url', 'mcp_url', 'openapi_url']) {
+    if (body[field] !== undefined) {
+      try {
+        result[field] = validateOptionalUrl(body[field], field);
+      } catch (err) {
+        if (err instanceof ServiceError && err.details) {
+          details.push(...err.details);
+        } else {
+          details.push({ path: field, message: `invalid ${field}` });
+        }
+      }
+    } else if (!isUpdate) {
+      result[field] = null;
+    }
+  }
+
+  if (body.endpoints !== undefined) {
+    try {
+      result.endpoints = validateEndpoints(body.endpoints);
+    } catch (err) {
+      if (err instanceof ServiceError && err.details) {
+        details.push(...err.details);
+      } else {
+        details.push({ path: 'endpoints', message: 'invalid endpoints' });
+      }
+    }
+  } else if (!isUpdate) {
+    result.endpoints = {};
   }
 
   if (body.auth !== undefined) {

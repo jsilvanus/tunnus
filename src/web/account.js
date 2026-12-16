@@ -32,7 +32,11 @@ import {
   setDbMcpLock,
 } from '../mcp/dbState.js';
 import { getFixedTimeRemainingMs, isFixedTimeRunning } from '../client/mcpState.js';
-import { dispatchBackchannelLogout } from '../oidc/backchannel.js';
+import {
+  dispatchBackchannelLogout,
+  dispatchSessionBackchannelLogouts,
+} from '../oidc/backchannel.js';
+import { deleteClientIntegrationsForUser } from '../integrations/store.js';
 import { errorFields, logger } from '../logger.js';
 import {
   addMcpPseudonym,
@@ -1174,6 +1178,11 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       ip: req.ip ?? null,
     });
 
+    await deleteClientIntegrationsForUser(pool, {
+      userId: acct.user.id,
+      clientId,
+    }).catch(() => undefined);
+
     void dispatchBackchannelLogout({
       config,
       pool,
@@ -1725,6 +1734,15 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     const acct = await resolveAccount(req, res);
     if (acct && !validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)) {
       return void res.redirect(303, `${config.basePath}/account`);
+    }
+    if (acct?.user?.id) {
+      await dispatchSessionBackchannelLogouts({
+        config,
+        pool,
+        getProvider,
+        userId: acct.user.id,
+        authorizations: acct.oidcSession?.authorizations,
+      }).catch(() => undefined);
     }
     if (acct?.oidcSession) {
       await pool.query(

@@ -11,11 +11,12 @@ import { errorFields, logger } from '../logger.js';
  *   activeKey: Record<string, any>,
  *   userId: string,
  *   clientId: string,
+ *   sid?: string,
  *   events?: Record<string, any>,
  * }} params
  * @returns {string}
  */
-export function createLogoutToken({ config, activeKey, userId, clientId, events }) {
+export function createLogoutToken({ config, activeKey, userId, clientId, sid, events }) {
   const header = {
     alg: 'RS256',
     typ: 'JWT',
@@ -27,6 +28,7 @@ export function createLogoutToken({ config, activeKey, userId, clientId, events 
     aud: clientId,
     iat: Math.floor(Date.now() / 1000),
     jti: randomUUID(),
+    ...(sid ? { sid } : {}),
     events: events || {
       'http://schemas.openid.net/event/backchannel-logout': {},
       'https://tunnus.fi/event/mcp-revoke': {},
@@ -44,6 +46,33 @@ export function createLogoutToken({ config, activeKey, userId, clientId, events 
 }
 
 /**
+ * Look up an active OIDC session's `sid` for a user + client pair.
+ * @param {import('pg').Pool | undefined} pool
+ * @param {string} userId
+ * @param {string} clientId
+ * @returns {Promise<string | undefined>}
+ */
+async function findSessionSid(pool, userId, clientId) {
+  if (!pool) return undefined;
+  try {
+    const { rows } = await pool.query(
+      `SELECT payload->'authorizations'->$2->>'sid' AS sid, payload->>'uid' AS uid
+         FROM oidc_payloads
+        WHERE type = 'Session'
+          AND payload->>'accountId' = $1
+          AND (expires_at IS NULL OR expires_at > now())
+        ORDER BY expires_at DESC NULLS LAST
+        LIMIT 1`,
+      [userId, clientId],
+    );
+    const row = rows[0];
+    return row?.sid || row?.uid || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Dispatch back-channel logout to a registered client.
  * @param {{
  *   config: import('../config.js').Config,
@@ -51,6 +80,7 @@ export function createLogoutToken({ config, activeKey, userId, clientId, events 
  *   getProvider: () => any | any,
  *   userId: string,
  *   clientId: string,
+ *   sid?: string,
  *   events?: Record<string, any>,
  * }} params
  * @returns {Promise<{ dispatched: boolean, status?: number, error?: string }>}
@@ -61,6 +91,7 @@ export async function dispatchBackchannelLogout({
   getProvider,
   userId,
   clientId,
+  sid,
   events,
 }) {
   try {
@@ -78,8 +109,16 @@ export async function dispatchBackchannelLogout({
       return { dispatched: false, error: 'no_backchannel_logout_uri' };
     }
 
+    const resolvedSid = sid || (await findSessionSid(pool, userId, clientId));
     const activeKey = await getActiveKey(pool, config.keyEncryptionSecret);
-    const logoutToken = createLogoutToken({ config, activeKey, userId, clientId, events });
+    const logoutToken = createLogoutToken({
+      config,
+      activeKey,
+      userId,
+      clientId,
+      sid: resolvedSid,
+      events,
+    });
 
     const body = new URLSearchParams();
     body.set('logout_token', logoutToken);
@@ -196,4 +235,77 @@ export async function dispatchAllBackchannelLogouts({
   );
 
   return { clientIds, count: revokedCount };
+}
+
+/**
+ * Dispatch back-channel logout to all clients authorized in a user's OIDC session on sign-out.
+ * @param {{
+ *   config: import('../config.js').Config,
+ *   pool: import('pg').Pool,
+ *   getProvider?: () => any | any,
+ *   userId: string,
+ *   authorizations?: Record<string, { sid?: string }>,
+ * }} params
+ * @returns {Promise<string[]>}
+ */
+export async function dispatchSessionBackchannelLogouts({
+  config,
+  pool,
+  getProvider,
+  userId,
+  authorizations,
+}) {
+  if (!getProvider || !userId) return [];
+  /** @type {Map<string, string | undefined>} */
+  const targets = new Map();
+  if (authorizations && typeof authorizations === 'object') {
+    for (const [clientId, auth] of Object.entries(authorizations)) {
+      if (clientId) targets.set(clientId, auth?.sid);
+    }
+  }
+  if (targets.size === 0 && pool) {
+    try {
+      const { rows } = await pool.query(
+        `SELECT payload->'authorizations' AS authorizations
+           FROM oidc_payloads
+          WHERE type = 'Session'
+            AND payload->>'accountId' = $1
+            AND (expires_at IS NULL OR expires_at > now())`,
+        [userId],
+      );
+      for (const row of rows) {
+        const auths = row.authorizations;
+        if (auths && typeof auths === 'object') {
+          for (const [clientId, auth] of Object.entries(auths)) {
+            if (clientId && !targets.has(clientId)) targets.set(clientId, auth?.sid);
+          }
+        }
+      }
+    } catch {
+      // best effort
+    }
+  }
+  const dispatched = [];
+  for (const [clientId, sid] of targets.entries()) {
+    try {
+      const res = await dispatchBackchannelLogout({
+        config,
+        pool,
+        getProvider,
+        userId,
+        clientId,
+        sid,
+        events: {
+          'http://schemas.openid.net/event/backchannel-logout': {},
+        },
+      });
+      if (res.dispatched) dispatched.push(clientId);
+    } catch (err) {
+      logger.warn(
+        { err: errorFields(err), clientId, userId },
+        'failed to dispatch backchannel logout on sign-out',
+      );
+    }
+  }
+  return dispatched;
 }

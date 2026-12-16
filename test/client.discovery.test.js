@@ -87,6 +87,41 @@ describe('Discovery Client Module', () => {
     expect(client.state.lastHeartbeatAt).toBeInstanceOf(Date);
   });
 
+  it('forwards ui_url, mcp_url, openapi_url, and endpoints (including camelCase aliases)', async () => {
+    /** @type {any} */
+    let capturedBody = null;
+    /** @type {any} */
+    const mockFetch = vi.fn(async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ id: 'sissi-signage' }),
+      };
+    });
+
+    const client = createDiscoveryClient({
+      ...validOptions,
+      service: {
+        ...validOptions.service,
+        uiUrl: 'https://kehitys.riihimaenseurakunta.fi/sissi/ui',
+        mcpUrl: 'https://kehitys.riihimaenseurakunta.fi/sissi/mcp',
+        openapiUrl: 'https://kehitys.riihimaenseurakunta.fi/sissi/openapi.json',
+        endpoints: { health: 'https://kehitys.riihimaenseurakunta.fi/sissi/health' },
+      },
+      fetch: mockFetch,
+    });
+
+    await client.register();
+
+    expect(capturedBody.ui_url).toBe('https://kehitys.riihimaenseurakunta.fi/sissi/ui');
+    expect(capturedBody.mcp_url).toBe('https://kehitys.riihimaenseurakunta.fi/sissi/mcp');
+    expect(capturedBody.openapi_url).toBe('https://kehitys.riihimaenseurakunta.fi/sissi/openapi.json');
+    expect(capturedBody.endpoints).toEqual({
+      health: 'https://kehitys.riihimaenseurakunta.fi/sissi/health',
+    });
+  });
+
   it('runs periodic heartbeat at configured interval', async () => {
     /** @type {any[]} */
     const calls = [];

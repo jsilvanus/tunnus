@@ -222,6 +222,21 @@ export function loadConfig(env = process.env, io = {}) {
       throw new Error('MCP_RESOURCE_URL must be an http or https URL');
     }
   }
+  const extraMcpResources = parseList(env.MCP_RESOURCE_URLS).map((u) => u.replace(/\/+$/, ''));
+  for (const raw of extraMcpResources) {
+    let parsed;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      throw new Error('MCP_RESOURCE_URLS entries must be http or https URLs');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('MCP_RESOURCE_URLS entries must be http or https URLs');
+    }
+  }
+  const mcpResourceUrls = [...new Set([mcpResourceUrl, ...extraMcpResources])];
+  const cimdAllowLoopback = env.CIMD_ALLOW_LOOPBACK === 'true';
+  const cimdAllowedHosts = parseList(env.CIMD_ALLOWED_HOSTS).map((h) => h.toLowerCase());
 
   const trustProxy = parseTrustProxy(env.TRUST_PROXY ?? 'false');
   return {
@@ -323,6 +338,9 @@ export function loadConfig(env = process.env, io = {}) {
       enabled: mcpEnabled,
       oauthEnabled: mcpOauthEnabled,
       resourceUrl: mcpResourceUrl,
+      resourceUrls: mcpResourceUrls,
+      cimdAllowLoopback,
+      cimdAllowedHosts,
     },
   };
 }

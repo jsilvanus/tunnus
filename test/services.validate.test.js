@@ -168,4 +168,72 @@ describe('validateServiceInput', () => {
       ServiceError,
     );
   });
+
+  it('validates ui_url, mcp_url, openapi_url, and endpoints', () => {
+    const validated = validateServiceInput({
+      ...validService,
+      ui_url: 'https://example.org/ui',
+      mcp_url: 'https://example.org/mcp',
+      openapi_url: 'https://example.org/openapi.json',
+      endpoints: {
+        health: 'https://example.org/health',
+        api: 'https://example.org/api/v1',
+        docs: 'https://example.org/docs',
+      },
+    });
+    expect(validated.ui_url).toBe('https://example.org/ui');
+    expect(validated.mcp_url).toBe('https://example.org/mcp');
+    expect(validated.openapi_url).toBe('https://example.org/openapi.json');
+    expect(validated.endpoints).toEqual({
+      health: 'https://example.org/health',
+      api: 'https://example.org/api/v1',
+      docs: 'https://example.org/docs',
+    });
+
+    const defaults = validateServiceInput(validService);
+    expect(defaults.ui_url).toBeNull();
+    expect(defaults.mcp_url).toBeNull();
+    expect(defaults.openapi_url).toBeNull();
+    expect(defaults.endpoints).toEqual({});
+
+    const nulled = validateServiceInput({
+      ...validService,
+      ui_url: null,
+      mcp_url: null,
+      openapi_url: null,
+    });
+    expect(nulled.ui_url).toBeNull();
+    expect(nulled.mcp_url).toBeNull();
+    expect(nulled.openapi_url).toBeNull();
+
+    const patch = validateServiceInput(
+      { mcp_url: 'https://example.org/mcp2', endpoints: { health: 'https://example.org/healthz' } },
+      { isUpdate: true },
+    );
+    expect(patch).toEqual({
+      mcp_url: 'https://example.org/mcp2',
+      endpoints: { health: 'https://example.org/healthz' },
+    });
+  });
+
+  it('rejects invalid ui_url, mcp_url, openapi_url, and endpoints', () => {
+    expect(() =>
+      validateServiceInput({ ...validService, ui_url: 'ftp://bad.org' }),
+    ).toThrowError(ServiceError);
+    expect(() =>
+      validateServiceInput({ ...validService, mcp_url: 'not-a-url' }),
+    ).toThrowError(ServiceError);
+    expect(() =>
+      validateServiceInput({ ...validService, openapi_url: '' }),
+    ).toThrowError(ServiceError);
+    expect(() =>
+      validateServiceInput({ ...validService, endpoints: ['https://example.org'] }),
+    ).toThrowError(ServiceError);
+    expect(() =>
+      validateServiceInput({ ...validService, endpoints: { 'bad key!': 'https://example.org' } }),
+    ).toThrowError(ServiceError);
+    expect(() =>
+      validateServiceInput({ ...validService, endpoints: { health: 'ftp://bad.org' } }),
+    ).toThrowError(ServiceError);
+  });
 });

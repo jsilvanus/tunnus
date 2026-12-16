@@ -129,6 +129,11 @@ describe('Discovery Client Self-Registration API', () => {
             metadata,
             disabled,
             owner_client_id,
+            environment,
+            ui_url,
+            mcp_url,
+            openapi_url,
+            endpoints,
           ] = params;
           const existed = servicesStore.has(id);
           const now = new Date();
@@ -143,6 +148,11 @@ describe('Discovery Client Self-Registration API', () => {
             metadata: JSON.parse(metadata),
             disabled: Boolean(disabled),
             owner_client_id,
+            environment,
+            ui_url,
+            mcp_url,
+            openapi_url,
+            endpoints: JSON.parse(endpoints),
             created_at: existed ? servicesStore.get(id).created_at : now,
             updated_at: now,
             created: !existed,
@@ -160,7 +170,7 @@ describe('Discovery Client Self-Registration API', () => {
         }
 
         // catalog query
-        if (sql.includes('FROM discovery_services WHERE disabled = false')) {
+        if (sql.includes('FROM discovery_services') && sql.includes('WHERE disabled = false')) {
           return { rows: Array.from(servicesStore.values()).filter((s) => !s.disabled) };
         }
 
@@ -242,6 +252,13 @@ describe('Discovery Client Self-Registration API', () => {
       type: 'signage',
       venue: 'parish-wide',
       endpoint_url: 'https://kehitys.riihimaenseurakunta.fi/sissi',
+      ui_url: 'https://kehitys.riihimaenseurakunta.fi/sissi/ui',
+      mcp_url: 'https://kehitys.riihimaenseurakunta.fi/sissi/mcp',
+      openapi_url: 'https://kehitys.riihimaenseurakunta.fi/sissi/openapi.json',
+      endpoints: {
+        health: 'https://kehitys.riihimaenseurakunta.fi/sissi/health',
+        docs: 'https://kehitys.riihimaenseurakunta.fi/sissi/docs',
+      },
       auth: { type: 'oidc', client_id: 'client-sissi' },
       capabilities: ['screen_push', 'playlist_management'],
       metadata: { default_view: 'parish_bulletin' },
@@ -257,7 +274,18 @@ describe('Discovery Client Self-Registration API', () => {
     expect(res.body.id).toBe('sissi-signage');
     expect(res.body.owner_client_id).toBe('client-sissi');
     expect(res.body.url).toBe(payload.endpoint_url);
+    expect(res.body.ui_url).toBe(payload.ui_url);
+    expect(res.body.mcp_url).toBe(payload.mcp_url);
+    expect(res.body.openapi_url).toBe(payload.openapi_url);
+    expect(res.body.endpoints).toEqual(payload.endpoints);
     expect(servicesStore.get('sissi-signage')?.owner_client_id).toBe('client-sissi');
+
+    const catalogRes = await request(app, '/api/v1/discovery');
+    expect(catalogRes.status).toBe(200);
+    expect(catalogRes.body.services[0].ui_url).toBe(payload.ui_url);
+    expect(catalogRes.body.services[0].mcp_url).toBe(payload.mcp_url);
+    expect(catalogRes.body.services[0].openapi_url).toBe(payload.openapi_url);
+    expect(catalogRes.body.services[0].endpoints).toEqual(payload.endpoints);
   });
 
   it('allows same OIDC client to update its registered service using X-Client-* headers (200 OK)', async () => {

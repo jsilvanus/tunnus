@@ -1,6 +1,10 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { createLogoutToken, dispatchBackchannelLogout } from '../src/oidc/backchannel.js';
+import {
+  createLogoutToken,
+  dispatchBackchannelLogout,
+  dispatchSessionBackchannelLogouts,
+} from '../src/oidc/backchannel.js';
 import { encrypt, generateKey } from '../src/oidc/keys.js';
 import { createProvider, createResourceServerInfoResolver } from '../src/oidc/provider.js';
 
@@ -66,6 +70,19 @@ describe('createLogoutToken', () => {
 
     const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
     expect(payload.events).toEqual(customEvents);
+  });
+
+  it('includes sid in logout_token when supplied', () => {
+    const token = createLogoutToken({
+      config,
+      activeKey: priv,
+      userId: 'user-123',
+      clientId: 'client-abc',
+      sid: 'sess-xyz-789',
+    });
+
+    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+    expect(payload.sid).toBe('sess-xyz-789');
   });
 });
 
@@ -356,6 +373,60 @@ describe('multi-resource indicator support in provider', () => {
       clientId: 'regular-client',
     });
     expect(disallowed).toBeUndefined();
+  });
+
+  it('dispatchSessionBackchannelLogouts sends logout_token with sid to session clients', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const { kid, priv: keyPriv } = generateKey();
+      const mockPool = /** @type {any} */ ({
+        query: async (/** @type {string} */ sql) => {
+          if (sql.includes("FROM signing_keys WHERE status = 'active'")) {
+            return { rows: [{ kid, private_jwk: encrypt(JSON.stringify(keyPriv), KEY_SECRET) }] };
+          }
+          return { rows: [] };
+        },
+      });
+      const fakeProvider = {
+        Client: {
+          find: async (/** @type {string} */ id) =>
+            id === 'client-a'
+              ? {
+                  clientId: 'client-a',
+                  backchannel_logout_uri: 'https://client-a.example.org/backchannel-logout',
+                  backchannel_logout_session_required: true,
+                }
+              : null,
+        },
+      };
+
+      const dispatched = await dispatchSessionBackchannelLogouts({
+        config: /** @type {any} */ ({
+          issuer: 'https://id.example.org',
+          keyEncryptionSecret: KEY_SECRET,
+        }),
+        pool: mockPool,
+        getProvider: () => fakeProvider,
+        userId: 'user-1',
+        authorizations: {
+          'client-a': { sid: 'sid-for-client-a' },
+          'client-no-uri': { sid: 'sid-other' },
+        },
+      });
+
+      expect(dispatched).toEqual(['client-a']);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const bodyStr = fetchMock.mock.calls[0][1].body;
+      const token = new URLSearchParams(bodyStr).get('logout_token');
+      expect(token).toBeTruthy();
+      const claims = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'));
+      expect(claims.sid).toBe('sid-for-client-a');
+      expect(claims.sub).toBe('user-1');
+      expect(claims.aud).toBe('client-a');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
