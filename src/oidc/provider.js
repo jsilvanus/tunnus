@@ -15,7 +15,7 @@ import {
   serviceScopesOf,
   splitScope,
 } from './serviceScopes.js';
-import { logoutDonePage, logoutPage } from '../web/pages.js';
+import { logoutDonePage, logoutPage, oidcErrorPage } from '../web/pages.js';
 import {
   EXTRA_CLIENT_METADATA_PROPERTIES,
   normalizeClientForProvider,
@@ -284,6 +284,14 @@ export function createProvider({ config, pool, clients, jwks }) {
     interactions: {
       policy,
       url: (_ctx, interaction) => `${config.basePath}/interaction/${interaction.uid}`,
+    },
+    renderError: async (ctx, out) => {
+      ctx.set(
+        'Content-Security-Policy',
+        "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; frame-ancestors 'none'",
+      );
+      ctx.type = 'html';
+      ctx.body = oidcErrorPage(pageCtx(ctx), out);
     },
     features: {
       devInteractions: { enabled: false },

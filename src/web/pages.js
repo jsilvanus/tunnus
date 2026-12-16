@@ -13,8 +13,9 @@ export function esc(s) {
  * @param {Ctx} ctx
  * @param {string} title
  * @param {string} body
+ * @param {{ logoAlign?: 'left' | 'right' }} [opts]
  */
-export function layout({ config, locale }, title, body) {
+export function layout({ config, locale }, title, body, opts = {}) {
   const { brand } = config;
   const privacyUrl = brand.privacyNoticeUrl || `${config.issuer}/privacy`;
   const footerLinks = [`<a href="${esc(privacyUrl)}">${esc(t(locale, 'footer_privacy'))}</a>`];
@@ -29,6 +30,14 @@ export function layout({ config, locale }, title, body) {
     : brand.logoUrl
       ? `\n<link rel="icon" href="${esc(brand.logoUrl)}">`
       : '';
+  const logoHtml = brand.logoUrl
+    ? `<img src="${esc(brand.logoUrl)}" alt="${esc(brand.name)}" height="56">`
+    : '';
+  const headerHtml =
+    opts.logoAlign === 'right'
+      ? `<div class="brand-header brand-header--right"><div><h1>${esc(brand.name)}</h1>${brand.tagline ? `<p class="tagline">${esc(brand.tagline)}</p>` : ''}</div>${logoHtml}</div>`
+      : `${logoHtml}
+<h1>${esc(brand.name)}</h1>${brand.tagline ? `<p class="tagline">${esc(brand.tagline)}</p>` : ''}`;
   return `<!doctype html>
 <html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="${esc(brand.color)}">${faviconHtml}
@@ -39,14 +48,32 @@ button.alt{background:#475569;color:#fff}
 button.secondary{background:none;color:inherit;text-decoration:underline;padding-left:0}
 .actions form+form{margin-top:.6rem}
 input{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:.4rem 0 1rem}.err{color:#b00020}
+.brand-header--right{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.brand-header--right h1{margin:0}
+.brand-header--right .tagline{margin:.25rem 0 0}
+.brand-header--right img{flex:none;margin-inline-start:auto}
+.error-box{border-inline-start:4px solid #b00020;background:#fef2f2;padding:.85rem 1rem;border-radius:.35rem;margin:1rem 0}
+.error-details{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#1e293b}
+.error-actions{margin-top:.75rem;display:flex;align-items:center;gap:.5rem}
+.copy{position:relative;display:inline-flex;align-items:center;gap:.5rem}
+.copy-button{display:inline-flex;align-items:center;gap:.4rem;min-inline-size:24px;min-block-size:24px;padding:.45rem .8rem;font-size:.9rem;background:#fff;color:#1e293b;border:1px solid #cbd5e1;border-radius:.3rem}
+.copy-button:hover{background:#f8fafc;border-color:#94a3b8}
+.copy-button:focus-visible{outline:2px solid ${esc(brand.color)};outline-offset:2px}
+.copy-button .icon-check{display:none}
+.copy-button[data-copied] .icon-copy{display:none}
+.copy-button[data-copied] .icon-check{display:inline}
+.copy-button[data-copied]{background:#dcfce7;color:#166534;border-color:#86efac}
+.copy-button[data-failed]{background:#fee2e2;color:#991b1b;border-color:#fca5a5}
+.tip{font-size:.85rem;color:#334155;opacity:0;transition:opacity .15s ease}
+.copy-button[data-copied]+.tip,.copy-button[data-failed]+.tip{opacity:1}
+@media (prefers-reduced-motion:reduce){.tip{transition:opacity .01ms}}
 .code{font-size:2rem;letter-spacing:.3rem;font-weight:600}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.3rem .4rem;border-bottom:1px solid #ddd;overflow-wrap:anywhere}
 .tagline{color:#475569;margin:-0.5rem 0 1.5rem;font-size:1rem}
 footer{margin-top:3rem;font-size:.875rem}footer a{color:inherit}
 footer .links a+a{margin-left:.75rem}
 .copyright{color:#64748b;margin:0 0 .5rem}</style>
-</head><body>${brand.logoUrl ? `<img src="${esc(brand.logoUrl)}" alt="${esc(brand.name)}" height="56">` : ''}
-<h1>${esc(brand.name)}</h1>${brand.tagline ? `<p class="tagline">${esc(brand.tagline)}</p>` : ''}${body}
+</head><body>${headerHtml}${body}
 <footer>
 ${brand.copyright ? `<p class="copyright">${esc(brand.copyright)}</p>\n` : ''}<p class="links">${footerLinks.join(' · ')}</p>
 </footer>
@@ -206,13 +233,149 @@ export function consentPage(ctx, action, clientName, scopes) {
 
 /**
  * The branded page for an unexpected error. It names no cause; the request id is in the response
- * header and the log.
+ * header and the log. Places the logo on the right as a visual cue of an error.
  * @param {Ctx} ctx
  */
 export function errorPage(ctx) {
   const title = t(ctx.locale, 'error_title');
-  return layout(ctx, title, `<h2>${esc(title)}</h2><p>${esc(t(ctx.locale, 'error_body'))}</p>`);
+  return layout(
+    ctx,
+    title,
+    `<div class="error-box"><h2 style="margin-top:0">${esc(title)}</h2><p style="margin-bottom:0">${esc(t(ctx.locale, 'error_body'))}</p></div>`,
+    { logoAlign: 'right' },
+  );
 }
+
+/**
+ * Branded OIDC provider error page (replaces oidc-provider's default "oops! something went wrong").
+ * Places the logo on the right as a visual cue of an error and includes a copy button for the error.
+ * @param {Ctx} ctx
+ * @param {Record<string, any> | import('oidc-provider').ErrorOut} out
+ */
+export function oidcErrorPage(ctx, out) {
+  const { config, locale } = ctx;
+  const title = t(locale, 'error_title');
+  const lines = Object.entries(out ?? {})
+    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .map(([key, value]) => `${key}: ${String(value)}`);
+  const detailsText = lines.join('\n');
+  const scriptSrc = `${config.basePath}/error-copy.js`;
+  const copyIcon = `<svg class="icon-copy" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+  const checkIcon = `<svg class="icon-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+  const detailsBlock = detailsText
+    ? `<div class="error-box">
+<pre id="oidc-error-details" class="error-details" tabindex="0">${esc(detailsText)}</pre>
+</div>
+<div class="error-actions">
+<span class="copy">
+<button type="button" class="copy-button" command="--copy" commandfor="oidc-error-details" data-copied-label="${esc(t(locale, 'copied'))}" data-failed-label="${esc(t(locale, 'copy_failed'))}">${copyIcon}${checkIcon}<span>${esc(t(locale, 'copy_error'))}</span></button>
+<span class="tip" role="status"></span>
+</span>
+</div>
+<script src="${esc(scriptSrc)}" defer></script>`
+    : '';
+  return layout(
+    ctx,
+    title,
+    `<h2>${esc(title)}</h2><p>${esc(t(locale, 'error_body'))}</p>${detailsBlock}`,
+    { logoAlign: 'right' },
+  );
+}
+
+/** Client-side script for the error page copy button (served at `/error-copy.js`). */
+export const ERROR_COPY_SCRIPT = `(function () {
+  var timers = new WeakMap();
+  var lastMessage = '';
+
+  function legacyCopy(text) {
+    var previousFocus = document.activeElement;
+    var field = Object.assign(document.createElement('textarea'), { value: text });
+    field.setAttribute('readonly', '');
+    field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+    document.body.append(field);
+    field.select();
+    try {
+      return document.execCommand('copy');
+    } finally {
+      field.remove();
+      if (previousFocus && typeof previousFocus.focus === 'function') {
+        previousFocus.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function report(button, ok) {
+    var tip = button.nextElementSibling;
+    if (!tip) return;
+    clearTimeout(timers.get(button));
+    button.removeAttribute('data-copied');
+    button.removeAttribute('data-failed');
+    var message = ok
+      ? button.getAttribute('data-copied-label') || 'Copied'
+      : button.getAttribute('data-failed-label') || 'Copy failed';
+    if (message === lastMessage) message += '\\u00A0';
+    lastMessage = message;
+    tip.textContent = '';
+    void button.offsetWidth;
+    button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+    requestAnimationFrame(function () {
+      tip.textContent = message;
+    });
+    timers.set(
+      button,
+      setTimeout(function () {
+        button.removeAttribute('data-copied');
+        button.removeAttribute('data-failed');
+        tip.textContent = '';
+      }, 2000)
+    );
+  }
+
+  async function copy(button, target) {
+    if (!target) return;
+    var text = target.matches('input, textarea') ? target.value : target.innerText.trim();
+    if (!text) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else if (!legacyCopy(text)) {
+        throw new Error('Copy failed');
+      }
+      report(button, true);
+    } catch {
+      try {
+        if (legacyCopy(text)) {
+          report(button, true);
+          return;
+        }
+      } catch {
+        // fall through to failure state
+      }
+      report(button, false);
+    }
+  }
+
+  document.addEventListener(
+    'command',
+    function (event) {
+      if (event.command && event.command.startsWith('--copy')) {
+        copy(event.source, event.target);
+      }
+    },
+    true
+  );
+
+  if (!('CommandEvent' in window)) {
+    document.addEventListener('click', function (event) {
+      if (event.defaultPrevented) return;
+      var button = event.target && event.target.closest('button[command^="--copy"]');
+      if (!button) return;
+      var target = document.getElementById(button.getAttribute('commandfor'));
+      if (target) copy(button, target);
+    });
+  }
+})();
+`;
 
 /**
  * Logout confirmation. `form` is the form oidc-provider builds (it carries the xsrf field and the

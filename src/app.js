@@ -27,6 +27,7 @@ import { setAuditMetrics } from './audit.js';
 import { logger } from './logger.js';
 import { requestLog } from './web/requestLog.js';
 import { errorHandler } from './web/errorHandler.js';
+import { ERROR_COPY_SCRIPT } from './web/pages.js';
 import { createMcpHttpApp } from './mcp/http.js';
 import { createMcpJwtVerifier } from './mcp/oauth.js';
 import {
@@ -87,6 +88,10 @@ export async function createApp({ config, pool, mailer }, options = {}) {
       res.type(mime).send(faviconBytes);
     });
   }
+  router.get('/error-copy.js', (_req, res) => {
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.type('application/javascript; charset=utf-8').send(ERROR_COPY_SCRIPT);
+  });
   router.use(createHealthRouter({ pool, version: PACKAGE_VERSION }));
   router.use(metrics.router({ pool, token: config.metricsBearerToken }));
   router.use(createPrivacyRouter({ config }));
