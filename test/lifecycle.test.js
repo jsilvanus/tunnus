@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createFindAccount, isAccountActive } from '../src/accounts.js';
 import { autoActivateScheduledUsers, autoDisableExpiredUsers } from '../src/jobs/cleanup.js';
 import { dispatchAllBackchannelLogouts } from '../src/oidc/backchannel.js';
-import { accountPage } from '../src/web/pages.js';
+import { accountPage, profileColor, profileInitials } from '../src/web/pages.js';
 
 describe('account lifecycle and status checks', () => {
   it('evaluates isAccountActive correctly for active and inactive states', () => {
@@ -82,6 +82,35 @@ describe('account lifecycle and status checks', () => {
     };
     const findInactive = createFindAccount(inactivePool);
     expect(await findInactive({}, 'user-1')).toBeUndefined();
+  });
+
+  it('renders initials and a stable random-looking color for the default profile picture', () => {
+    expect(profileInitials('Anna Virtanen')).toBe('AV');
+    expect(profileInitials('Madonna')).toBe('M');
+    expect(profileInitials('')).toBe('?');
+    expect(profileColor('Anna Virtanen')).toBe(profileColor('Anna Virtanen'));
+
+    const ctx = /** @type {any} */ ({
+      locale: 'en',
+      config: {
+        brand: { name: 'Tunnus', privacyNoticeUrl: '/privacy' },
+        issuer: 'https://auth.example.org',
+      },
+    });
+    const html = accountPage(ctx, {
+      basePath: '',
+      email: 'anna@example.org',
+      displayName: 'Anna Virtanen',
+      groups: [],
+      totpEnabled: false,
+      freshEmail: true,
+      csrf: 'csrf123',
+    });
+
+    expect(html).toContain('role="img"');
+    expect(html).toContain('aria-label="Anna Virtanen"');
+    expect(html).toContain('>AV</div>');
+    expect(html).not.toContain('No photo');
   });
 
   it('accountPage renders title, phone_number, status badge, and inactive banner', () => {

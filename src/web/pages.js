@@ -5,6 +5,44 @@ export function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
+const DEFAULT_PROFILE_COLORS = [
+  '#be123c',
+  '#9d174d',
+  '#7e22ce',
+  '#4338ca',
+  '#1d4ed8',
+  '#0369a1',
+  '#0f766e',
+  '#15803d',
+  '#a16207',
+  '#b45309',
+  '#c2410c',
+];
+
+/** @param {unknown} name */
+export function profileInitials(name) {
+  const words = String(name ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return '?';
+  const letters = words.length === 1 ? [words[0]] : [words[0], words[words.length - 1]];
+  return letters
+    .map((word) => Array.from(word)[0] ?? '')
+    .join('')
+    .toUpperCase();
+}
+
+/** @param {unknown} name */
+export function profileColor(name) {
+  const value = String(name ?? '')
+    .trim()
+    .toLowerCase();
+  let hash = 0;
+  for (const char of value) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return DEFAULT_PROFILE_COLORS[hash % DEFAULT_PROFILE_COLORS.length];
+}
+
 /**
  * @typedef {{ config: import('../config.js').Config, locale: import('../i18n.js').Locale }} Ctx
  */
@@ -978,9 +1016,11 @@ ${userDetail}
   const profileNotice = p.profileNotice
     ? `<p style="color:#0f5132;background:#d1e7dd;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.profileNotice)}</p>`
     : '';
+  const initials = profileInitials(p.displayName);
+  const defaultProfileColor = profileColor(p.displayName);
   const profilePhotoHtml = p.profilePhoto
     ? `<img src="${esc(p.profilePhoto)}" alt="${esc(p.displayName)}" width="128" height="128" style="object-fit:cover;border-radius:50%;border:1px solid #cbd5e1">`
-    : `<div style="width:128px;height:128px;border-radius:50%;background:#e2e8f0;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:.85rem">${esc(t(locale, 'account_profile_photo_none'))}</div>`;
+    : `<div role="img" aria-label="${esc(p.displayName)}" style="width:128px;height:128px;border-radius:50%;background:${defaultProfileColor};display:flex;align-items:center;justify-content:center;color:#fff;font-size:3rem;font-weight:700;letter-spacing:.05em;border:1px solid #cbd5e1">${esc(initials)}</div>`;
   const removeProfilePhoto = p.profilePhoto
     ? `<form method="post" action="${esc(p.basePath)}/account/profile-photo/remove" style="margin:.6rem 0 0">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
