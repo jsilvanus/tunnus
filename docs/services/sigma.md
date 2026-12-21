@@ -9,6 +9,7 @@ Sigma is a web-based graveyard mapper that lets staff trace graveyard plans into
 **Service Type**: `signage` (or `utility` depending on the classification preference)
 
 **Discovery Registration**:
+
 - Registers itself with Tunnus discovery as `sigma`
 - Provides public search API for grave locations
 - Supports S3 storage for graveyard map assets
@@ -47,22 +48,20 @@ import { startServiceDiscovery } from '@tunnus/discovery';
 // After creating the app and before the server listen() call:
 const discovery = await startServiceDiscovery({
   tunnusUrl: config.tunnus.url || 'https://tunnus.riihimaenseurakunta.fi',
-  clientId: config.oidc.clientId,     // sigma
+  clientId: config.oidc.clientId, // sigma
   clientSecret: config.oidc.clientSecret,
   service: {
     id: 'sigma',
     name: 'Sigma — Graveyard Mapper',
     type: 'signage',
     venue: 'parish-wide',
-    endpoint_url: config.baseUrl,  // https://sigma.riihimaenseurakunta.fi
-    ui_url: config.baseUrl,        // same as endpoint_url for now
-    mcp_url: config.sigmaEnabled
-      ? `${config.baseUrl}/mcp`
-      : null,
+    endpoint_url: config.baseUrl, // https://sigma.riihimaenseurakunta.fi
+    ui_url: config.baseUrl, // same as endpoint_url for now
+    mcp_url: config.sigmaEnabled ? `${config.baseUrl}/mcp` : null,
     openapi_url: `${config.baseUrl}/api/openapi.json`,
     auth: {
       type: 'oidc',
-      client_id: config.oidc.clientId,  // sigma
+      client_id: config.oidc.clientId, // sigma
     },
     capabilities: ['search', 'export_target'],
     metadata: {
