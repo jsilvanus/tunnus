@@ -23,6 +23,7 @@ export const USER_SELECT = `WITH RECURSIVE all_group_edges AS (
      SELECT u.id, u.email, u.display_name, u.title, u.phone_number, u.status, u.is_admin,
        u.created_at, u.last_login_at, u.last_email_verified_at, u.totp_enabled_at,
        u.activates_at, u.disables_at, u.disabled_at,
+       (SELECT count(*)::int FROM passkeys p WHERE p.user_id = u.id) AS passkey_count,
        COALESCE(array_agg(DISTINCT g.name ORDER BY g.name) FILTER (WHERE g.name IS NOT NULL), '{}') AS groups
   FROM users u
   LEFT JOIN user_effective_groups ueg ON ueg.user_id = u.id
@@ -59,6 +60,7 @@ export function userJson(row) {
     disables_at: iso(row.disables_at),
     disabled_at: iso(row.disabled_at),
     totp_enabled: Boolean(row.totp_enabled_at),
+    passkey_count: Number(row.passkey_count ?? 0),
     groups: [...row.groups],
   };
 }

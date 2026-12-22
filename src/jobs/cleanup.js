@@ -32,6 +32,7 @@ const DAY_MS = 86_400_000;
  *   autoActivated?: number,
  *   payloads: number,
  *   codes: number,
+ *   agentLogins?: number,
  *   auditIpsCleared: number,
  *   auditDeleted: number,
  *   warned: number,
@@ -98,6 +99,22 @@ export async function deleteExpiredCodes(pool, now) {
     pool,
     `DELETE FROM email_codes WHERE ctid IN (
        SELECT ctid FROM email_codes WHERE expires_at < $1 LIMIT $2)`,
+    [daysBefore(now, 1)],
+  );
+}
+
+/**
+ * Delete agent sign-in requests (docs/agent-accounts-plan.md, phase 4) that expired more than a day
+ * ago. Like email codes, the day keeps recent rows for questions about a sign-in.
+ * @param {import('pg').Pool} pool
+ * @param {Date} now
+ * @returns {Promise<number>}
+ */
+export function deleteExpiredAgentLogins(pool, now) {
+  return inBatches(
+    pool,
+    `DELETE FROM agent_logins WHERE ctid IN (
+       SELECT ctid FROM agent_logins WHERE expires_at < $1 LIMIT $2)`,
     [daysBefore(now, 1)],
   );
 }
@@ -470,6 +487,7 @@ export async function runCleanup({
     );
     const payloads = await task('payloads', 0, () => deleteExpiredPayloads(pool, now));
     const codes = await task('codes', 0, () => deleteExpiredCodes(pool, now));
+    const agentLogins = await task('agent_logins', 0, () => deleteExpiredAgentLogins(pool, now));
     const auditIpsCleared = await task('audit_ips', 0, () =>
       clearAuditIps(pool, now, config.retention.auditIpRetentionDays),
     );
@@ -489,6 +507,7 @@ export async function runCleanup({
       autoActivated,
       payloads,
       codes,
+      agentLogins,
       auditIpsCleared,
       auditDeleted,
       warned: warnings.warned,

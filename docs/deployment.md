@@ -267,6 +267,54 @@ metadata says `allow_agents: true` (see the client fields above). Agents have no
 sign-in code; their tokens never carry the owner's address. The owner's pages and the browser
 approval are built in later phases; see [`agent-accounts-plan.md`](agent-accounts-plan.md).
 
+## Passkeys
+
+Passkeys are off until `PASSKEYS_ENABLED=true`. The design is in
+[`passkeys-plan.md`](passkeys-plan.md); the security notes are in
+[`security.md`](security.md#passkeys).
+
+| Variable                      | Default            | Meaning                                                                          |
+| ----------------------------- | ------------------ | -------------------------------------------------------------------------------- |
+| `PASSKEYS_ENABLED`            | `false`            | Turns the feature on                                                             |
+| `PASSKEY_RP_ID`               | host of `ISSUER`   | Domain the passkeys belong to. The issuer's host or a parent domain of it        |
+| `PASSKEY_ORIGINS`             | origin of `ISSUER` | Exact origins accepted in a passkey answer, comma-separated                      |
+| `PASSKEY_EMAIL_REVERIFY_DAYS` | `90`               | Days after which a passkey sign-in asks for one emailed code; `0` turns that off |
+
+**Choose `PASSKEY_RP_ID` before turning the feature on.** Changing it later makes
+every existing passkey unusable, and people must register new ones. Use a parent
+domain of the issuer's host, so that passkeys survive a later move to another
+subdomain.
+
+At start-up, with the feature on, Tunnus refuses to start when:
+
+- the RP ID is an IP address, has a scheme, port or path, is a single label other
+  than `localhost`, or is not the issuer's host or a parent of it;
+- an origin has a path, is not https (http is allowed for `localhost`), or is not
+  at the RP ID or below it;
+- `PASSKEY_ORIGINS` does not include the issuer's origin.
+
+Browsers refuse public suffixes such as `co.uk` as RP IDs.
+
+Examples:
+
+- Tunnus at `https://id.example.org`: `PASSKEY_RP_ID=example.org`. The origin
+  is `https://id.example.org`, the default.
+- Tunnus at `https://example.org/id`: `PASSKEY_RP_ID=example.org`. An origin has
+  no path, so the origin is `https://example.org`, the default. Every application
+  on that host shares this origin; read the notes in [`security.md`](security.md#passkeys)
+  before turning the feature on.
+
+```
+PASSKEYS_ENABLED=true
+PASSKEY_RP_ID=example.org
+```
+
+No proxy changes are needed: the passkey requests go to the same Tunnus paths as
+the rest of the sign-in, and no extra headers are required.
+
+Turning the feature off keeps stored passkeys in the database but refuses them.
+Turning it on again makes them work, as long as `PASSKEY_RP_ID` has not changed.
+
 ## Required settings and secrets
 
 | Setting                                                                    | Notes                                                                                                                                                                                      |

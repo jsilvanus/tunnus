@@ -314,6 +314,25 @@ paths:
         '204': { description: Disabled }
         default: { $ref: '#/components/responses/Error' }
 
+  /users/{userId}/passkeys:
+    parameters:
+      - { $ref: '#/components/parameters/UserId' }
+    delete:
+      operationId: removeUserPasskeys
+      x-tunnus-cli: users remove-passkeys
+      x-tunnus-mcp: false
+      x-tunnus-destructive: true
+      tags: [users]
+      summary: Remove all passkeys of a user
+      description: >-
+        For a lost or stolen device. Deletes every passkey of the user and the user's pending
+        passkey challenges. Does not end existing sessions; use revokeUserSessions
+        (`users revoke-sessions`) for that. Works also when PASSKEYS_ENABLED is off. Idempotent:
+        204 even when the user has no passkeys. Unknown user: 404.
+      responses:
+        '204': { description: Removed }
+        default: { $ref: '#/components/responses/Error' }
+
   /users/{userId}/groups:
     parameters:
       - { $ref: '#/components/parameters/UserId' }
@@ -1079,6 +1098,7 @@ components:
           last_login_at,
           last_email_verified_at,
           totp_enabled,
+          passkey_count,
           groups,
         ]
       additionalProperties: false
@@ -1097,6 +1117,11 @@ components:
         disables_at: { $ref: '#/components/schemas/NullableTimestamp' }
         disabled_at: { $ref: '#/components/schemas/NullableTimestamp' }
         totp_enabled: { type: boolean }
+        passkey_count:
+          type: integer
+          minimum: 0
+          readOnly: true
+          description: Number of passkeys the user has registered
         groups:
           type: array
           description: Group names, sorted

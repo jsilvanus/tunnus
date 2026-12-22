@@ -48,6 +48,7 @@ describe('openapi.yaml and handlers', () => {
       last_login_at: null,
       last_email_verified_at: null,
       totp_enabled: false,
+      passkey_count: 0,
       groups: ['all'],
     };
     expect(user(good).ok).toBe(true);

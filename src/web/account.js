@@ -21,6 +21,7 @@ import {
   setAgentGroups,
 } from '../agents.js';
 import { decryptWithKey, deriveSubkey, encryptWithKey } from '../oidc/keys.js';
+import { clientAcceptsAgents } from '../oidc/agentAccess.js';
 import { qrDataUrl } from '../qr.js';
 import {
   base32Decode,
@@ -41,9 +42,18 @@ import {
   sendAccountLogin,
 } from './passkeys.js';
 import {
+  approveAgentLogin,
+  clientLabelOf,
+  findOwnerAgentLogin,
+  normaliseAgentCode,
+} from '../agentLogins.js';
+import {
   accountCodePage,
   accountPage,
   accountTotpSetupPage,
+  agentApproveCodePage,
+  agentApproveConfirmPage,
+  agentApproveDonePage,
   agentEditPage,
   agentManagedPage,
   agentMessagePage,
@@ -872,6 +882,115 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       );
     }),
   );
+
+  // Approving an agent's sign-in (docs/agent-accounts-plan.md, phase 4). These paths are registered
+  // before /account/agents/:id, so "approve" is never read as an agent id. The code travels in a
+  // form field, never in a URL.
+  router.get(
+    '/account/agents/approve',
+    agentGet(async (req, res, acct) => {
+      res.send(agentApproveCodePage(ctxOf(req), { basePath: config.basePath, csrf: acct.csrf }));
+    }),
+  );
+
+  agentPost('/account/agents/approve', { errorTo: listPath }, async (req, res, acct) => {
+    const ctx = ctxOf(req);
+    const owner = acct.user.id;
+    const found = await findOwnerAgentLogin(pool, {
+      secret: config.keyEncryptionSecret,
+      ownerId: owner,
+      code: normaliseAgentCode(req.body.code),
+      ip: req.ip ?? null,
+    });
+    if (!found.ok) {
+      const key = found.reason === 'limited' ? 'agents_approve_limited' : 'agents_approve_invalid';
+      res.status(found.reason === 'limited' ? 429 : 400).send(
+        agentApproveCodePage(ctx, {
+          basePath: config.basePath,
+          csrf: acct.csrf,
+          error: t(ctx.locale, key),
+        }),
+      );
+      return null;
+    }
+    const providerClient = await getProvider().Client.find(found.row.client_id);
+    if (
+      !clientAcceptsAgents({
+        client: providerClient,
+        resources: found.row.resources,
+        agents: config.agents,
+      })
+    ) {
+      res.status(403).send(
+        agentMessagePage(ctx, {
+          title: t(ctx.locale, 'error_title'),
+          body: t(ctx.locale, 'agent_refused_body'),
+          backHref: `${config.basePath}/account/agents/approve`,
+          backLabel: t(ctx.locale, 'agents_approve_link'),
+        }),
+      );
+      return null;
+    }
+    const agents = (await listAgents(pool, owner))
+      .filter((a) => a.state === 'active')
+      .map((a) => ({ id: a.id, name: a.name }));
+    res.send(
+      agentApproveConfirmPage(ctx, {
+        basePath: config.basePath,
+        csrf: acct.csrf,
+        code: normaliseAgentCode(req.body.code),
+        client: clientLabelOf(found.row.client_id, providerClient),
+        waitedSeconds: Number(found.row.waited_seconds),
+        agents,
+      }),
+    );
+    return null;
+  });
+
+  agentPost('/account/agents/approve/confirm', { errorTo: listPath }, async (req, res, acct) => {
+    const ctx = ctxOf(req);
+    const result = await approveAgentLogin(pool, {
+      secret: config.keyEncryptionSecret,
+      agents: config.agents,
+      ownerId: acct.user.id,
+      code: normaliseAgentCode(req.body.code),
+      agentId: String(req.body.agent ?? ''),
+      ip: req.ip ?? null,
+      findClient: (clientId) => getProvider().Client.find(clientId),
+    });
+    /** @param {number} status @param {string} key */
+    const codePageWithError = (status, key) => {
+      res.status(status).send(
+        agentApproveCodePage(ctx, {
+          basePath: config.basePath,
+          csrf: acct.csrf,
+          error: t(ctx.locale, key),
+        }),
+      );
+      return null;
+    };
+    switch (result.outcome) {
+      case 'ok':
+        res.send(agentApproveDonePage(ctx, { basePath: config.basePath }));
+        return null;
+      case 'limited':
+        return codePageWithError(429, 'agents_approve_limited');
+      case 'invalid':
+        return codePageWithError(400, 'agents_approve_invalid');
+      case 'agent_unusable':
+        return codePageWithError(400, 'agents_approve_agent_unusable');
+      default:
+        res.status(403).send(
+          agentMessagePage(ctx, {
+            title: t(ctx.locale, 'error_title'),
+            body: t(ctx.locale, 'agent_refused_body'),
+            backHref: `${config.basePath}/account/agents/approve`,
+            backLabel: t(ctx.locale, 'agents_approve_link'),
+          }),
+        );
+        return null;
+    }
+  });
 
   router.get(
     '/account/agents/:id',

@@ -51,7 +51,7 @@ export function profileColor(name) {
  * @param {Ctx} ctx
  * @param {string} title
  * @param {string} body
- * @param {{ logoAlign?: 'left' | 'right' }} [opts]
+ * @param {{ logoAlign?: 'left' | 'right', refreshSeconds?: number }} [opts]
  */
 export function layout({ config, locale }, title, body, opts = {}) {
   const { brand } = config;
@@ -78,7 +78,7 @@ export function layout({ config, locale }, title, body, opts = {}) {
 <h1>${esc(brand.name)}</h1>${brand.tagline ? `<p class="tagline">${esc(brand.tagline)}</p>` : ''}`;
   return `<!doctype html>
 <html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="${esc(brand.color)}">${faviconHtml}
+<meta name="theme-color" content="${esc(brand.color)}">${faviconHtml}${opts.refreshSeconds ? `\n<meta http-equiv="refresh" content="${Number(opts.refreshSeconds)}">` : ''}
 <title>${esc(title)} · ${esc(brand.name)}</title>
 <style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}
 button{background:${esc(brand.color)};color:#fff;border:0;padding:.6rem 1rem;border-radius:.3rem;font:inherit;cursor:pointer}
@@ -167,7 +167,7 @@ export function passkeySigninBlock(ctx, passkey) {
  * @param {Ctx} ctx
  * @param {string} action
  * @param {string} [error] message key
- * @param {{ anonymousAction?: string, passkey?: PasskeySigninOptions }} [opts]
+ * @param {{ anonymousAction?: string, agentAction?: string, passkey?: PasskeySigninOptions }} [opts]
  */
 export function emailPage(ctx, action, error, opts = {}) {
   const { locale } = ctx;
@@ -181,8 +181,20 @@ export function emailPage(ctx, action, error, opts = {}) {
     t(locale, 'signin'),
     `<form method="post" action="${esc(action)}">
 <label>${esc(t(locale, 'email'))}<input type="email" name="email" autocomplete="email" required autofocus></label>
-${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'send_code'))}</button></form>${anonForm}${opts.passkey ? passkeySigninBlock(ctx, opts.passkey) : ''}`,
+${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'send_code'))}</button></form>${anonForm}${agentSignInForm(ctx, opts.agentAction)}${opts.passkey ? passkeySigninBlock(ctx, opts.passkey) : ''}`,
   );
+}
+
+/**
+ * The "Sign in as an agent" button (a POST form, no script). Empty when the action is not given.
+ * @param {Ctx} ctx
+ * @param {string | undefined} action
+ */
+function agentSignInForm(ctx, action) {
+  if (!action) return '';
+  return `\n<div class="actions" style="margin-top:.8rem">
+<form method="post" action="${esc(action)}"><button class="alt">${esc(t(ctx.locale, 'agent_signin_button'))}</button></form>
+</div>`;
 }
 
 /**
@@ -210,7 +222,7 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
 /**
  * "Continue as" page shown when a Tunnus session already exists.
  * @param {Ctx} ctx
- * @param {{ continueAction: string, otherAction: string, logoutAction?: string, anonymousAction?: string, name: string, email: string }} p
+ * @param {{ continueAction: string, otherAction: string, logoutAction?: string, anonymousAction?: string, agentAction?: string, name: string, email: string }} p
  */
 export function continuePage(ctx, p) {
   const { locale } = ctx;
@@ -227,7 +239,7 @@ export function continuePage(ctx, p) {
     `<p>${esc(p.email)}</p>
 <div class="actions">
 <form method="post" action="${esc(p.continueAction)}"><button>${esc(t(locale, 'continue_as', { name: displayName }))}</button></form>
-<form method="post" action="${esc(p.otherAction)}"><button class="alt">${esc(t(locale, 'other_account'))}</button></form>${anonForm}${logoutForm}
+<form method="post" action="${esc(p.otherAction)}"><button class="alt">${esc(t(locale, 'other_account'))}</button></form>${anonForm}${agentSignInForm(ctx, p.agentAction)}${logoutForm}
 </div>`,
   );
 }
@@ -577,7 +589,7 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
 const AGENT_STYLE = `<style>
 body{max-width:48rem}
 .agent-check{display:flex;align-items:center;gap:.5rem;margin:.4rem 0;font-weight:normal}
-.agent-check input[type=checkbox]{width:auto;margin:0;flex:none}
+.agent-check input[type=checkbox],.agent-check input[type=radio]{width:auto;margin:0;flex:none}
 .agent-box{border:1px solid #ccc;border-radius:.4rem;padding:1rem;margin-top:1.5rem}
 .agent-box h3,.agent-box h4{margin-top:0}
 .agent-group-box{border:1px solid #cbd5e1;border-radius:.35rem;padding:.5rem .9rem;margin:.4rem 0 1rem}
@@ -643,7 +655,8 @@ export function accountAgentsSection(ctx, p) {
 <h3>${esc(t(locale, 'account_agents_title'))}</h3>
 <p class="agent-muted" style="margin-top:0">${esc(t(locale, 'account_agents_help'))}</p>
 ${rows}
-<p><a href="${esc(p.basePath)}/account/agents">${esc(t(locale, 'account_agents_manage'))}</a></p>
+<p><a href="${esc(p.basePath)}/account/agents">${esc(t(locale, 'account_agents_manage'))}</a>
+ · <a href="${esc(p.basePath)}/account/agents/approve">${esc(t(locale, 'agents_approve_link'))}</a></p>
 </div>`;
 }
 
@@ -737,7 +750,7 @@ ${groupsBlock}
     t(locale, 'account_agents_title'),
     `${AGENT_STYLE}
 <h2>${esc(t(locale, 'account_agents_title'))}</h2>
-<p><a href="${base}/account">${esc(t(locale, 'agents_back_account'))}</a></p>
+<p><a href="${base}/account">${esc(t(locale, 'agents_back_account'))}</a> · <a href="${base}/account/agents/approve">${esc(t(locale, 'agents_approve_link'))}</a></p>
 <p class="agent-muted">${esc(t(locale, 'account_agents_help'))}</p>
 ${p.notice ? agentNotice(p.notice) : ''}${p.error ? agentError(p.error) : ''}
 <div class="agent-box">
@@ -890,6 +903,170 @@ export function agentMessagePage(ctx, p) {
     p.title,
     `<div class="error-box"><h2 style="margin-top:0">${esc(p.title)}</h2><p style="margin-bottom:0">${esc(p.body)}</p></div>
 <p><a href="${esc(p.backHref)}">${esc(p.backLabel)}</a></p>`,
+  );
+}
+
+/**
+ * The warning that an approval is only for a code the owner expected. Shown on both owner pages.
+ * @param {import("../i18n.js").Locale} locale
+ */
+const agentCaution = (locale) =>
+  `<div class="error-box" style="margin:.8rem 0"><p style="margin:0">${esc(t(locale, 'agents_approve_caution'))}</p></div>`;
+
+/**
+ * The agent's sign-in page: the application's name, the code in two groups of four, the approval
+ * address on a line of its own (so it can be copied), how long the code lives, and a refresh (meta
+ * refresh, no script) that also continues the sign-in once approved.
+ * @param {Ctx} ctx
+ * @param {{ code: string, approvalUrl: string, continueAction: string, clientName: string }} p code already formatted
+ */
+export function agentLoginCodePage(ctx, p) {
+  const { locale } = ctx;
+  return layout(
+    ctx,
+    t(locale, 'agent_login_title'),
+    `${AGENT_STYLE}
+<h2 style="margin-top:0">${esc(t(locale, 'agent_login_title'))}</h2>
+<p><strong>${esc(t(locale, 'agents_approve_app'))}:</strong> ${esc(p.clientName)}</p>
+<p>${esc(t(locale, 'agent_login_instruction'))}</p>
+<p class="agent-login-url" style="margin:.2rem 0"><code>${esc(p.approvalUrl)}</code></p>
+<p class="agent-login-code" style="font-size:2.4rem;letter-spacing:.12em;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:.8rem 0">${esc(p.code)}</p>
+<p class="agent-muted">${esc(t(locale, 'agent_login_valid'))}</p>
+<p class="agent-muted">${esc(t(locale, 'agent_login_waiting'))}</p>
+<form method="get" action="${esc(p.continueAction)}"><button>${esc(t(locale, 'continue'))}</button></form>`,
+    { refreshSeconds: 5 },
+  );
+}
+
+/**
+ * The request ran out, or was already used. The only way on is a new code.
+ * @param {Ctx} ctx
+ * @param {{ newCodeAction: string }} p
+ */
+export function agentLoginExpiredPage(ctx, p) {
+  const { locale } = ctx;
+  return layout(
+    ctx,
+    t(locale, 'agent_login_title'),
+    `<div class="error-box"><h2 style="margin-top:0">${esc(t(locale, 'agent_login_expired_title'))}</h2><p style="margin-bottom:0">${esc(t(locale, 'agent_login_expired_body'))}</p></div>
+<div class="actions" style="margin-top:.8rem"><form method="post" action="${esc(p.newCodeAction)}"><button>${esc(t(locale, 'agent_login_new_code'))}</button></form></div>`,
+  );
+}
+
+/**
+ * A plain message on the agent's sign-in page (no refresh). `otherAction` offers the email form.
+ * @param {Ctx} ctx
+ * @param {{ title: string, body: string, otherAction?: string }} p
+ */
+export function agentLoginMessagePage(ctx, p) {
+  const { locale } = ctx;
+  const other = p.otherAction
+    ? `<div class="actions" style="margin-top:.8rem"><form method="post" action="${esc(p.otherAction)}"><button class="alt">${esc(t(locale, 'other_account'))}</button></form></div>`
+    : '';
+  return layout(
+    ctx,
+    t(locale, 'agent_login_title'),
+    `<div class="error-box"><h2 style="margin-top:0">${esc(p.title)}</h2><p style="margin-bottom:0">${esc(p.body)}</p></div>${other}`,
+  );
+}
+
+/**
+ * The owner's page to type an agent's code.
+ * @param {Ctx} ctx
+ * @param {{ basePath: string, csrf: string, error?: string, notice?: string }} p
+ */
+export function agentApproveCodePage(ctx, p) {
+  const { locale } = ctx;
+  const base = esc(p.basePath);
+  return layout(
+    ctx,
+    t(locale, 'agents_approve_title'),
+    `${AGENT_STYLE}
+<h2 style="margin-top:0">${esc(t(locale, 'agents_approve_title'))}</h2>
+<p><a href="${base}/account/agents">${esc(t(locale, 'agents_back_agents'))}</a></p>
+<p class="agent-muted">${esc(t(locale, 'agents_approve_help'))}</p>
+${agentCaution(locale)}
+${p.notice ? agentNotice(p.notice) : ''}${p.error ? agentError(p.error) : ''}
+<form method="post" action="${base}/account/agents/approve">
+<input type="hidden" name="csrf" value="${esc(p.csrf)}">
+<label>${esc(t(locale, 'agents_approve_code'))}<input name="code" maxlength="20" autocomplete="off" autocapitalize="characters" required autofocus></label>
+<button>${esc(t(locale, 'agents_approve_next'))}</button>
+</form>`,
+  );
+}
+
+/**
+ * The confirmation step: who is asking, how long ago (waitedSeconds is counted by the database,
+ * not by this server's clock), and which of the owner's agents to approve.
+ * @param {Ctx} ctx
+ * @param {{
+ *   basePath: string,
+ *   csrf: string,
+ *   code: string,
+ *   client: { name: string, host: string | null },
+ *   waitedSeconds: number,
+ *   agents: Array<{ id: string, name: string }>,
+ * }} p code is the normalised code, sent back in a hidden field only
+ */
+export function agentApproveConfirmPage(ctx, p) {
+  const { locale } = ctx;
+  const base = esc(p.basePath);
+  const minutes = Math.floor(Math.max(0, p.waitedSeconds) / 60);
+  const when =
+    minutes < 1
+      ? t(locale, 'agents_approve_ago_under_minute')
+      : t(locale, 'agents_approve_ago_minutes', { n: String(minutes) });
+  const host = p.client.host
+    ? `<p class="agent-muted" style="margin:.2rem 0">${esc(t(locale, 'agents_approve_host'))}: ${esc(p.client.host)}</p>`
+    : '';
+  // One form: the radio buttons, the hidden fields and the submit button must all be inside it.
+  const picks = p.agents.length
+    ? `<form method="post" action="${base}/account/agents/approve/confirm">
+<input type="hidden" name="csrf" value="${esc(p.csrf)}">
+<input type="hidden" name="code" value="${esc(p.code)}">
+<fieldset class="agent-group-box"><legend>${esc(t(locale, 'agents_approve_pick'))}</legend>
+${p.agents
+  .map(
+    (a, i) =>
+      `<label class="agent-check"><input type="radio" name="agent" value="${esc(a.id)}"${p.agents.length === 1 && i === 0 ? ' checked' : ''} required><span>${esc(a.name)}</span></label>`,
+  )
+  .join('\n')}
+</fieldset>
+<p class="agent-muted">${esc(t(locale, 'agents_approve_warning'))}</p>
+${agentCaution(locale)}
+<button>${esc(t(locale, 'agents_approve_submit'))}</button>
+</form>`
+    : `<p>${esc(t(locale, 'agents_approve_no_agents'))}</p>
+<p><a href="${base}/account/agents">${esc(t(locale, 'agents_create'))}</a></p>`;
+  return layout(
+    ctx,
+    t(locale, 'agents_approve_title'),
+    `${AGENT_STYLE}
+<h2 style="margin-top:0">${esc(t(locale, 'agents_approve_confirm_title'))}</h2>
+<div class="agent-box" style="margin-top:0">
+<p style="margin-top:0"><strong>${esc(t(locale, 'agents_approve_app'))}:</strong> ${esc(p.client.name)}</p>
+${host}
+<p class="agent-muted" style="margin:.2rem 0">${esc(t(locale, 'agents_approve_when'))}: ${esc(when)}</p>
+</div>
+${picks}
+<p><a href="${base}/account/agents/approve">${esc(t(locale, 'agents_approve_other_code'))}</a></p>`,
+  );
+}
+
+/**
+ * Shown after an approval. The agent's own page continues by itself.
+ * @param {Ctx} ctx
+ * @param {{ basePath: string }} p
+ */
+export function agentApproveDonePage(ctx, p) {
+  const { locale } = ctx;
+  return layout(
+    ctx,
+    t(locale, 'agents_approve_done_title'),
+    `${AGENT_STYLE}
+<h2 style="margin-top:0">${esc(t(locale, 'agents_approve_done_title'))}</h2>
+${agentNotice(t(locale, 'agents_approve_done'))}
+<p><a href="${esc(p.basePath)}/account/agents">${esc(t(locale, 'agents_back_agents'))}</a></p>`,
   );
 }
 
