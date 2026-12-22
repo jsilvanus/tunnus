@@ -86,13 +86,14 @@ export function deleteExpiredPayloads(pool, now) {
 
 /**
  * Delete sign-in codes that expired more than a day ago. The day keeps recent rows for the
- * per-day mail count and for audit questions.
+ * per-day mail count and for audit questions. Expired passkey challenges go too.
  * @param {import('pg').Pool} pool
  * @param {Date} now
  * @returns {Promise<number>}
  */
 export async function deleteExpiredCodes(pool, now) {
   await pool.query('DELETE FROM login_challenges WHERE expires_at < $1', [now]);
+  await pool.query('DELETE FROM passkey_challenges WHERE expires_at < $1', [now]);
   return inBatches(
     pool,
     `DELETE FROM email_codes WHERE ctid IN (

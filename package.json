@@ -23,6 +23,8 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@emnapi/core": "2.0.0-beta.2",
+    "@emnapi/runtime": "2.0.0-beta.2",
     "@eslint/js": "^10.0.1",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
@@ -36,12 +38,11 @@
     "prettier": "^3.10.1",
     "supertest": "^7.3.2",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.0",
-    "@emnapi/core": "2.0.0-beta.2",
-    "@emnapi/runtime": "2.0.0-beta.2"
+    "vitest": "^5.1.0"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@simplewebauthn/server": "^14.2.1",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "express": "^5.3.0",
