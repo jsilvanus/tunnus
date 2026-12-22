@@ -106,7 +106,7 @@ so the explanation is here.
 Service scopes come from a registry of families: `<family>:<action>`, and for families with instances
 `<family>:<action>:<instance>` and `<family>:<action>:*` (every instance), for example
 `print:submit:hall` (one printer) or `print:submit:*`. Built-in families: `stt`, `media`, `fleet`,
-`print`, `notify`, `relay`, `events`, `publish` (`docs/services/README.md` lists the actions). A
+`print`, `notify`, `mail`, `relay`, `events`, `publish` (`docs/services/README.md` lists the actions). A
 deployment adds instances or new families with `SERVICE_SCOPES`, a JSON string, without a release:
 
 ```

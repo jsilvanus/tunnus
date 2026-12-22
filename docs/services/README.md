@@ -29,6 +29,7 @@ Rules that apply to every row: hostnames, IPs, secrets and real group names are 
 | fffleet itself (orchestrator and workers) | `fleet:submit`, `fleet:work`, `fleet:dispatch`, `fleet:admin`, `fleet:metrics`            | orchestrator and worker resources (two audiences) | fffleet PR 42                                 |
 | `print`                                   | `print:submit`, `print:generate`, `print:read` (`print:admin` reserved)                   | SiPSi base URL                                    | simple-print-service PR 16                    |
 | `notify`                                  | `notify:send`, `notify:read`                                                              | pinotify base URL                                 | Tunnus PR 41                                  |
+| `mail`                                    | `mail:read`                                                                               | the mail service's MCP URL                        | built                                         |
 | Pi to VPS                                 | `relay:lifecycle`, `relay:captions:write`, `events:read`, `publish:read`, `publish:write` | relay, pigateway, piprogram                       | piecosystem PR 36                             |
 | `subject` (lookup)                        | `subject:lookup`                                                                          | Tunnus lookup endpoint (`/api/v1/subjects`)       | built, 0.15.0, see [subjects.md](subjects.md) |
 
