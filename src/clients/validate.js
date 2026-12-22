@@ -28,16 +28,25 @@ export const ALLOWED_METADATA_KEYS = new Set([
   'directory_groups',
 ]);
 
-export const EXTRA_CLIENT_METADATA_PROPERTIES = [
+/**
+ * Client metadata keys only the operator may set. A client identified by a metadata document
+ * (an https client_id) supplies its own metadata, so these are refused from it.
+ */
+export const OPERATOR_CLIENT_METADATA_PROPERTIES = Object.freeze([
   'first_party',
   'always_include_groups',
   'allow_anonymous',
   'disabled',
   'allowed_resources',
+  'directory_groups',
+]);
+
+/** Every extra metadata key oidc-provider stores on a client. */
+export const EXTRA_CLIENT_METADATA_PROPERTIES = Object.freeze([
+  ...OPERATOR_CLIENT_METADATA_PROPERTIES,
   'backchannel_logout_uri',
   'backchannel_logout_session_required',
-  'directory_groups',
-];
+]);
 
 export const ALLOWED_AUTH_METHODS = new Set(['client_secret_basic', 'client_secret_post', 'none']);
 

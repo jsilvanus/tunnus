@@ -18,6 +18,7 @@ import {
 import { logoutDonePage, logoutPage, oidcErrorPage } from '../web/pages.js';
 import {
   EXTRA_CLIENT_METADATA_PROPERTIES,
+  OPERATOR_CLIENT_METADATA_PROPERTIES,
   normalizeClientForProvider,
 } from '../clients/validate.js';
 
@@ -32,6 +33,36 @@ function getDraftAck() {
 }
 
 export { EXTRA_CLIENT_METADATA_PROPERTIES };
+
+/**
+ * Restrict operator-only client metadata: these keys are set by the operator, not by the client,
+ * so a client whose client_id is a metadata document URL may not supply them.
+ * Registered client ids never look like URLs (CLIENT_ID_PATTERN), so they are unaffected.
+ * @param {unknown} _ctx
+ * @param {string} key
+ * @param {unknown} value
+ * @param {Record<string, any>} metadata
+ */
+export function restrictOperatorMetadata(_ctx, key, value, metadata) {
+  if (!OPERATOR_CLIENT_METADATA_PROPERTIES.includes(key) || value === undefined) return;
+  if (isHttpUrl(metadata?.client_id)) {
+    throw new oidcErrors.InvalidClientMetadata(`Restrict operator-only client metadata: ${key}`);
+  }
+}
+
+/**
+ * @param {unknown} value
+ * @returns {boolean} True when value parses as an http(s) URL.
+ */
+function isHttpUrl(value) {
+  if (typeof value !== 'string') return false;
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'https:' || protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
 
 /**
  * @param {any} client
@@ -280,6 +311,7 @@ export function createProvider({ config, pool, clients, jwks }) {
     clients: clients.map(normalizeClientForProvider),
     extraClientMetadata: {
       properties: EXTRA_CLIENT_METADATA_PROPERTIES,
+      validator: restrictOperatorMetadata,
     },
     jwks,
     cookies: { keys: config.cookieSecrets },
