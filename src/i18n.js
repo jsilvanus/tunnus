@@ -5,6 +5,43 @@ export const LOCALES = /** @type {const} */ (['fi', 'sv', 'en']);
 /** @type {Record<Locale, Record<string, string>>} */
 const messages = {
   en: {
+    agent_signin_button: 'Sign in as an agent',
+    agent_login_title: 'Sign in as an agent',
+    agent_login_instruction: 'Give this code to your owner. The owner approves it at this address:',
+    agent_login_valid: 'The code is valid for 10 minutes.',
+    agent_login_waiting: 'Waiting for approval. This page continues by itself.',
+    agent_login_new_code: 'New code',
+    agent_login_expired_title: 'The code has expired',
+    agent_login_expired_body:
+      'The code was not approved in time, or it was already used. Get a new code.',
+    agent_login_unusable_title: 'The agent cannot sign in',
+    agent_login_unusable_body:
+      'The owner has paused or removed this agent, or the owner account is not active. Ask the owner to resume the agent, then get a new code.',
+    agents_approve_link: "Approve an agent's sign-in",
+    agents_approve_title: "Approve an agent's sign-in",
+    agents_approve_help: 'Type the code the agent shows.',
+    agents_approve_code: 'Code',
+    agents_approve_next: 'Continue',
+    agents_approve_confirm_title: 'Approve this sign-in?',
+    agents_approve_app: 'Application',
+    agents_approve_host: 'Address (the application states it itself)',
+    agents_approve_when: 'Requested',
+    agents_approve_ago_under_minute: 'less than a minute ago',
+    agents_approve_ago_minutes: '{n} min ago',
+    agents_approve_pick: 'Agent',
+    agents_approve_warning:
+      'The agent gets only its own groups. Approving never gives it your rights.',
+    agents_approve_caution:
+      'Approve only if you were expecting this code from your own agent. Do not approve a code that someone else sent you.',
+    agents_approve_submit: 'Approve',
+    agents_approve_no_agents: 'You have no agent that can sign in now.',
+    agents_approve_other_code: 'Use another code',
+    agents_approve_done_title: 'Approved',
+    agents_approve_done: "The agent's page continues by itself.",
+    agents_approve_invalid: 'The code is not valid. Check it, or ask the agent for a new code.',
+    agents_approve_limited: 'Too many wrong codes. Wait 15 minutes and try again.',
+    agents_approve_agent_unusable:
+      'That agent cannot sign in now. Choose another agent, or resume the paused one first.',
     account_agents_title: 'Agents',
     account_agents_help:
       'An agent account is the own account of an AI agent or other software. It signs in as itself and gets only the groups you choose.',
@@ -223,6 +260,44 @@ const messages = {
     account_admin_users_add_button: '+ Add',
   },
   fi: {
+    agent_signin_button: 'Kirjaudu agenttina',
+    agent_login_title: 'Kirjaudu agenttina',
+    agent_login_instruction:
+      'Anna tämä koodi omistajallesi. Omistaja hyväksyy sen tässä osoitteessa:',
+    agent_login_valid: 'Koodi on voimassa 10 minuuttia.',
+    agent_login_waiting: 'Odotetaan hyväksyntää. Tämä sivu jatkuu itsestään.',
+    agent_login_new_code: 'Uusi koodi',
+    agent_login_expired_title: 'Koodi on vanhentunut',
+    agent_login_expired_body:
+      'Koodia ei hyväksytty ajoissa, tai se on jo käytetty. Luo uusi koodi.',
+    agent_login_unusable_title: 'Agentti ei voi kirjautua',
+    agent_login_unusable_body:
+      'Omistaja on keskeyttänyt tai poistanut tämän agentin, tai omistajan tili ei ole aktiivinen. Pyydä omistajaa ottamaan agentti takaisin käyttöön ja luo sitten uusi koodi.',
+    agents_approve_link: 'Hyväksy agentin kirjautuminen',
+    agents_approve_title: 'Hyväksy agentin kirjautuminen',
+    agents_approve_help: 'Kirjoita agentin näyttämä koodi.',
+    agents_approve_code: 'Koodi',
+    agents_approve_next: 'Jatka',
+    agents_approve_confirm_title: 'Hyväksytäänkö tämä kirjautuminen?',
+    agents_approve_app: 'Sovellus',
+    agents_approve_host: 'Osoite (sovellus ilmoittaa sen itse)',
+    agents_approve_when: 'Pyydetty',
+    agents_approve_ago_under_minute: 'alle minuutti sitten',
+    agents_approve_ago_minutes: '{n} min sitten',
+    agents_approve_pick: 'Agentti',
+    agents_approve_warning:
+      'Agentti saa vain omat ryhmänsä. Hyväksyntä ei koskaan anna sille omia oikeuksiasi.',
+    agents_approve_caution:
+      'Hyväksy vain, jos odotit tätä koodia omalta agentiltasi. Älä hyväksy koodia, jonka joku muu lähetti sinulle.',
+    agents_approve_submit: 'Hyväksy',
+    agents_approve_no_agents: 'Sinulla ei ole agenttia, joka voisi kirjautua nyt.',
+    agents_approve_other_code: 'Käytä toista koodia',
+    agents_approve_done_title: 'Hyväksytty',
+    agents_approve_done: 'Agentin sivu jatkuu itsestään.',
+    agents_approve_invalid: 'Koodi ei kelpaa. Tarkista se tai pyydä agentilta uusi koodi.',
+    agents_approve_limited: 'Liian monta väärää koodia. Odota 15 minuuttia ja yritä uudelleen.',
+    agents_approve_agent_unusable:
+      'Tuo agentti ei voi nyt kirjautua. Valitse toinen agentti, tai ota keskeytetty agentti ensin takaisin käyttöön.',
     account_agents_title: 'Agentit',
     account_agents_help:
       'Agenttitili on tekoälyagentin tai muun ohjelman oma tili. Agentti kirjautuu omalla nimellään ja saa vain valitsemasi ryhmät.',
@@ -441,6 +516,44 @@ const messages = {
     account_admin_users_add_button: '+ Lisää',
   },
   sv: {
+    agent_signin_button: 'Logga in som agent',
+    agent_login_title: 'Logga in som agent',
+    agent_login_instruction:
+      'Ge den här koden till din ägare. Ägaren godkänner den på följande adress:',
+    agent_login_valid: 'Koden gäller i 10 minuter.',
+    agent_login_waiting: 'Väntar på godkännande. Den här sidan fortsätter av sig själv.',
+    agent_login_new_code: 'Ny kod',
+    agent_login_expired_title: 'Koden har gått ut',
+    agent_login_expired_body:
+      'Koden godkändes inte i tid, eller så har den redan använts. Skapa en ny kod.',
+    agent_login_unusable_title: 'Agenten kan inte logga in',
+    agent_login_unusable_body:
+      'Ägaren har pausat eller tagit bort den här agenten, eller så är ägarens konto inte aktivt. Be ägaren återaktivera agenten och skapa sedan en ny kod.',
+    agents_approve_link: 'Godkänn agentens inloggning',
+    agents_approve_title: 'Godkänn agentens inloggning',
+    agents_approve_help: 'Skriv in koden som agenten visar.',
+    agents_approve_code: 'Kod',
+    agents_approve_next: 'Fortsätt',
+    agents_approve_confirm_title: 'Godkänner du den här inloggningen?',
+    agents_approve_app: 'Program',
+    agents_approve_host: 'Adress (programmet uppger den själv)',
+    agents_approve_when: 'Begärd',
+    agents_approve_ago_under_minute: 'mindre än en minut sedan',
+    agents_approve_ago_minutes: 'för {n} min sedan',
+    agents_approve_pick: 'Agent',
+    agents_approve_warning:
+      'Agenten får bara sina egna grupper. Godkännandet ger aldrig agenten dina rättigheter.',
+    agents_approve_caution:
+      'Godkänn bara om du väntade på den här koden från din egen agent. Godkänn inte en kod som någon annan har skickat till dig.',
+    agents_approve_submit: 'Godkänn',
+    agents_approve_no_agents: 'Du har ingen agent som kan logga in just nu.',
+    agents_approve_other_code: 'Använd en annan kod',
+    agents_approve_done_title: 'Godkänd',
+    agents_approve_done: 'Agentens sida fortsätter av sig själv.',
+    agents_approve_invalid: 'Koden är inte giltig. Kontrollera den eller be agenten om en ny kod.',
+    agents_approve_limited: 'För många felaktiga koder. Vänta 15 minuter och försök igen.',
+    agents_approve_agent_unusable:
+      'Den agenten kan inte logga in just nu. Välj en annan agent, eller återaktivera den pausade agenten först.',
     account_agents_title: 'Agenter',
     account_agents_help:
       'Ett agentkonto är ett eget konto för en AI-agent eller ett annat program. Agenten loggar in med sitt eget namn och får bara de grupper du väljer.',

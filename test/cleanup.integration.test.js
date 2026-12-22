@@ -469,6 +469,7 @@ describe('tunnus-admin cleanup', () => {
     const result = JSON.parse(res.stdout);
     expect(result).toMatchObject({ payloads: 1, codes: 0, errors: [] });
     expect(Object.keys(result).sort()).toEqual([
+      'agentLogins',
       'auditDeleted',
       'auditIpsCleared',
       'autoActivated',
