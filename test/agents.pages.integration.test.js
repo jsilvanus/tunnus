@@ -485,7 +485,8 @@ describe('owner pages', () => {
     const forms = routesOf(t).filter(
       (r) => r.method === 'POST' && r.path.startsWith('/account/agents'),
     );
-    expect(forms.length).toBe(7);
+    // The two approval forms (phase 4) are checked too: origin, cross-site and CSRF come before them.
+    expect(forms.length).toBe(9);
     for (const { path } of forms) {
       const url = withId(path, target);
       const data = { csrf, name: 'Hacked', groups: [], confirm: 'yes' };
@@ -757,6 +758,9 @@ describe('translations for the agent pages', () => {
     'agents_err_invalid',
     'agents_err_confirm',
     'agents_err_admin_locked',
+    'agents_approve_caution',
+    'agents_approve_ago_under_minute',
+    'agents_approve_ago_minutes',
   ];
 
   it.each(LOCALES)('has every agent page text in %s, not the key', (locale) => {

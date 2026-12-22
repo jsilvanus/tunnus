@@ -5,11 +5,20 @@ import { dispatchSessionBackchannelLogouts } from '../oidc/backchannel.js';
 import { createUser, findUserByEmail, isAccountUsable, loadUser } from '../accounts.js';
 import { isReservedAgentEmail } from '../agentRules.js';
 import { clientAcceptsAgents, requestedResources } from '../oidc/agentAccess.js';
+import {
+  agentSignInProblem,
+  consumeApprovedAgentLogin,
+  deriveAgentCode,
+  clientLabelOf,
+  ensureAgentLogin,
+  formatAgentCode,
+  readAgentLogin,
+} from '../agentLogins.js';
 import { consume, getVerified, issueCode, verifyCode, verifyLink } from '../codes.js';
 import { displayNameFromEmail } from '../displayName.js';
 import { isValidEmail } from '../emailAddress.js';
 import { createSignupRule } from '../emailRules.js';
-import { pickLocale } from '../i18n.js';
+import { pickLocale, t } from '../i18n.js';
 import { needsEmailReverify, signinOptions, verifySignin } from '../passkeys.js';
 import {
   deleteLoginChallenge,
@@ -20,6 +29,9 @@ import {
 } from '../totp.js';
 import {
   codePage,
+  agentLoginCodePage,
+  agentLoginExpiredPage,
+  agentLoginMessagePage,
   agentRefusedPage,
   consentPage,
   continuePage,
@@ -65,6 +77,13 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
   const form = express.urlencoded({ extended: false });
   const anonLimiter = rateLimit({
     capacity: config.limits?.anonymousPerIpPerMinute ?? 30,
+    windowMs: 60_000,
+    retentionMs: (config.limits?.anonymousIpRetentionSeconds ?? 60) * 1000,
+    key: (req) => req.ip,
+  });
+  // Requests for an agent sign-in code, per IP (docs/agent-accounts-plan.md, phase 4).
+  const agentLimiter = rateLimit({
+    capacity: 20,
     windowMs: 60_000,
     retentionMs: (config.limits?.anonymousIpRetentionSeconds ?? 60) * 1000,
     key: (req) => req.ip,
@@ -116,6 +135,26 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     });
   }
 
+  /**
+   * The "Sign in as an agent" button is offered only when the feature is on and the interaction's
+   * client accepts agents (for this interaction's resources).
+   * @param {any} d the interaction's details
+   */
+  async function agentSignInAllowed(d) {
+    if (!config.agents?.enabled || !d?.params?.client_id) return false;
+    const client = await getProvider().Client.find(String(d.params.client_id));
+    return clientAcceptsAgents({
+      client,
+      resources: requestedResources({ params: d.params }),
+      agents: config.agents,
+    });
+  }
+
+  /** @param {any} d */
+  async function agentActionFor(d) {
+    return (await agentSignInAllowed(d)) ? `${base(d.uid)}/agent` : undefined;
+  }
+
   /** @param {any} req */
   const ctxOf = (req) => ({ config, locale: pickLocale(req, config.defaultLocale) });
   /** @param {string} uid */
@@ -138,8 +177,9 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
   const expired = (req, res) => res.status(400).send(linkInvalidPage(ctxOf(req)));
 
   /**
-   * The sign-in email page, for every place it is shown: the anonymous action, the passkey block
-   * (with its content security policy) when passkeys are on.
+   * The sign-in email page, for every place it is shown: the anonymous action, the agent sign-in
+   * button when the client accepts agents, and the passkey block (with its content security
+   * policy) when passkeys are on.
    * @param {any} req
    * @param {any} res
    * @param {any} d the interaction details
@@ -166,9 +206,14 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       };
       res.set('Content-Security-Policy', passkeyPageCsp(config, [optionsUrl]));
     }
-    res
-      .status(status)
-      .send(emailPage(ctxOf(req), `${base(d.uid)}/email`, error, { anonymousAction, passkey }));
+    const agentAction = await agentActionFor(d);
+    res.status(status).send(
+      emailPage(ctxOf(req), `${base(d.uid)}/email`, error, {
+        anonymousAction,
+        agentAction,
+        passkey,
+      }),
+    );
   }
 
   /**
@@ -289,6 +334,7 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       const anonymousAction = (await allowAnonymousFor(d.params.client_id))
         ? `${base(d.uid)}/anonymous`
         : undefined;
+      const agentAction = await agentActionFor(d);
       const forceLogin = String(d.params.prompt ?? '')
         .split(' ')
         .includes('login');
@@ -306,6 +352,7 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
               otherAction: `${base(d.uid)}/other`,
               logoutAction: `${base(d.uid)}/logout`,
               anonymousAction,
+              agentAction,
               name: user.display_name || user.email,
               email: user.email,
             }),
@@ -423,6 +470,77 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     if (!d) return expired(req, res);
     await clearBrowserSession(d);
     await sendEmailPage(req, res, d);
+  });
+
+  // Agent sign-in (docs/agent-accounts-plan.md, phase 4). The agent's browser asks for a code; the
+  // owner approves it in their own browser; this browser's next GET finishes the sign-in.
+  router.post('/interaction/:uid/agent', agentLimiter, form, async (req, res) => {
+    const d = await details(req, res);
+    if (!d) return expired(req, res);
+    if (!(await agentSignInAllowed(d))) return void res.status(403).send(errorPage(ctxOf(req)));
+    await ensureAgentLogin(pool, {
+      secret: config.keyEncryptionSecret,
+      uid: d.uid,
+      clientId: String(d.params.client_id),
+      resources: requestedResources({ params: d.params }),
+    });
+    res.redirect(303, `${base(d.uid)}/agent`);
+  });
+
+  router.get('/interaction/:uid/agent', async (req, res) => {
+    const ctx = ctxOf(req);
+    const d = await details(req, res);
+    if (!d) return expired(req, res);
+    const agentPath = `${base(d.uid)}/agent`;
+    if (!(await agentSignInAllowed(d))) {
+      return void res
+        .status(403)
+        .send(agentRefusedPage(ctx, { otherAction: `${base(d.uid)}/other` }));
+    }
+    const login = await readAgentLogin(pool, d.uid);
+    if (login?.state === 'pending') {
+      return void res.send(
+        agentLoginCodePage(ctx, {
+          code: formatAgentCode(deriveAgentCode(config.keyEncryptionSecret, login.request_id)),
+          approvalUrl: `${config.issuer}/account/agents/approve`,
+          clientName: clientLabelOf(
+            d.params.client_id,
+            await getProvider().Client.find(d.params.client_id),
+          ).name,
+          continueAction: agentPath,
+        }),
+      );
+    }
+    if (login?.state === 'approved') {
+      // The checks run right before the sign-in, and the request is used up either way, so a
+      // refresh stops once the answer is shown.
+      const problem = await agentSignInProblem(pool, {
+        agents: config.agents,
+        agentId: String(login.approved_agent_id),
+        client: await getProvider().Client.find(login.client_id),
+        resources: login.resources,
+      });
+      const agentId = await consumeApprovedAgentLogin(pool, d.uid);
+      if (!agentId) {
+        return void res.status(400).send(agentLoginExpiredPage(ctx, { newCodeAction: agentPath }));
+      }
+      if (problem === 'client_refused') {
+        return void res
+          .status(403)
+          .send(agentRefusedPage(ctx, { otherAction: `${base(d.uid)}/other` }));
+      }
+      if (problem) {
+        return void res.status(403).send(
+          agentLoginMessagePage(ctx, {
+            title: t(ctx.locale, 'agent_login_unusable_title'),
+            body: t(ctx.locale, 'agent_login_unusable_body'),
+            otherAction: `${base(d.uid)}/other`,
+          }),
+        );
+      }
+      return finishLogin(req, res, agentId, 'signin_agent');
+    }
+    return void res.status(400).send(agentLoginExpiredPage(ctx, { newCodeAction: agentPath }));
   });
 
   router.post('/interaction/:uid/anonymous', anonLimiter, form, async (req, res) => {

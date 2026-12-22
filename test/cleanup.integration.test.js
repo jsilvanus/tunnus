@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLEANUP_LOCK_KEY, BATCH_SIZE, runCleanup } from '../src/jobs/cleanup.js';
+import { runCleanupToCompletion } from './helpers/cleanup.js';
 import { REDIRECT, browser, startTunnus } from './helpers/harness.js';
 
 const DAY = 86_400_000;
@@ -42,7 +43,14 @@ const configWith = (limits = {}) => ({ ...t.config, limits: { ...t.config.limits
  * @returns {Promise<any>} a run result, or `{ skipped: true }`
  */
 const runAt = (now, overrides = {}) =>
-  runCleanup({ pool: t.pool, config: configWith(), mailer, logger: silent, now, ...overrides });
+  runCleanupToCompletion({
+    pool: t.pool,
+    config: configWith(),
+    mailer,
+    logger: silent,
+    now,
+    ...overrides,
+  });
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 
@@ -160,7 +168,13 @@ describe('expiry and audit tasks', () => {
       ...configWith(),
       retention: { ...t.config.retention, auditRetentionDays: 0, auditIpRetentionDays: 0 },
     };
-    const result = await runCleanup({ pool: t.pool, config, mailer, logger: silent, now: NOW });
+    const result = await runCleanupToCompletion({
+      pool: t.pool,
+      config,
+      mailer,
+      logger: silent,
+      now: NOW,
+    });
     expect(result).toMatchObject({ auditIpsCleared: 0, auditDeleted: 0 });
     const { rows } = await t.pool.query("SELECT ip FROM audit_events WHERE action = 'signin'");
     expect(rows.map((r) => r.ip)).toEqual(['192.0.2.9', null]);
@@ -308,7 +322,7 @@ describe('inactive users', () => {
   it('sends at most MAIL_DAILY_CAP warnings per run', async () => {
     for (const n of [1, 2, 3])
       await addUser({ email: `cap${n}@example.org`, createdAt: ago(800 + n) });
-    const result = await runCleanup({
+    const result = await runCleanupToCompletion({
       pool: t.pool,
       config: configWith({ mailPerDay: 2 }),
       mailer,
@@ -328,7 +342,13 @@ describe('inactive users', () => {
       ...configWith(),
       retention: { ...t.config.retention, inactiveUserDeleteDays: 0 },
     };
-    const result = await runCleanup({ pool: t.pool, config, mailer, logger: silent, now: NOW });
+    const result = await runCleanupToCompletion({
+      pool: t.pool,
+      config,
+      mailer,
+      logger: silent,
+      now: NOW,
+    });
     expect(result).toMatchObject({ warned: 0, deleted: 0 });
     expect(await exists([id])).toEqual([id]);
   });
@@ -341,7 +361,9 @@ describe('run control', () => {
     await holder.connect();
     try {
       await holder.query('SELECT pg_advisory_lock($1::bigint)', [CLEANUP_LOCK_KEY]);
-      expect(await runAt(NOW)).toEqual({ skipped: true });
+      expect(
+        await runCleanup({ pool: t.pool, config: configWith(), mailer, logger: silent, now: NOW }),
+      ).toEqual({ skipped: true });
       const { rows } = await t.pool.query('SELECT count(*)::int AS n FROM oidc_payloads');
       expect(rows[0].n).toBe(1);
       const audits = await t.pool.query(
@@ -363,7 +385,7 @@ describe('run control', () => {
           : t.pool.query(sql, params),
     };
     const result = /** @type {any} */ (
-      await runCleanup({
+      await runCleanupToCompletion({
         pool: /** @type {any} */ (broken),
         config: configWith(),
         mailer,
@@ -396,7 +418,7 @@ describe('run control', () => {
           ? Promise.reject(new Error('codes task broken'))
           : t.pool.query(sql, params),
     };
-    const result = await runCleanup({
+    const result = await runCleanupToCompletion({
       pool: /** @type {any} */ (broken),
       config: configWith(),
       mailer,
@@ -418,7 +440,7 @@ describe('run control', () => {
 
   it('marks a complete run successful for the metrics gauge', async () => {
     /** @type {number[]} */ const successes = [];
-    await runCleanup({
+    await runCleanupToCompletion({
       pool: t.pool,
       config: configWith(),
       mailer,
@@ -470,6 +492,7 @@ describe('tunnus-admin cleanup', () => {
     const result = JSON.parse(res.stdout);
     expect(result).toMatchObject({ payloads: 1, codes: 0, errors: [] });
     expect(Object.keys(result).sort()).toEqual([
+      'agentLogins',
       'auditDeleted',
       'auditIpsCleared',
       'autoActivated',
