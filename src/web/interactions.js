@@ -11,6 +11,7 @@ import {
 } from '../accounts.js';
 import { isReservedAgentEmail } from '../agentRules.js';
 import { clientAcceptsAgents, requestedResources } from '../oidc/agentAccess.js';
+import { continueAsAgentsFor, continueAsRefusal } from '../continueAs.js';
 import {
   agentSignInProblem,
   consumeApprovedAgentLogin,
@@ -35,6 +36,7 @@ import {
 } from '../totp.js';
 import {
   codePage,
+  continueAsConsentPage,
   agentLoginCodePage,
   agentLoginExpiredPage,
   agentLoginMessagePage,
@@ -105,6 +107,13 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     retentionMs: (config.limits?.anonymousIpRetentionSeconds ?? 60) * 1000,
     key: (req) => req.ip,
   });
+  // Choices of an agent to continue as, per IP (docs/agent-accounts-plan.md, phase 5).
+  const continueAsLimiter = rateLimit({
+    capacity: config.limits?.continueAsPerIpPerMinute ?? 20,
+    windowMs: 60_000,
+    retentionMs: (config.limits?.anonymousIpRetentionSeconds ?? 60) * 1000,
+    key: (req) => req.ip,
+  });
   // Own bucket for the passkey routes (docs/passkeys-plan.md).
   const passkeyLimiter = rateLimit({
     capacity: 60,
@@ -170,6 +179,71 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
   /** @param {any} d */
   async function agentActionFor(d) {
     return (await agentSignInAllowed(d)) ? `${base(d.uid)}/agent` : undefined;
+  }
+
+  /**
+   * The owner's session as the interaction began with it, when it still exists for the same
+   * account (the provider checks this for every interaction read). Its login time decides max_age.
+   * @param {any} d the interaction details
+   * @returns {Promise<{ accountId: string, loginTs: number | undefined } | undefined>}
+   */
+  async function ownerSessionOf(d) {
+    const uid = d?.session?.uid;
+    const accountId = d?.session?.accountId;
+    if (!uid || !accountId) return undefined;
+    const stored = await getProvider().Session.findByUid(String(uid));
+    if (!stored || stored.accountId !== accountId) return undefined;
+    return { accountId, loginTs: stored.loginTs };
+  }
+
+  /**
+   * The agents the owner may continue as at this interaction (docs/agent-accounts-plan.md, phase 5).
+   * @param {any} d the interaction details
+   */
+  async function continueAsAgentsOf(d) {
+    const owner = await ownerSessionOf(d);
+    if (!owner) return [];
+    const client = d.params?.client_id
+      ? await getProvider().Client.find(String(d.params.client_id))
+      : undefined;
+    return continueAsAgentsFor(pool, {
+      agents: config.agents,
+      client,
+      params: d.params,
+      ownerId: owner.accountId,
+      loginTs: owner.loginTs,
+    });
+  }
+
+  /**
+   * What a finished agent choice records, as finishLogin records an agent's own sign-in: the agent's
+   * last login, and the audit trail with the owner as the actor of the approval.
+   * @param {any} req
+   * @param {string} ownerId
+   * @param {string} agentId
+   * @param {string} clientId
+   */
+  async function recordAgentChoice(req, ownerId, agentId, clientId) {
+    await pool.query(
+      'UPDATE users SET last_login_at = now(), inactive_warned_at = NULL WHERE id = $1',
+      [agentId],
+    );
+    await audit(pool, {
+      actorUserId: ownerId,
+      action: 'user.agent_login_approved',
+      targetType: 'user',
+      targetId: agentId,
+      ip: req.ip ?? null,
+      details: { client_id: clientId, via: 'continue_as' },
+    });
+    await audit(pool, {
+      actorUserId: agentId,
+      action: 'signin_agent',
+      targetType: 'user',
+      targetId: agentId,
+      ip: req.ip ?? null,
+      details: { via: 'continue_as' },
+    });
   }
 
   /** @param {any} req */
@@ -365,13 +439,16 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
             .send(agentRefusedPage(ctx, { otherAction: `${base(d.uid)}/other` }));
         }
         if (user && isAccountUsable(user)) {
+          const asAgents = await continueAsAgentsOf(d);
           return void res.send(
             continuePage(ctx, {
               continueAction: `${base(d.uid)}/continue`,
               otherAction: `${base(d.uid)}/other`,
               logoutAction: `${base(d.uid)}/logout`,
               anonymousAction,
-              agentAction,
+              agentAction: asAgents.length ? undefined : agentAction,
+              asAgentAction: `${base(d.uid)}/as-agent`,
+              asAgents,
               name: user.display_name || user.email,
               email: user.email,
             }),
@@ -562,6 +639,67 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       return finishLogin(req, res, agentId, 'signin_agent');
     }
     return void res.status(400).send(agentLoginExpiredPage(ctx, { newCodeAction: agentPath }));
+  });
+
+  // Continue as one of the owner's agents (docs/agent-accounts-plan.md, phase 5). The owner's session
+  // is not touched: the choice is a separate result key, and the resume uses a throwaway session
+  // (src/oidc/provider.js). Every check runs again at the resume. A non-first-party client shows the
+  // consent step first; its Allow posts here again with confirm=1.
+  router.post('/interaction/:uid/as-agent', continueAsLimiter, form, async (req, res) => {
+    const ctx = ctxOf(req);
+    if (refusedAsCrossSite(req, new URL(config.issuer).origin)) {
+      return void res.status(403).send(errorPage(ctx));
+    }
+    const d = await details(req, res);
+    if (!d || d.prompt?.name !== 'login') return expired(req, res);
+    const owner = await ownerSessionOf(d);
+    const agentId = String(req.body?.agent ?? '');
+    const client = d.params?.client_id
+      ? await getProvider().Client.find(String(d.params.client_id))
+      : undefined;
+    // One answer for every refusal (another person's or an unknown agent, a paused agent, a client
+    // that refuses agents), so the form does not show which one it was.
+    const refusal = owner
+      ? await continueAsRefusal(pool, {
+          agents: config.agents,
+          client,
+          params: d.params,
+          ownerId: owner.accountId,
+          loginTs: owner.loginTs,
+          agentId,
+        })
+      : 'owner_session';
+    if (refusal || !owner) {
+      return void res.status(400).send(
+        agentLoginMessagePage(ctx, {
+          title: t(ctx.locale, 'agent_login_unusable_title'),
+          body: t(ctx.locale, 'continue_as_refused'),
+          otherAction: `${base(d.uid)}/other`,
+        }),
+      );
+    }
+    if (req.body?.confirm !== '1' && !client?.first_party) {
+      const agent = await loadUser(pool, agentId);
+      return void res.send(
+        continueAsConsentPage(ctx, {
+          confirmAction: `${base(d.uid)}/as-agent`,
+          cancelAction: `${base(d.uid)}/confirm/abort`,
+          agentId,
+          agentName: agent?.display_name ?? '',
+          clientName: clientLabelOf(String(d.params.client_id), client).name,
+          scopes: String(d.params.scope ?? '')
+            .split(' ')
+            .filter(Boolean),
+        }),
+      );
+    }
+    await recordAgentChoice(req, owner.accountId, agentId, String(d.params.client_id));
+    await getProvider().interactionFinished(
+      req,
+      res,
+      { agent: { accountId: agentId, consented: true }, consent: {} },
+      { mergeWithLastSubmission: false },
+    );
   });
 
   router.post('/interaction/:uid/anonymous', anonLimiter, form, async (req, res) => {

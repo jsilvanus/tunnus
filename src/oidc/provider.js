@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { createAdapterClass } from './adapter.js';
 import { createFindAccount, isAnonymousAccountId, loadUser } from '../accounts.js';
 import { clientAcceptsAgents, isHttpUrl, requestedResources } from './agentAccess.js';
+import { continueAsRefusal } from '../continueAs.js';
 import { errorFields, logger } from '../logger.js';
 import { accountIdOf, touchLastLogin } from './loginActivity.js';
 import { pickLocale } from '../i18n.js';
@@ -273,6 +274,18 @@ function filterAnonymousScopes(scope) {
 }
 
 /**
+ * Called before the provider creates an interaction (interactions.url). An agent continuation has
+ * already been chosen by the owner, and a prompt now would show the owner a page for the throwaway
+ * agent session. So such a request ends with access_denied instead, and never asks again.
+ * @param {any} ctx
+ */
+export function refuseNewInteraction(ctx) {
+  if (ctx?.oidc?.result?.agent) {
+    throw new oidcErrors.AccessDenied(undefined, 'the agent sign-in cannot be completed');
+  }
+}
+
+/**
  * Build the oidc-provider instance.
  * @param {{ config: import('../config.js').Config, pool: import('pg').Pool, clients: Record<string, any>[], jwks: { keys: any[] } }} deps
  */
@@ -293,7 +306,8 @@ export function createProvider({ config, pool, clients, jwks }) {
         !oidc.session?.accountId ||
         isAnonymousAccountId(oidc.session.accountId) ||
         oidc.result?.login ||
-        oidc.result?.anonymous
+        oidc.result?.anonymous ||
+        oidc.result?.agent
       )
         return interactionPolicy.Check.NO_NEED_TO_PROMPT;
       if (
@@ -402,7 +416,10 @@ export function createProvider({ config, pool, clients, jwks }) {
     rotateRefreshToken: false,
     interactions: {
       policy,
-      url: (_ctx, interaction) => `${config.basePath}/interaction/${interaction.uid}`,
+      url: (ctx, interaction) => {
+        refuseNewInteraction(ctx);
+        return `${config.basePath}/interaction/${interaction.uid}`;
+      },
     },
     renderError: async (ctx, out) => {
       ctx.set(
@@ -545,6 +562,34 @@ export function createProvider({ config, pool, clients, jwks }) {
         await grant.save();
         return grant;
       }
+      // The owner chose this agent in this browser (docs/agent-accounts-plan.md, phase 5). The grant
+      // is the agent's own, built the way the first-party branch builds one. The owner's grant is
+      // never loaded here: it belongs to the owner's session, which this request does not use.
+      const agentChoice = oidc.result?.agent;
+      if (
+        agentChoice?.consented === true &&
+        typeof agentChoice.accountId === 'string' &&
+        oidc.session?.accountId === agentChoice.accountId
+      ) {
+        const scope = oidc.params.scope ?? '';
+        const grant = new oidc.provider.Grant({
+          clientId: client.clientId,
+          accountId: agentChoice.accountId,
+        });
+        grant.addOIDCScope(scope);
+        for (const indicator of Object.keys(oidc.resourceServers ?? {})) {
+          grant.addResourceScope(indicator, scope);
+        }
+        // Only a first-party client gets every resource it lists. Any other client gets only the
+        // resources of this request, because the owner's consent covered only those.
+        if (client.first_party) {
+          for (const res of clientAllowedResourcesOf(client, clients)) {
+            grant.addResourceScope(res, scope);
+          }
+        }
+        await grant.save();
+        return grant;
+      }
       const grantId = oidc.result?.consent?.grantId || oidc.session.grantIdFor(client.clientId);
       if (grantId) {
         const grant = await oidc.provider.Grant.find(grantId);
@@ -623,6 +668,54 @@ export function createProvider({ config, pool, clients, jwks }) {
 
   if (config.trustProxy) provider.proxy = true;
 
+  /**
+   * The resume of an agent choice (docs/agent-accounts-plan.md, phase 5). The owner's session is not
+   * used: the agent gets a throwaway session for this one authorization, as anonymous sign-in does.
+   * Before that, the owner's choice is checked again from the database, because the resume may come
+   * later. A failed check replaces the interaction's result with access_denied, and the session
+   * returned has no account, so nothing can finish as the owner or as the agent.
+   * @param {any} interaction
+   * @returns {Promise<any>}
+   */
+  const agentResumeSession = async (interaction) => {
+    const session = /** @type {any} */ (new provider.Session());
+    session.destroyed = true;
+    const ownerUid = interaction.session?.uid;
+    const ownerAccountId = interaction.session?.accountId;
+    // The same uid on both paths, so resume reaches the access_denied result, not a mismatch.
+    if (typeof ownerUid === 'string' && ownerUid) session.uid = ownerUid;
+    const agentId = interaction.result.agent.accountId;
+    const stored =
+      typeof ownerUid === 'string' && ownerUid
+        ? await provider.Session.findByUid(ownerUid)
+        : undefined;
+    const client = interaction.params?.client_id
+      ? await provider.Client.find(String(interaction.params.client_id))
+      : undefined;
+    const refusal =
+      stored && typeof ownerAccountId === 'string' && stored.accountId === ownerAccountId
+        ? await continueAsRefusal(pool, {
+            agents: config.agents,
+            client,
+            params: interaction.params,
+            ownerId: stored.accountId,
+            loginTs: stored.loginTs,
+            agentId: String(agentId),
+          })
+        : 'owner_session';
+    if (refusal || interaction.result.agent.consented !== true) {
+      interaction.result = {
+        error: 'access_denied',
+        error_description: 'The agent sign-in cannot be completed',
+      };
+      await interaction.save(Math.max(1, interaction.exp - Math.floor(Date.now() / 1000)));
+      return session;
+    }
+    session.accountId = String(agentId);
+    session.loginTs = /** @type {any} */ (stored).loginTs;
+    return session;
+  };
+
   const origSessionGet = provider.Session.get.bind(provider.Session);
   provider.Session.get = async (ctx) => {
     const uid = ctx?.params?.uid ?? ctx?.oidc?.params?.uid;
@@ -642,6 +735,9 @@ export function createProvider({ config, pool, clients, jwks }) {
           /** @type {any} */ (session).destroyed = true;
           return session;
         }
+      }
+      if (typeof interaction?.result?.agent?.accountId === 'string') {
+        return agentResumeSession(interaction);
       }
     }
     return origSessionGet(ctx);

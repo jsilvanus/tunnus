@@ -101,6 +101,16 @@ After this the browser has an ordinary Tunnus session (`SESSION_TTL_DAYS`, slidi
 
 The second case needs care. In oidc-provider, finishing a login with a different account than the session's posts the end-session form, which would sign the owner out. Use the technique that anonymous sign-in already uses: a separate result key (`agent`) and a throwaway session for that one authorization. Offer the choice only when the request has `offline_access` or `mcp`, because other tokens are tied to a session that will not exist.
 
+How it works:
+
+- The choice posts to `/interaction/:uid/as-agent`. The result it stores is `{ agent: { accountId, consented: true }, consent: {} }`. A first-party client finishes at once. Any other client first shows a consent page that names the agent, not the owner's account.
+- The request must qualify: the owner's session is a usable person, the client accepts agents, `prompt` does not include `login`, and `response_type` is `code`. oidc-provider keeps `offline_access` only with `prompt=consent`, so a plain request that asks for it is not offered the choice. `mcp` needs no prompt. `id_token_hint`, `claims`, `authorization_details`, and a `max_age` that the owner's login is past are refused too, because each would make oidc-provider ask again.
+- The resume checks everything again, from the database: the owner's session and account, the agent's owner and state, the client, and the rule above. A failed check replaces the interaction's result with `access_denied`. The session the resume then uses has no account, so the owner's session is never a fallback.
+- A continuation never creates a new prompt. If one were about to be created, the request ends with `access_denied` instead (`refuseNewInteraction` in `src/oidc/provider.js`).
+- The choice leaves the owner's session as it is. The authorization request that shows the continue page already writes the client's entry into the owner's session `authorizations` (oidc-provider's own bookkeeping, the same for any sign-in), so that write is the baseline, not the choice.
+- Choices are limited per IP by `RATE_LIMIT_CONTINUE_AS_PER_IP_PER_MINUTE` (default 20). Every refusal gets the same answer, so a forged form cannot tell another person's agent from an unknown one.
+- The audit trail names the owner as the actor of `user.agent_login_approved` (with `via: continue_as`), and the agent's last login is updated. The owner's last login is not.
+
 Access tokens live 1 hour, as today, and refresh tokens 30 days. Each refresh works out the groups and the owner's status again.
 
 What "worked out again" does not cover: an application with its own session keeps the groups it read at sign-in until that session ends. This is already so for people. For agents, Tunnus sends a back-channel logout when the owner pauses the agent or removes a group.
@@ -167,8 +177,8 @@ Tests: the claim appears only after confirming; a taken address (person or agent
 
 ### Phase 5: connect as an agent from the owner's browser
 
-- First prove the throwaway session with a test: a non-first-party client that shows the consent screen, then code, token and refresh. Stop and ask for a review if the owner's session changes at all.
-- Then the choice on the "Continue as" page.
+- The proof test comes first: a non-first-party client with the choice, consent, code, token, refresh and userinfo. It checks that the tokens are the agent's and that the owner's session row and cookie stay the same from the continue page to the end. It also checks that the owner is still signed in at another client and on `/account`.
+- The choice on the "Continue as" page, with its consent step, the checks at the resume, and the refusals listed under "Sign-in 2".
 
 ### Phase 6: administration, documents, release
 
