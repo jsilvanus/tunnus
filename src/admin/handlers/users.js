@@ -6,6 +6,7 @@ import {
 } from '../../accounts.js';
 import { dispatchAllBackchannelLogouts } from '../../oidc/backchannel.js';
 import { endOwnerAgentSessions } from '../../agents.js';
+import { removeAllPasskeys } from '../../passkeys.js';
 import { isReservedAgentEmail } from '../../agentRules.js';
 import { buildOtpAuthUri, encryptTotpSecret, generateTotpSecret } from '../../totp.js';
 import { AdminError } from '../errors.js';
@@ -598,5 +599,18 @@ export const handlers = {
     );
     if (!rowCount) throw notFound('User not found');
     return { status: 204, audit: { targetType: 'user', targetId: userId } };
+  },
+
+  /**
+   * Remove all passkeys of a user (lost or stolen device). Works with PASSKEYS_ENABLED off.
+   * Does not end sessions; revokeUserSessions does that.
+   * @param {HandlerContext} ctx
+   * @returns {Promise<HandlerResult>}
+   */
+  async removeUserPasskeys(ctx) {
+    const targetUser = await resolveUser(ctx.pool, ctx.params.userId);
+    const userId = String(targetUser.id);
+    const removed = await removeAllPasskeys(ctx.pool, userId);
+    return { status: 204, audit: { targetType: 'user', targetId: userId, details: { removed } } };
   },
 };

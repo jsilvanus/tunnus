@@ -32,7 +32,9 @@ export function createPool(connectionString, schema, env = process.env) {
     connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 30000,
     statement_timeout: 30000,
-    ...(schema ? { options: `-c search_path=${schema}` } : {}),
+    // JIT off: the planner greatly overestimates the recursive group queries, so Postgres spends
+    // 0.3-0.6 s compiling (JIT) a query that runs in a few ms.
+    options: `-c jit=off${schema ? ` -c search_path=${schema}` : ''}`,
   });
   pool.on('error', (err) => {
     logger.error({ err: errorFields(err) }, 'database pool error on an idle client');

@@ -456,6 +456,21 @@ export async function removePasskey(pool, userId, id) {
 }
 
 /**
+ * Remove every passkey of a user and the user's pending passkey challenges, in one transaction.
+ * Challenges go first. Sign-in challenges with no user are left alone. Does not end sessions.
+ * @param {import('pg').Pool} pool
+ * @param {string} userId
+ * @returns {Promise<number>} the number of passkeys removed
+ */
+export async function removeAllPasskeys(pool, userId) {
+  return inTransaction(pool, async (client) => {
+    await client.query('DELETE FROM passkey_challenges WHERE user_id = $1', [userId]);
+    const { rowCount } = await client.query('DELETE FROM passkeys WHERE user_id = $1', [userId]);
+    return rowCount ?? 0;
+  });
+}
+
+/**
  * True when a passkey sign-in must also ask for one emailed code: the check is on and the
  * address was never confirmed, or was confirmed at least PASSKEY_EMAIL_REVERIFY_DAYS ago.
  * @param {{ last_email_verified_at?: string | Date | null }} user
