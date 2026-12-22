@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hasPrivilegedPart } from '../src/agentRules.js';
-import { cleanPurpose, isGiveable } from '../src/inviteRules.js';
+import { cleanName, cleanPurpose, isGiveable, NAME_MAX_CHARS } from '../src/inviteRules.js';
 import { logPath } from '../src/web/requestLog.js';
 import { loadConfig, loadInvitesConfig } from '../src/config.js';
 
@@ -143,5 +143,20 @@ describe('loadInvitesConfig', () => {
     });
     expect(config.invites.enabled).toBe(true);
     expect(config.invites.groups).toEqual(['leaders', 'staff-leads']);
+  });
+});
+
+describe('cleanName', () => {
+  it('trims, collapses spaces and turns control and bidi characters into spaces', () => {
+    expect(cleanName('  Anna\u0000\n  Virtanen ')).toBe('Anna Virtanen');
+    expect(cleanName('\u202eEvil\u2066name')).toBe('Evil name');
+  });
+  it('gives an empty string for what is not text, or only spaces', () => {
+    expect(cleanName(undefined)).toBe('');
+    expect(cleanName(42)).toBe('');
+    expect(cleanName(' \t ')).toBe('');
+  });
+  it('has a limit of 100 characters for the caller to check', () => {
+    expect(NAME_MAX_CHARS).toBe(100);
   });
 });

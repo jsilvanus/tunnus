@@ -23,7 +23,6 @@ export const USER_SELECT = `WITH RECURSIVE all_group_edges AS (
          JOIN all_group_edges age ON age.source_group_id = ug.group_id
      )
      SELECT u.id, u.email, u.display_name, u.title, u.phone_number, u.status, u.is_admin,
-     SELECT u.id, u.email, u.display_name, u.title, u.phone_number, u.status, u.is_admin,
        u.joined_by_invite, u.created_at, u.last_login_at, u.last_email_verified_at, u.totp_enabled_at,
        u.activates_at, u.disables_at, u.disabled_at, u.account_type,
        (SELECT jsonb_build_object('id', o.id, 'name', o.display_name)

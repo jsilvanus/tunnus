@@ -369,7 +369,9 @@ export async function revokeInvitation({ pool }, userId, id, options = {}) {
 }
 
 /**
- * Administrators see every invitation, newest first, paged by (created_at, id). Ended ones are
+ * Administrators see every invitation, newest first, paged by (created_at, id). The cursor carries
+ * milliseconds (the JavaScript Date of the row), so the comparison and the order use the same
+ * truncation: a row with sub-millisecond time must not be skipped by the next page. Ended ones are
  * listed until the cleanup job deletes them.
  * @param {import('pg').Pool} pool
  * @param {{ limit: number, after: { createdAt: string, id: string } | null }} page
@@ -377,9 +379,10 @@ export async function revokeInvitation({ pool }, userId, id, options = {}) {
 export async function listAllInvitations(pool, { limit, after }) {
   const { rows } = await pool.query(
     `${INVITATION_SELECT}
-      WHERE ($1::timestamptz IS NULL OR (i.created_at, i.id) < ($1::timestamptz, $2::uuid))
+      WHERE ($1::timestamptz IS NULL
+             OR (date_trunc('milliseconds', i.created_at), i.id) < ($1::timestamptz, $2::uuid))
       GROUP BY i.id
-      ORDER BY i.created_at DESC, i.id DESC
+      ORDER BY date_trunc('milliseconds', i.created_at) DESC, i.id DESC
       LIMIT $3`,
     [after?.createdAt ?? null, after?.id ?? null, limit],
   );

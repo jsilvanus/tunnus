@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { isAccountUsable } from '../accounts.js';
+import { mayAddUserEmail } from '../userEmail.js';
 import { t } from '../i18n.js';
 import { qrDataUrl } from '../qr.js';
 import {
@@ -9,16 +11,32 @@ import {
   listInvitations,
   mayInvite,
   revokeInvitation,
+  tokenHash,
 } from '../invitations.js';
+import {
+  approveJoin,
+  findOpenInvitation,
+  joinExisting,
+  listPendingJoinsFor,
+  membersOfInvitation,
+  rejectJoin,
+} from '../inviteJoin.js';
 import { errorPage } from './pages.js';
+import { sendAccountLogin } from './passkeys.js';
 import {
   invitationDetailPage,
   invitationNotFoundPage,
   invitationResultPage,
   invitationVerifyPage,
   invitationsPage,
+  inviteInvalidPage,
+  joinDonePage,
+  joinPage,
+  welcomePage,
 } from './invitePages.js';
 import { refusedAsCrossSite } from './security.js';
+import { parseCookies, unseal as unsealSecret } from './sealed.js';
+import { clearAccountCookie, COOKIE_INVITE_ACCEPT } from './accountSession.js';
 
 /**
  * The leader's invitation pages (docs/invitations-plan.md, phase 2): /account/invitations. Every
@@ -30,8 +48,17 @@ import { refusedAsCrossSite } from './security.js';
 const FORM_MS = 30 * 60 * 1000;
 
 /** Notice and error keys a redirect may carry. They are translated on the page, never echoed. */
-const NOTICE_KEYS = new Set(['invitations_notice_revoked', 'invitations_notice_repeat']);
-const ERROR_KEYS = new Set(['invitations_err_form']);
+const NOTICE_KEYS = new Set([
+  'invitations_notice_revoked',
+  'invitations_notice_repeat',
+  'invitations_notice_approved',
+  'invitations_notice_rejected',
+]);
+const ERROR_KEYS = new Set([
+  'invitations_err_form',
+  'invitations_err_join_forbidden',
+  'invitations_err_join_decided',
+]);
 
 /** @type {Record<string, string>} */
 const ERROR_KEY_BY_CODE = {
@@ -62,6 +89,7 @@ const ERROR_KEY_BY_CODE = {
 export function registerInvitationRoutes(router, deps) {
   const { config, pool, form, resolveAccount, ctxOf, csrfOk, seal, unseal, hasFreshProof } = deps;
   const base = config.basePath;
+  const origin = new URL(config.issuer).origin;
   const listPath = `${base}/account/invitations`;
   const store = { pool, config };
 
@@ -136,6 +164,7 @@ export function registerInvitationRoutes(router, deps) {
       formToken,
       groups: await listGiveableGroups(pool, acct.user.id, config),
       invitations: await listInvitations(store, acct.user.id),
+      pending: await listPendingJoinsFor(store, acct.user.id),
       values,
       maxUsesLimit: config.invites.maxUses,
       defaultDays: config.invites.defaultDays,
@@ -247,7 +276,20 @@ export function registerInvitationRoutes(router, deps) {
     if (!acct) return;
     try {
       const invitation = await getInvitation(store, acct.user.id, String(req.params.id));
-      res.send(invitationDetailPage(ctxOf(req), { basePath: base, csrf: acct.csrf, invitation }));
+      // Only the joins this leader may decide; the link's own joins are among them when they may.
+      const pending = (await listPendingJoinsFor(store, acct.user.id)).filter(
+        (j) => j.invitationId === String(invitation.id),
+      );
+      const members = await membersOfInvitation(store, acct.user.id, String(invitation.id));
+      res.send(
+        invitationDetailPage(ctxOf(req), {
+          basePath: base,
+          csrf: acct.csrf,
+          invitation,
+          pending,
+          members,
+        }),
+      );
     } catch (err) {
       if (err instanceof InviteError && err.status === 404) {
         return void res.status(404).send(invitationNotFoundPage(ctxOf(req), base));
@@ -275,4 +317,177 @@ export function registerInvitationRoutes(router, deps) {
       }
     },
   );
+
+  // Approving and rejecting a join by name (docs/invitations-plan.md, phase 3). The same checks as
+  // for making a link, and the decision is checked again in inviteJoin.js (mayGiveAll).
+  /**
+   * @param {any} req
+   * @param {any} res
+   * @param {'approve' | 'reject'} kind
+   */
+  async function decideJoinRoute(req, res, kind) {
+    const acct = await leaderPost(req, res);
+    if (!acct) return;
+    if (!hasFreshProof(req, acct) && !acct.freshEmail) {
+      return void res.send(
+        invitationVerifyPage(ctxOf(req), {
+          basePath: base,
+          csrf: acct.csrf,
+          hasEmail: acct.user.email !== null,
+          passkeysOn: config.passkeys?.enabled === true,
+          intro: 'invitations_verify_approve',
+        }),
+      );
+    }
+    try {
+      if (kind === 'approve') {
+        await approveJoin(store, acct.user.id, String(req.params.joinId), { ip: req.ip ?? null });
+      } else {
+        await rejectJoin(store, acct.user.id, String(req.params.joinId), { ip: req.ip ?? null });
+      }
+      const notice =
+        kind === 'approve' ? 'invitations_notice_approved' : 'invitations_notice_rejected';
+      res.redirect(303, `${listPath}?notice=${notice}`);
+    } catch (err) {
+      if (!(err instanceof InviteError)) throw err;
+      if (err.status === 404)
+        return void res.status(404).send(invitationNotFoundPage(ctxOf(req), base));
+      const key =
+        err.status === 403 ? 'invitations_err_join_forbidden' : 'invitations_err_join_decided';
+      res.redirect(303, `${listPath}?error=${key}`);
+    }
+  }
+
+  router.post(
+    '/account/invitations/joins/:joinId/approve',
+    form,
+    (/** @type {any} */ req, /** @type {any} */ res) => decideJoinRoute(req, res, 'approve'),
+  );
+  router.post(
+    '/account/invitations/joins/:joinId/reject',
+    form,
+    (/** @type {any} */ req, /** @type {any} */ res) => decideJoinRoute(req, res, 'reject'),
+  );
+
+  // Accepting a link with an account that already exists (docs/invitations-plan.md, phase 3). The
+  // offer is the sealed cookie /invite/:token/existing sets; it is cleared whatever the answer.
+
+  /** @param {any} req @returns {string | null} the link's token, from the offer cookie */
+  const offeredToken = (req) =>
+    unsealSecret(
+      config.keyEncryptionSecret,
+      'invite-accept',
+      parseCookies(String(req.headers.cookie ?? ''))[COOKIE_INVITE_ACCEPT],
+    )?.token ?? null;
+
+  /** @param {string | null | undefined} id */
+  const inviterName = async (id) => {
+    if (!id) return null;
+    const { rows } = await pool.query('SELECT display_name FROM users WHERE id = $1', [id]);
+    return rows[0]?.display_name ?? null;
+  };
+
+  /** @param {any} ctx */
+  const invitesOff = (ctx) => config.invites?.enabled !== true && invitationNotFoundPage(ctx, base);
+
+  router.get('/account/join', async (/** @type {any} */ req, /** @type {any} */ res) => {
+    const ctx = ctxOf(req);
+    const off = invitesOff(ctx);
+    if (off) return void res.status(404).send(off);
+    const acct = await resolveAccount(req, res);
+    if (!acct) return void sendAccountLogin(res, config, ctx);
+    // Every answer below except the join page ends the offer, so the cookie is cleared there.
+    // Otherwise a finished offer keeps sending /account to this page for 15 minutes.
+    const token = offeredToken(req);
+    if (!token) {
+      clearAccountCookie(config, res, COOKIE_INVITE_ACCEPT);
+      return void res.redirect(303, `${base}/account`);
+    }
+    if (acct.user.pending_approval) {
+      clearAccountCookie(config, res, COOKIE_INVITE_ACCEPT);
+      return void res.redirect(303, `${base}/account/welcome`);
+    }
+    if (!isAccountUsable(acct.user)) {
+      clearAccountCookie(config, res, COOKIE_INVITE_ACCEPT);
+      return void res.status(404).send(inviteInvalidPage(ctx));
+    }
+    const { rows: prior } = await pool.query(
+      `SELECT j.state FROM invitations i
+         JOIN invitation_joins j ON j.invitation_id = i.id
+        WHERE i.token_hash = $1 AND j.user_id = $2`,
+      [tokenHash(config, token), acct.user.id],
+    );
+    if (prior[0]) {
+      clearAccountCookie(config, res, COOKIE_INVITE_ACCEPT);
+      return void res.send(joinDonePage(ctx, { basePath: base, state: 'already' }));
+    }
+    const inv = await findOpenInvitation(pool, config, token);
+    if (!inv) {
+      clearAccountCookie(config, res, COOKIE_INVITE_ACCEPT);
+      return void res.status(404).send(inviteInvalidPage(ctx));
+    }
+    res.send(
+      joinPage(ctx, {
+        basePath: base,
+        csrf: acct.csrf,
+        inviter: await inviterName(inv.inviterId),
+        purpose: inv.purpose,
+        groups: inv.groups.map((g) => ({ name: g.name, description: g.description || g.name })),
+        maxUses: inv.maxUses,
+      }),
+    );
+  });
+
+  router.post('/account/join', form, async (/** @type {any} */ req, /** @type {any} */ res) => {
+    const ctx = ctxOf(req);
+    const off = invitesOff(ctx);
+    if (off) return void res.status(404).send(off);
+    const acct = await resolveAccount(req, res);
+    if (!acct) return void res.redirect(303, `${base}/account`);
+    if (refusedAsCrossSite(req, origin)) return void res.status(403).send(errorPage(ctx));
+    if (!csrfOk(acct.sid, req.body?.csrf)) return void res.status(403).send(errorPage(ctx));
+    const token = offeredToken(req);
+    clearAccountCookie(config, res, COOKIE_INVITE_ACCEPT);
+    if (!token || acct.user.pending_approval) return void res.redirect(303, `${base}/account`);
+    const result = await joinExisting({ pool, config }, acct.user.id, token, {
+      ip: req.ip ?? null,
+    });
+    if (!result.ok) return void res.status(404).send(inviteInvalidPage(ctx));
+    res.send(
+      joinDonePage(ctx, { basePath: base, state: result.already ? 'already' : result.state }),
+    );
+  });
+
+  router.post(
+    '/account/join/decline',
+    form,
+    async (/** @type {any} */ req, /** @type {any} */ res) => {
+      const ctx = ctxOf(req);
+      const acct = await resolveAccount(req, res);
+      if (!acct) return void res.redirect(303, `${base}/account`);
+      if (refusedAsCrossSite(req, origin)) return void res.status(403).send(errorPage(ctx));
+      if (!csrfOk(acct.sid, req.body?.csrf)) return void res.status(403).send(errorPage(ctx));
+      clearAccountCookie(config, res, COOKIE_INVITE_ACCEPT);
+      res.redirect(303, `${base}/account`);
+    },
+  );
+
+  // The welcome page of a new account. A person waiting for approval may open only this page and
+  // the account page (see the guard in account.js).
+  router.get('/account/welcome', async (/** @type {any} */ req, /** @type {any} */ res) => {
+    const acct = await resolveAccount(req, res);
+    if (!acct || !acct.user.joined_by_invite) return void res.redirect(303, `${base}/account`);
+    const { rows } = await pool.query(
+      'SELECT inviter.display_name FROM users me LEFT JOIN users inviter ON inviter.id = me.invited_by WHERE me.id = $1',
+      [acct.user.id],
+    );
+    res.send(
+      welcomePage(ctxOf(req), {
+        basePath: base,
+        pending: Boolean(acct.user.pending_approval),
+        inviter: rows[0]?.display_name ?? null,
+        canAddEmail: mayAddUserEmail(acct.user, false),
+      }),
+    );
+  });
 }

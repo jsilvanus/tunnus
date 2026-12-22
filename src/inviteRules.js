@@ -34,3 +34,17 @@ const UNSAFE_TEXT = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
 export function cleanPurpose(raw) {
   return typeof raw === 'string' ? raw.replace(UNSAFE_TEXT, '').trim() : '';
 }
+
+/** Longest name of a person who joins by invitation, in code points. */
+export const NAME_MAX_CHARS = 100;
+
+/**
+ * The name a person types on the invitation page, as it is stored: control and bidi characters
+ * become spaces, runs of spaces are one, and the ends are trimmed. The caller checks the length
+ * (1 to NAME_MAX_CHARS code points).
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function cleanName(raw) {
+  return typeof raw === 'string' ? raw.replace(UNSAFE_TEXT, ' ').replace(/\s+/gu, ' ').trim() : '';
+}

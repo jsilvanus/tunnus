@@ -119,7 +119,7 @@ export async function loadUser(pool, id) {
      SELECT u.id, u.email, u.display_name, u.title, u.phone_number,
             u.profile_photo_id, u.profile_photo_mime, u.profile_photo_updated_at, u.status,
             u.activates_at, u.disables_at, u.disabled_at, u.account_type, u.owner_user_id,
-            u.joined_by_invite,
+            u.joined_by_invite, u.pending_approval,
             o.id AS owner_id, o.display_name AS owner_name, o.status AS owner_status,
             o.activates_at AS owner_activates_at, o.disables_at AS owner_disables_at,
             COALESCE(array_agg(DISTINCT g.name ORDER BY g.name) FILTER (WHERE g.name IS NOT NULL), '{}') AS groups

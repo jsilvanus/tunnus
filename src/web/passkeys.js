@@ -3,6 +3,8 @@ import { isAccountUsable, loadUser } from '../accounts.js';
 import { audit } from '../audit.js';
 import { issueCode } from '../codes.js';
 import { accountLoginPage, accountCodePage, errorPage, passkeysPage } from './pages.js';
+import { isFresh, markFresh, startAccountSession } from './accountSession.js';
+import { parseCookies, seal, unseal } from './sealed.js';
 import {
   MAX_PASSKEYS,
   listPasskeys,
@@ -24,11 +26,8 @@ import { passkeyPageCsp, refusedAsCrossSite } from './security.js';
  * 404 (or the account page) while PASSKEYS_ENABLED is off.
  */
 
-/** The browser's proof of a fresh email code or passkey, for changes to passkeys. */
-export const COOKIE_FRESH = 'tunnus_acct_fresh';
 /** The sealed id of a passkey sign-in on the account login page, used once. */
 export const COOKIE_PASSKEY = 'tunnus_acct_pk';
-const FRESH_MS = 10 * 60 * 1000;
 const PASSKEY_LOGIN_MS = 5 * 60 * 1000;
 /** Notice and error keys a redirect may carry. They are translated on the page, never echoed. */
 const NOTICE_KEYS = new Set([
@@ -42,34 +41,6 @@ const ERROR_KEYS = new Set([
   'passkey_exists',
   'passkey_failed',
 ]);
-
-/**
- * Mark the browser fresh for ten minutes. Only the caller decides when this applies (an emailed
- * code, or a passkey); TOTP never does.
- * @param {{ config: import('../config.js').Config, setCookie: Function, seal: (purpose: string, value: unknown) => string }} deps
- * @param {any} res
- * @param {string} userId
- */
-export function markFresh(deps, res, userId) {
-  deps.setCookie(
-    res,
-    COOKIE_FRESH,
-    deps.seal('account-fresh', { userId, exp: Date.now() + FRESH_MS }),
-    FRESH_MS / 1000,
-  );
-}
-
-/**
- * True when this browser carries a fresh proof for this very person. Another browser's proof, or
- * the shared last_email_verified_at, does not count.
- * @param {{ unseal: (purpose: string, raw: string | undefined) => any }} deps
- * @param {Record<string, string>} cookies
- * @param {string} userId
- */
-export function isFresh(deps, cookies, userId) {
-  const proof = deps.unseal('account-fresh', cookies[COOKIE_FRESH]);
-  return Boolean(proof && proof.userId === userId);
-}
 
 /**
  * The account login page with the passkey block, and its content security policy.
@@ -106,12 +77,8 @@ export function sendAccountLogin(res, config, ctx, { status = 200, error, passke
  *   ctxOf: (req: any) => { config: any, locale: any },
  *   setCookie: (res: any, name: string, value: string, maxAgeSec: number) => void,
  *   clearCookie: (res: any, name: string) => void,
- *   seal: (purpose: string, value: unknown) => string,
- *   unseal: (purpose: string, raw: string | undefined) => any,
- *   parseCookies: (header: string) => Record<string, string>,
  *   csrfOk: (sid: string, sent: unknown) => boolean,
- *   names: { session: string, challenge: string },
- *   sessionMs: number,
+ *   names: { challenge: string },
  *   challengeMs: number,
  * }} PasskeyRouteDeps
  */
@@ -123,19 +90,12 @@ export function sendAccountLogin(res, config, ctx, { status = 200, error, passke
  * @param {PasskeyRouteDeps} deps
  */
 export function registerPasskeyRoutes(router, deps) {
-  const {
-    config,
-    pool,
-    mailer,
-    form,
-    resolveAccount,
-    ctxOf,
-    setCookie,
-    clearCookie,
-    seal,
-    unseal,
-  } = deps;
+  const { config, pool, mailer, form, resolveAccount, ctxOf, setCookie, clearCookie } = deps;
   const on = () => config.passkeys?.enabled === true;
+  /** @param {string} purpose @param {unknown} value */
+  const sealFor = (purpose, value) => seal(config.keyEncryptionSecret, purpose, value);
+  /** @param {string} purpose @param {string | undefined} raw */
+  const unsealFor = (purpose, raw) => unseal(config.keyEncryptionSecret, purpose, raw);
   const origin = new URL(config.issuer).origin;
   const page = `${config.basePath}/account/passkeys`;
   const limiter = rateLimit({
@@ -170,10 +130,7 @@ export function registerPasskeyRoutes(router, deps) {
     if (refusedAsCrossSite(req, origin)) return refuse('forbidden');
     const sent = json ? req.get('X-CSRF-Token') : req.body?.csrf;
     if (!deps.csrfOk(acct.sid, sent)) return refuse('csrf');
-    if (
-      fresh &&
-      !isFresh({ unseal }, deps.parseCookies(String(req.headers.cookie ?? '')), acct.user.id)
-    ) {
+    if (fresh && !isFresh(config, parseCookies(String(req.headers.cookie ?? '')), acct.user.id)) {
       if (json) return refuse('verify_first');
       res.redirect(303, page);
       return null;
@@ -209,7 +166,7 @@ export function registerPasskeyRoutes(router, deps) {
     setCookie(
       res,
       COOKIE_PASSKEY,
-      seal('account-passkey', { id, exp: Date.now() + PASSKEY_LOGIN_MS }),
+      sealFor('account-passkey', { id, exp: Date.now() + PASSKEY_LOGIN_MS }),
       PASSKEY_LOGIN_MS / 1000,
     );
     res.json(options);
@@ -218,8 +175,8 @@ export function registerPasskeyRoutes(router, deps) {
   router.post('/account/login/passkey', enabledOnly, limiter, form, async (req, res) => {
     const ctx = ctxOf(req);
     if (refusedAsCrossSite(req, origin)) return void res.status(403).send(errorPage(ctx));
-    const cookies = deps.parseCookies(String(req.headers.cookie ?? ''));
-    const pending = unseal('account-passkey', cookies[COOKIE_PASSKEY]);
+    const cookies = parseCookies(String(req.headers.cookie ?? ''));
+    const pending = unsealFor('account-passkey', cookies[COOKIE_PASSKEY]);
     clearCookie(res, COOKIE_PASSKEY);
     /** @param {string} reason */
     const failed = async (reason) => {
@@ -271,7 +228,11 @@ export function registerPasskeyRoutes(router, deps) {
       setCookie(
         res,
         deps.names.challenge,
-        seal('account-challenge', { uid, email: user.email, exp: Date.now() + deps.challengeMs }),
+        sealFor('account-challenge', {
+          uid,
+          email: user.email,
+          exp: Date.now() + deps.challengeMs,
+        }),
         deps.challengeMs / 1000,
       );
       return void res.send(
@@ -282,15 +243,8 @@ export function registerPasskeyRoutes(router, deps) {
       );
     }
 
-    const sid = randomBytes(16).toString('base64url');
-    setCookie(
-      res,
-      deps.names.session,
-      seal('account-session', { userId: user.id, sid, exp: Date.now() + deps.sessionMs }),
-      deps.sessionMs / 1000,
-    );
+    startAccountSession(config, res, user.id);
     clearCookie(res, deps.names.challenge);
-    markFresh({ config, setCookie, seal }, res, user.id);
     await audit(pool, {
       actorUserId: user.id,
       action: 'account_login_passkey',
@@ -330,11 +284,7 @@ export function registerPasskeyRoutes(router, deps) {
         passkeys,
         rpId,
         hasEmail: acct.user.email !== null,
-        fresh: isFresh(
-          { unseal },
-          deps.parseCookies(String(req.headers.cookie ?? '')),
-          acct.user.id,
-        ),
+        fresh: isFresh(config, parseCookies(String(req.headers.cookie ?? '')), acct.user.id),
         usable: isAccountUsable(acct.user),
         atLimit: passkeys.length >= MAX_PASSKEYS,
         hasPasskeyForRp: current.length > 0,
@@ -473,7 +423,7 @@ export function registerPasskeyRoutes(router, deps) {
       await audited(req, 'passkey_failed', { reason: result.reason });
       return void res.redirect(303, `${page}?error=passkey_failed`);
     }
-    markFresh({ config, setCookie, seal }, res, acct.user.id);
+    markFresh(config, res, acct.user.id);
     res.redirect(303, page);
   });
 }

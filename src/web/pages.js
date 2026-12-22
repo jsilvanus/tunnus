@@ -1265,7 +1265,8 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  *   } | null,
  *   agents?: { items: Array<{ name: string, state: string, disables_at: string | null }>, mayCreate: boolean } | null,
  *   passkeys?: { count: number },
- *   invitations?: object,
+ *   invitations?: { pendingCount: number },
+ *   pendingApproval?: boolean,
  *   adminUsers?: {
  *     users: DirectoryUser[],
  *     selectedUser: DirectoryUser | null,
@@ -1762,10 +1763,15 @@ ${removeProfilePhoto}
     lifecycleRows += `<tr><th>${esc(t(locale, 'account_disables_at'))}</th><td>${esc(new Date(p.disablesAt).toLocaleString(locale))}</td></tr>`;
   }
 
-  const inactiveNotice =
-    p.isActive === false
-      ? `<div style="background:#fff3cd;color:#856404;border:1px solid #ffeeba;padding:.8rem 1rem;border-radius:.4rem;margin:1rem 0">${esc(t(locale, 'account_inactive_notice'))}</div>`
+  // A person waiting for approval reads that instead of the disabled text (docs/invitations-plan.md).
+  const noticeKey = p.pendingApproval
+    ? 'account_pending_notice'
+    : p.isActive === false
+      ? 'account_inactive_notice'
       : '';
+  const inactiveNotice = noticeKey
+    ? `<div style="background:#fff3cd;color:#856404;border:1px solid #ffeeba;padding:.8rem 1rem;border-radius:.4rem;margin:1rem 0">${esc(t(locale, noticeKey))}</div>`
+    : '';
 
   return layout(
     ctx,
@@ -1791,6 +1797,7 @@ ${
     ? `<div class="agent-box">
 <h3>${esc(t(locale, 'account_invitations_title'))}</h3>
 <p class="agent-muted" style="margin-top:0">${esc(t(locale, 'account_invitations_help'))}</p>
+${p.invitations.pendingCount ? `<p>${esc(t(locale, 'account_invitations_waiting', { count: String(p.invitations.pendingCount) }))}</p>` : ''}
 <p><a href="${esc(p.basePath)}/account/invitations">${esc(t(locale, 'account_invitations_manage'))}</a></p>
 </div>`
     : ''

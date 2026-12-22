@@ -7,6 +7,7 @@ import { deleteExpiredAgentEmailRequests } from '../agentEmail.js';
 import { logger as appLogger } from '../logger.js';
 import { deleteExpiredUserEmailRequests } from '../userEmail.js';
 import { ENDED_KEEP_DAYS } from '../invitations.js';
+import { deleteStalePending } from '../inviteJoin.js';
 
 /**
  * Cleanup tasks and the runner that executes them in order. Every time comparison uses the
@@ -129,7 +130,8 @@ export function deleteExpiredAgentLogins(pool, now) {
 /**
  * Delete invitations that ended more than ENDED_KEEP_DAYS ago: revoked, used up or expired. For a
  * revoked one the end is its revocation (or its expiry, if that came first); otherwise it is the
- * expiry. Their invitation_groups rows go with them.
+ * expiry. Their invitation_groups rows go with them. An invitation that still has a pending join
+ * stays, so a leader can still decide it (docs/invitations-plan.md).
  * @param {import('pg').Pool} pool
  * @param {Date} now
  * @returns {Promise<number>}
@@ -138,9 +140,11 @@ export function deleteEndedInvitations(pool, now) {
   return inBatches(
     pool,
     `DELETE FROM invitations WHERE ctid IN (
-       SELECT ctid FROM invitations
-        WHERE (CASE WHEN revoked_at IS NOT NULL THEN LEAST(revoked_at, expires_at)
-                    ELSE expires_at END) < $1
+       SELECT i.ctid FROM invitations i
+        WHERE (CASE WHEN i.revoked_at IS NOT NULL THEN LEAST(i.revoked_at, i.expires_at)
+                    ELSE i.expires_at END) < $1
+          AND NOT EXISTS (SELECT 1 FROM invitation_joins j
+                           WHERE j.invitation_id = i.id AND j.state = 'pending')
         LIMIT $2)`,
     [daysBefore(now, ENDED_KEEP_DAYS)],
   );
@@ -373,6 +377,7 @@ export async function autoActivateScheduledUsers({ pool, logger, now }) {
     `SELECT id FROM users
       WHERE status = 'disabled'
         AND NOT admin_locked
+        AND NOT pending_approval
         AND activates_at IS NOT NULL
         AND activates_at <= $1
         AND (disables_at IS NULL OR disables_at > $1)
@@ -388,7 +393,7 @@ export async function autoActivateScheduledUsers({ pool, logger, now }) {
         `UPDATE users
             SET status = 'active',
                 disabled_at = NULL
-          WHERE id = $1 AND status = 'disabled' AND NOT admin_locked`,
+          WHERE id = $1 AND status = 'disabled' AND NOT admin_locked AND NOT pending_approval`,
         [row.id],
       );
       if (rowCount) await enqueueSubjectEvent(client, 'user.enabled', row.id, 'scheduled', now);
@@ -530,6 +535,11 @@ export async function runCleanup({
     );
     const userEmailRequests = await task('user_email_requests', 0, () =>
       deleteExpiredUserEmailRequests(pool, now),
+    );
+    // Before the invitations: a join that expires here no longer keeps its invitation.
+    // Its deletions are audited one by one; the result keeps its shape (the CLI prints it).
+    await task('stale_pending', { accounts: 0, joins: 0 }, () =>
+      deleteStalePending(pool, now, config),
     );
     const invitations = await task('invitations', 0, () => deleteEndedInvitations(pool, now));
     const auditIpsCleared = await task('audit_ips', 0, () =>

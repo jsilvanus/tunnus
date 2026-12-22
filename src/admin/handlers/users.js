@@ -506,6 +506,9 @@ export const handlers = {
                   activates_at = CASE WHEN $10::boolean THEN $11 ELSE activates_at END,
                   disables_at = CASE WHEN $12::boolean THEN $13 ELSE disables_at END,
                   disabled_at = CASE WHEN $4 = 'disabled' THEN now() WHEN $4 = 'active' THEN NULL ELSE disabled_at END,
+                  -- Enabling a person who waits for approval (docs/invitations-plan.md) also clears the
+                  -- wait: the database allows the flag only while the account is disabled.
+                  pending_approval = CASE WHEN $4 = 'active' THEN false ELSE pending_approval END,
                   admin_locked = CASE
                     WHEN account_type <> 'agent' THEN false
                     WHEN $4 = 'disabled' THEN true

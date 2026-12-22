@@ -793,7 +793,7 @@ describe("the leader's pages", () => {
     const token = /\/invite\/([A-Za-z0-9_-]{43})/.exec(made.body)?.[1];
     expect(token, 'the link is on the result page').toBeTruthy();
     expect(made.body).toContain('data:image/svg+xml');
-    expect(made.body).toContain('It is shown only now');
+    expect(made.body).toContain('The link is shown only now');
     expect(made.body).toContain('Rota for the autumn');
 
     const after = await rowsOf('SELECT count(*)::int AS n FROM invitations WHERE inviter_id = $1', [
