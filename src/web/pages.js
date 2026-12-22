@@ -532,6 +532,328 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
  */
 
 /**
+ * Agent accounts (docs/agent-accounts-plan.md, phase 3). Plain forms, no script.
+ */
+const AGENT_STYLE = `<style>
+body{max-width:48rem}
+.agent-check{display:flex;align-items:center;gap:.5rem;margin:.4rem 0;font-weight:normal}
+.agent-check input[type=checkbox]{width:auto;margin:0;flex:none}
+.agent-box{border:1px solid #ccc;border-radius:.4rem;padding:1rem;margin-top:1.5rem}
+.agent-box h3,.agent-box h4{margin-top:0}
+.agent-group-box{border:1px solid #cbd5e1;border-radius:.35rem;padding:.5rem .9rem;margin:.4rem 0 1rem}
+.agent-group-box legend{padding:0 .3rem}
+.agent-state{display:inline-block;padding:.15rem .4rem;border-radius:.25rem;font-size:.8rem;font-weight:600;background:#f1f5f9;color:#334155}
+.agent-state-active{background:#d4edda;color:#155724}
+.agent-state-paused{background:#fff3cd;color:#856404}
+.agent-state-expired,.agent-state-admin_disabled{background:#f8d7da;color:#842029}
+.agent-muted{color:#64748b;font-size:.9rem}
+.agent-rows{list-style:none;padding:0;margin:.4rem 0}
+.agent-row{margin:.7rem 0}
+.agent-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.agent-row-name{display:block}
+.agent-row-meta{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:.25rem}
+.agent-danger{background:#b00020}
+</style>`;
+
+/** @param {Ctx} ctx @param {string} state */
+function agentStateLabel(ctx, state) {
+  return t(ctx.locale, `agents_state_${state}`);
+}
+
+/** @param {Ctx} ctx @param {string} state */
+function agentStateBadge(ctx, state) {
+  return `<span class="agent-state agent-state-${esc(state)}">${esc(agentStateLabel(ctx, state))}</span>`;
+}
+
+/** @param {Ctx} ctx @param {unknown} date */
+function agentDate(ctx, date) {
+  if (!date) return '—';
+  return new Date(/** @type {string} */ (date)).toLocaleDateString(ctx.locale, {
+    day: 'numeric',
+    month: 'numeric',
+    year: 'numeric',
+  });
+}
+
+/** @param {string} message */
+const agentNotice = (message) =>
+  `<p style="color:#0f5132;background:#d1e7dd;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(message)}</p>`;
+
+/** @param {string} message */
+const agentError = (message) =>
+  `<p style="color:#842029;background:#f8d7da;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(message)}</p>`;
+
+/**
+ * The "Agents" section of the account page. Shown only when agents are enabled and the person may
+ * own agents, or already has some.
+ * @param {Ctx} ctx
+ * @param {{ basePath: string, csrf: string, items: Array<{ name: string, state: string, disables_at: string | null }>, mayCreate: boolean }} p
+ */
+export function accountAgentsSection(ctx, p) {
+  const { locale } = ctx;
+  const rows = p.items.length
+    ? `<ul class="agent-rows">${p.items
+        .map(
+          (a) =>
+            `<li class="agent-row"><strong class="agent-row-name">${esc(a.name)}</strong><span class="agent-row-meta">${agentStateBadge(ctx, a.state)}<span class="agent-muted">${esc(t(locale, 'agents_expires'))} ${esc(agentDate(ctx, a.disables_at))}</span></span></li>`,
+        )
+        .join('')}</ul>`
+    : `<p class="agent-muted">${esc(t(locale, 'account_agents_none'))}</p>`;
+  return `${AGENT_STYLE}<div class="agent-box">
+<h3>${esc(t(locale, 'account_agents_title'))}</h3>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'account_agents_help'))}</p>
+${rows}
+<p><a href="${esc(p.basePath)}/account/agents">${esc(t(locale, 'account_agents_manage'))}</a></p>
+</div>`;
+}
+
+/**
+ * Plain verify-first block: agent changes need a fresh email code. Posts to the existing verify form.
+ * @param {Ctx} ctx
+ * @param {{ basePath: string, csrf: string }} p
+ */
+function agentVerifyBlock(ctx, p) {
+  return `<p>${esc(t(ctx.locale, 'agents_verify_first'))}</p>
+<form method="post" action="${esc(p.basePath)}/account/verify">
+<input type="hidden" name="csrf" value="${esc(p.csrf)}">
+<button>${esc(t(ctx.locale, 'send_email_code'))}</button></form>`;
+}
+
+/**
+ * Checkboxes for the groups an agent may get. Values are group ids; names are shown.
+ * @param {Ctx} ctx
+ * @param {Array<{ id: number, name: string }>} assignable
+ * @param {string[]} ticked names in effect
+ */
+function agentGroupCheckboxes(ctx, assignable, ticked) {
+  return assignable
+    .map(
+      (g) =>
+        `<label class="agent-check"><input type="checkbox" name="groups" value="${esc(g.id)}"${ticked.includes(g.name) ? ' checked' : ''}><span>${esc(g.name)}</span></label>`,
+    )
+    .join('\n');
+}
+
+/**
+ * The list of the owner's agents, with the create form (or why there is none).
+ * @param {Ctx} ctx
+ * @param {{
+ *   basePath: string,
+ *   csrf: string,
+ *   agents: Array<{ id: string, name: string, state: string, disables_at: string | null, groups: string[] }>,
+ *   assignable: Array<{ id: number, name: string }>,
+ *   mayCreate: boolean,
+ *   limitReached: boolean,
+ *   maxPerOwner: number,
+ *   freshEmail: boolean,
+ *   notice?: string,
+ *   error?: string,
+ * }} p
+ */
+export function agentsListPage(ctx, p) {
+  const { locale } = ctx;
+  const base = esc(p.basePath);
+  const rows = p.agents.length
+    ? `<div style="overflow-x:auto"><table style="font-size:.95rem">
+<thead><tr><th>${esc(t(locale, 'agents_name'))}</th><th>${esc(t(locale, 'agents_col_state'))}</th><th>${esc(t(locale, 'agents_expires'))}</th><th>${esc(t(locale, 'agents_col_groups'))}</th><th></th></tr></thead>
+<tbody>${p.agents
+        .map(
+          (a) => `<tr>
+<td><strong>${esc(a.name)}</strong></td>
+<td>${agentStateBadge(ctx, a.state)}</td>
+<td>${esc(agentDate(ctx, a.disables_at))}</td>
+<td>${a.groups.length ? a.groups.map((g) => esc(g)).join(', ') : '<span class="agent-muted">—</span>'}</td>
+<td style="text-align:right"><a href="${base}/account/agents/${esc(a.id)}">${esc(t(locale, 'agents_open'))}</a></td>
+</tr>`,
+        )
+        .join('')}</tbody></table></div>`
+    : `<p class="agent-muted">${esc(t(locale, 'account_agents_none'))}</p>`;
+
+  let createBox;
+  if (!p.mayCreate) {
+    createBox = `<p>${esc(t(locale, 'agents_cannot_create'))}</p>`;
+  } else if (p.limitReached) {
+    createBox = `<p>${esc(t(locale, 'agents_limit_reached', { count: String(p.maxPerOwner) }))}</p>`;
+  } else if (!p.freshEmail) {
+    createBox = agentVerifyBlock(ctx, p);
+  } else {
+    const groupsBlock = p.assignable.length
+      ? `<fieldset class="agent-group-box"><legend>${esc(t(locale, 'agents_groups_title'))}</legend>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'agents_groups_help'))}</p>
+${agentGroupCheckboxes(ctx, p.assignable, [])}
+</fieldset>`
+      : `<p class="agent-muted">${esc(t(locale, 'agents_no_assignable_groups'))}</p>`;
+    createBox = `<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'agents_create_help'))}</p>
+<form method="post" action="${base}/account/agents">
+<input type="hidden" name="csrf" value="${esc(p.csrf)}">
+<label>${esc(t(locale, 'agents_name'))}<input name="name" maxlength="100" required></label>
+${groupsBlock}
+<button>${esc(t(locale, 'agents_create'))}</button>
+</form>`;
+  }
+
+  return layout(
+    ctx,
+    t(locale, 'account_agents_title'),
+    `${AGENT_STYLE}
+<h2>${esc(t(locale, 'account_agents_title'))}</h2>
+<p><a href="${base}/account">${esc(t(locale, 'agents_back_account'))}</a></p>
+<p class="agent-muted">${esc(t(locale, 'account_agents_help'))}</p>
+${p.notice ? agentNotice(p.notice) : ''}${p.error ? agentError(p.error) : ''}
+<div class="agent-box">
+<h3>${esc(t(locale, 'agents_list_title'))}</h3>
+${rows}
+</div>
+<div class="agent-box">
+<h3>${esc(t(locale, 'agents_new_title'))}</h3>
+${createBox}
+</div>`,
+  );
+}
+
+/**
+ * One agent: rename, groups, expiry, pause and resume, delete.
+ * @param {Ctx} ctx
+ * @param {{
+ *   basePath: string,
+ *   csrf: string,
+ *   agent: { id: string, name: string, state: string, admin_locked: boolean, disables_at: string | null, groups: string[], picks: string[] },
+ *   assignable: Array<{ id: number, name: string }>,
+ *   freshEmail: boolean,
+ *   defaultDays: number,
+ *   notice?: string,
+ *   error?: string,
+ * }} p
+ */
+export function agentEditPage(ctx, p) {
+  const { locale } = ctx;
+  const { agent } = p;
+  const base = `${esc(p.basePath)}/account/agents/${esc(agent.id)}`;
+  const csrf = `<input type="hidden" name="csrf" value="${esc(p.csrf)}">`;
+  const locked = agent.admin_locked;
+  const verify = !p.freshEmail;
+
+  const lockedNotice = locked
+    ? `<p class="agent-state agent-state-admin_disabled" style="padding:.5rem .7rem;font-weight:normal">${esc(t(locale, 'agents_locked_notice'))}</p>`
+    : '';
+
+  const notInEffect = agent.picks.filter((name) => !agent.groups.includes(name));
+  const notInEffectNote = notInEffect.length
+    ? `<p class="agent-muted">${esc(t(locale, 'agents_not_in_effect', { groups: notInEffect.join(', ') }))}</p>`
+    : '';
+
+  let groupsBox;
+  if (verify) {
+    groupsBox = agentVerifyBlock(ctx, p);
+  } else if (!p.assignable.length) {
+    groupsBox = `<p>${esc(t(locale, 'agents_no_assignable_groups'))}</p>${notInEffectNote}`;
+  } else {
+    groupsBox = `<form method="post" action="${base}/groups">${csrf}
+<fieldset class="agent-group-box"><legend class="agent-sr">${esc(t(locale, 'agents_groups_title'))}</legend>
+${agentGroupCheckboxes(ctx, p.assignable, agent.groups)}
+</fieldset>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'agents_groups_help'))}</p>
+${notInEffectNote}
+<button>${esc(t(locale, 'agents_save_groups'))}</button>
+</form>`;
+  }
+
+  let expiryBox = '';
+  if (!locked) {
+    const renew = verify
+      ? agentVerifyBlock(ctx, p)
+      : `<form method="post" action="${base}/renew" style="display:inline">${csrf}
+<button>${esc(t(locale, 'agents_renew', { days: String(p.defaultDays) }))}</button></form>`;
+    let pauseOrResume = '';
+    if (agent.state === 'active') {
+      pauseOrResume = `<form method="post" action="${base}/pause" style="margin-top:.8rem">${csrf}
+<button class="alt">${esc(t(locale, 'agents_pause'))}</button></form>
+<p class="agent-muted" style="margin:.3rem 0 0">${esc(t(locale, 'agents_pause_help'))}</p>`;
+    } else if (agent.state === 'paused') {
+      pauseOrResume = `<form method="post" action="${base}/resume" style="margin-top:.8rem">${csrf}
+<button>${esc(t(locale, 'agents_resume'))}</button></form>`;
+    }
+    expiryBox = `<div class="agent-box">
+<h3>${esc(t(locale, 'agents_expiry_title'))}</h3>
+<p>${esc(t(locale, 'agents_expires'))}: <strong>${esc(agentDate(ctx, agent.disables_at))}</strong></p>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'agents_expiry_help'))}</p>
+${renew}
+${pauseOrResume}
+</div>`;
+  }
+
+  const deleteBox = verify
+    ? `<div class="agent-box"><h3>${esc(t(locale, 'agents_delete_title'))}</h3>${agentVerifyBlock(ctx, p)}</div>`
+    : `<div class="agent-box"><h3>${esc(t(locale, 'agents_delete_title'))}</h3>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'agents_delete_help'))}</p>
+<form method="post" action="${base}/delete">${csrf}
+<label class="agent-check"><input type="checkbox" name="confirm" value="yes" required><span>${esc(t(locale, 'agents_delete_confirm'))}</span></label>
+<button class="agent-danger">${esc(t(locale, 'agents_delete'))}</button></form>
+</div>`;
+
+  return layout(
+    ctx,
+    agent.name,
+    `${AGENT_STYLE}
+<p><a href="${esc(p.basePath)}/account/agents">${esc(t(locale, 'agents_back_agents'))}</a></p>
+<h2 style="overflow-wrap:anywhere">${esc(agent.name)}</h2>
+<p>${agentStateBadge(ctx, agent.state)}</p>
+${lockedNotice}
+${p.notice ? agentNotice(p.notice) : ''}${p.error ? agentError(p.error) : ''}
+<div class="agent-box">
+<form method="post" action="${base}/rename">${csrf}
+<label>${esc(t(locale, 'agents_name'))}<input name="name" value="${esc(agent.name)}" maxlength="100" required></label>
+<button>${esc(t(locale, 'agents_save_name'))}</button>
+</form>
+</div>
+<div class="agent-box">
+<h3>${esc(t(locale, 'agents_groups_title'))}</h3>
+${groupsBox}
+</div>
+${expiryBox}
+${deleteBox}`,
+  );
+}
+
+/**
+ * Shown to an agent's own browser: the account is managed by its owner. It offers the same
+ * sign-out form as the ordinary account page.
+ * @param {Ctx} ctx
+ * @param {{ ownerName?: string | null, basePath: string, csrf: string }} p
+ */
+export function agentManagedPage(ctx, p) {
+  const { locale } = ctx;
+  const owner = p.ownerName
+    ? `<p class="agent-muted">${esc(t(locale, 'agents_managed_owner', { name: p.ownerName }))}</p>`
+    : '';
+  return layout(
+    ctx,
+    t(locale, 'agents_managed_title'),
+    `${AGENT_STYLE}
+<div class="agent-box" style="margin-top:0"><h2 style="margin-top:0">${esc(t(locale, 'agents_managed_title'))}</h2>
+<p>${esc(t(locale, 'agents_managed_body'))}</p>${owner}
+<form method="post" action="${esc(p.basePath)}/account/logout" style="margin-top:1rem">
+<input type="hidden" name="csrf" value="${esc(p.csrf)}">
+<button class="secondary">${esc(t(locale, 'logout_title'))}</button></form>
+</div>`,
+  );
+}
+
+/**
+ * A short page with a title, a text and a way back. Used for 404 and refused requests.
+ * @param {Ctx} ctx
+ * @param {{ title: string, body: string, backHref: string, backLabel: string }} p
+ */
+export function agentMessagePage(ctx, p) {
+  return layout(
+    ctx,
+    p.title,
+    `<div class="error-box"><h2 style="margin-top:0">${esc(p.title)}</h2><p style="margin-bottom:0">${esc(p.body)}</p></div>
+<p><a href="${esc(p.backHref)}">${esc(p.backLabel)}</a></p>`,
+  );
+}
+
+/**
  * @param {Ctx} ctx
  * @param {{
  *   basePath: string,
@@ -571,6 +893,7 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
  *     clients: McpClientOption[],
  *     users: DirectoryUser[],
  *   } | null,
+ *   agents?: { items: Array<{ name: string, state: string, disables_at: string | null }>, mayCreate: boolean } | null,
  *   adminUsers?: {
  *     users: DirectoryUser[],
  *     selectedUser: DirectoryUser | null,
@@ -1087,6 +1410,7 @@ ${lifecycleRows}
 ${groupsRow}
 <tr><th>${esc(t(locale, 'account_totp_title'))}</th><td>${esc(statusText)}</td></tr>
 </table>
+${p.isActive !== false && p.agents ? accountAgentsSection(ctx, { basePath: p.basePath, csrf: p.csrf, items: p.agents.items, mayCreate: p.agents.mayCreate }) : ''}
 ${p.isActive !== false ? appsSection : ''}
 ${p.isActive !== false ? mcpSection : ''}
 ${p.isActive !== false ? mcpIdentitiesSection : ''}

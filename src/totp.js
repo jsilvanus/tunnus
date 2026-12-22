@@ -213,7 +213,7 @@ export async function verifyUserTotp(
       `SELECT id, status, totp_secret_enc, totp_enabled_at, totp_last_step,
               totp_failed_attempts, totp_locked_until, last_email_verified_at
          FROM users
-        WHERE email = $1
+        WHERE email = $1 AND account_type = 'person'
         FOR UPDATE`,
       [email.trim().toLowerCase()],
     );

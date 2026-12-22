@@ -336,7 +336,7 @@ export async function linkMcpIdentitySubject(pool, { ownerUserId, subjectId, use
     `UPDATE mcp_identity_subjects s
         SET tunnus_user_id = $3, updated_at = now()
       WHERE s.id = $1 AND s.owner_user_id = $2 AND s.tunnus_user_id IS NULL
-        AND EXISTS (SELECT 1 FROM users u WHERE u.id = $3)
+        AND EXISTS (SELECT 1 FROM users u WHERE u.id = $3 AND u.account_type = 'person')
         AND NOT EXISTS (
           SELECT 1 FROM mcp_identity_subjects other
            WHERE other.owner_user_id = $2 AND other.tunnus_user_id = $3
