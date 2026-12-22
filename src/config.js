@@ -82,6 +82,34 @@ export function loadRetentionConfig(env = process.env) {
 }
 
 /**
+ * Agent account settings (docs/agent-accounts-plan.md). Off unless AGENTS_ENABLED=true.
+ * AGENT_RESOURCE_URLS are https URLs, checked like MCP_RESOURCE_URLS.
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export function loadAgentsConfig(env = process.env) {
+  const resourceUrls = parseList(env.AGENT_RESOURCE_URLS).map((u) => u.replace(/\/+$/, ''));
+  for (const raw of resourceUrls) {
+    let parsed;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      throw new Error('AGENT_RESOURCE_URLS entries must be https URLs');
+    }
+    if (parsed.protocol !== 'https:')
+      throw new Error('AGENT_RESOURCE_URLS entries must be https URLs');
+  }
+  const defaultDays = int(env, 'AGENT_DEFAULT_DAYS', 90);
+  if (defaultDays < 1) throw new Error('AGENT_DEFAULT_DAYS must be at least 1');
+  return {
+    enabled: env.AGENTS_ENABLED === 'true',
+    ownerGroups: parseList(env.AGENT_OWNER_GROUPS),
+    maxPerOwner: int(env, 'AGENT_MAX_PER_OWNER', 10),
+    defaultDays,
+    resourceUrls: [...new Set(resourceUrls)],
+  };
+}
+
+/**
  * @typedef {{ name: string, purpose: string, location: string }} Processor
  */
 
@@ -332,6 +360,8 @@ export function loadConfig(env = process.env, io = {}) {
     subjectLookupResource: env.SUBJECT_LOOKUP_RESOURCE ?? '',
     subjectLookupRatePerMinute: int(env, 'SUBJECT_LOOKUP_RATE_PER_MINUTE', 60),
     allowedResourceOrigins: parseList(env.ALLOWED_RESOURCE_ORIGINS),
+    // Agent accounts (off by default); see loadAgentsConfig.
+    agents: loadAgentsConfig(env),
     // Service scope families (print printers, new capabilities); see src/oidc/serviceScopes.js.
     serviceScopes: parseServiceScopesConfig(env.SERVICE_SCOPES),
     mcp: {

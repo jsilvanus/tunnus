@@ -304,7 +304,9 @@ export function createProvider({ config, pool, clients, jwks }) {
   ];
   if (mcpOauth) scopes.push('mcp');
 
-  const findAccount = createFindAccount(pool, config.issuer);
+  const findAccount = createFindAccount(pool, config.issuer, {
+    agentsEnabled: config.agents?.enabled === true,
+  });
 
   const provider = new Provider(config.issuer, {
     adapter: createAdapterClass(pool),
@@ -317,7 +319,8 @@ export function createProvider({ config, pool, clients, jwks }) {
     cookies: { keys: config.cookieSecrets },
     findAccount,
     claims: {
-      openid: ['sub'],
+      // account_type and agent_owner are only set for agents (see agentClaims in accounts.js).
+      openid: ['sub', 'account_type', 'agent_owner'],
       email: ['email', 'email_verified'],
       profile: ['name', 'picture', 'title'],
       phone: ['phone_number', 'phone_number_verified'],
@@ -444,6 +447,10 @@ export function createProvider({ config, pool, clients, jwks }) {
                 Array.isArray(claims.groups)
               ) {
                 structuredToken.payload.groups = claims.groups;
+              }
+              if (claims.account_type) {
+                structuredToken.payload.account_type = claims.account_type;
+                structuredToken.payload.agent_owner = claims.agent_owner;
               }
               if (scopeSet.has('profile') && claims.name) {
                 structuredToken.payload.name = claims.name;

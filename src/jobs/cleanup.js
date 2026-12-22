@@ -2,6 +2,7 @@ import { deleteUserAccount } from '../accounts.js';
 import { dispatchAllBackchannelLogouts } from '../oidc/backchannel.js';
 import { audit } from '../audit.js';
 import { enqueueSubjectEvent } from '../subjects/events.js';
+import { endOwnerAgentSessions } from '../agents.js';
 
 /**
  * Cleanup tasks and the runner that executes them in order. Every time comparison uses the
@@ -135,7 +136,7 @@ export function deleteOldAudit(pool, now, days) {
 }
 
 /**
- * Send the inactivity warning to active, non-admin users who have been inactive long enough
+ * Send the inactivity warning to active, non-admin people who have been inactive long enough
  * that deletion is due within WARN_DAYS, and who have not been warned yet. A user is inactive
  * since `coalesce(last_login_at, created_at)`. A failed send leaves `inactive_warned_at` NULL,
  * so the next run retries it. At most `cap` warnings are sent per run.
@@ -150,7 +151,7 @@ export async function warnInactiveUsers({ pool, config, mailer, logger, now, cap
   const deleteOn = new Date(now.getTime() + inactiveUserWarnDays * DAY_MS);
   const { rows } = await pool.query(
     `SELECT id, email FROM users
-      WHERE status = 'active' AND NOT is_admin AND inactive_warned_at IS NULL
+      WHERE status = 'active' AND NOT is_admin AND account_type = 'person' AND inactive_warned_at IS NULL
         AND coalesce(last_login_at, created_at) < $1
       ORDER BY coalesce(last_login_at, created_at), id
       LIMIT $2`,
@@ -181,7 +182,8 @@ export async function warnInactiveUsers({ pool, config, mailer, logger, now, cap
 }
 
 /**
- * Delete inactive, non-admin users: those disabled, and those warned at least WARN_DAYS ago.
+ * Delete inactive, non-admin people: those disabled, and those warned at least WARN_DAYS ago.
+ * Agents are never deleted for inactivity on their own; they go with their owner (deleteUserAccount).
  * Each deletion re-checks the condition under a row lock, so a sign-in that happens in
  * the meantime keeps the account. Uses the same delete path as the admin API.
  * @param {{ pool: import('pg').Pool, config: import('../config.js').Config, now: Date }} deps
@@ -194,6 +196,7 @@ export async function deleteInactiveUsers({ pool, config, now }) {
   const deleteBefore = daysBefore(now, inactiveUserDeleteDays);
   const warnBefore = daysBefore(now, inactiveUserWarnDays);
   const eligible = `NOT is_admin
+        AND account_type = 'person'
         AND coalesce(last_login_at, created_at) < $2
         AND (status = 'disabled' OR (inactive_warned_at IS NOT NULL AND inactive_warned_at <= $3))`;
 
@@ -230,7 +233,8 @@ export async function deleteInactiveUsers({ pool, config, now }) {
 
 /**
  * Automatically disable active accounts whose disables_at timestamp has passed.
- * Broadcasts backchannel logout and revokes all sessions and admin tokens.
+ * Broadcasts backchannel logout and revokes all sessions and admin tokens. A person's agents
+ * lose their sessions too; their own status is left alone.
  * @param {{
  *   pool: import('pg').Pool,
  *   config: import('../config.js').Config,
@@ -281,6 +285,14 @@ export async function autoDisableExpiredUsers({ pool, config, getProvider, logge
           'failed to broadcast backchannel logout on auto-disable',
         );
       }
+      try {
+        await endOwnerAgentSessions({ pool, config, getProvider }, row.id, 'owner_disabled');
+      } catch (err) {
+        logger.warn(
+          { err: errorMessage(err), userId: row.id },
+          'failed to end agent sessions on auto-disable',
+        );
+      }
       await audit(pool, {
         action: 'user.auto_disabled',
         targetType: 'user',
@@ -305,6 +317,7 @@ export async function autoActivateScheduledUsers({ pool, logger, now }) {
   const { rows } = await pool.query(
     `SELECT id FROM users
       WHERE status = 'disabled'
+        AND NOT admin_locked
         AND activates_at IS NOT NULL
         AND activates_at <= $1
         AND (disables_at IS NULL OR disables_at > $1)
@@ -320,7 +333,7 @@ export async function autoActivateScheduledUsers({ pool, logger, now }) {
         `UPDATE users
             SET status = 'active',
                 disabled_at = NULL
-          WHERE id = $1 AND status = 'disabled'`,
+          WHERE id = $1 AND status = 'disabled' AND NOT admin_locked`,
         [row.id],
       );
       if (rowCount) await enqueueSubjectEvent(client, 'user.enabled', row.id, 'scheduled', now);
