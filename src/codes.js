@@ -27,7 +27,38 @@ const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), 
 
 /**
  * @typedef {{ perEmailPerHour: number, perIpPerHour: number, mailPerDay: number }} Limits
+ * @typedef {'signup' | 'login' | 'agent_email'} CodePurpose
  */
+
+/**
+ * A new six-digit code and a link token, as issueCode makes them. Used by the agent address
+ * flow too (src/agentEmail.js), so that every mailed code is made the same way.
+ * @returns {{ code: string, linkToken: string }}
+ */
+export function makeCodeMaterial() {
+  return {
+    code: String(randomInt(0, 1_000_000)).padStart(6, '0'),
+    linkToken: randomBytes(32).toString('base64url'),
+  };
+}
+
+/**
+ * The HMAC of a code (or link token) under the email-code subkey.
+ * @param {string} secret
+ * @param {string} value
+ */
+export function macCode(secret, value) {
+  return mac(secret, value);
+}
+
+/**
+ * Constant-time comparison of two HMAC values.
+ * @param {string} a
+ * @param {string} b
+ */
+export function sameMac(a, b) {
+  return same(a, b);
+}
 
 /** Failed attempts (summed over an address's codes) that lock the address for an hour. */
 export const FAILED_ATTEMPTS_PER_HOUR = 10;
@@ -37,11 +68,60 @@ export const LOGIN_CAP_FACTOR = 1.5;
 export const CODE_DAILY_LOCK_KEY = 7300301;
 
 /**
+ * Take the sending locks for one address and check the sending limits, inside the caller's
+ * transaction. The per-address lock serialises requests for one address, and the daily lock
+ * serialises the daily count, so concurrent requests cannot go past a limit. Every purpose counts
+ * in the same rows (`email_codes`), so an agent address (`agent_email`) shares the limits with
+ * sign-in codes. Returns the refusing limit, or null when a code may be sent.
+ * @param {import('pg').PoolClient} client a client with BEGIN already run
+ * @param {{ limits: Limits, email: string, ip: string | null, purpose: CodePurpose }} p
+ * @returns {Promise<'email' | 'ip' | 'daily' | null>}
+ */
+export async function reserveSendSlot(client, { limits, email, ip, purpose }) {
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [email]);
+  await client.query('SELECT pg_advisory_xact_lock($1)', [CODE_DAILY_LOCK_KEY]);
+  const { rows } = await client.query(
+    `SELECT count(*) FILTER (WHERE email = $1 AND created_at > now() - interval '1 hour')::int AS by_email,
+            coalesce(sum(attempts) FILTER (WHERE email = $1 AND created_at > now() - interval '1 hour'), 0)::int AS failed_by_email,
+            count(*) FILTER (WHERE ip = $2 AND created_at > now() - interval '1 hour')::int AS by_ip,
+            count(*)::int AS by_day
+       FROM email_codes WHERE created_at > now() - interval '1 day'`,
+    [email, ip],
+  );
+  return refusal(rows[0], { limits, ip, purpose });
+}
+
+/**
+ * Store a code row (the only place a code is kept, as an HMAC plus the code encrypted for the
+ * verifier). A new code replaces any earlier one for the same interaction.
+ * @param {import('pg').PoolClient} client
+ * @param {{ secret: string, email: string, code: string, linkToken: string, purpose: CodePurpose, uid: string, ip: string | null }} p
+ */
+export async function insertCodeRow(client, { secret, email, code, linkToken, purpose, uid, ip }) {
+  await client.query(
+    'UPDATE email_codes SET consumed_at = now() WHERE interaction_uid = $1 AND consumed_at IS NULL',
+    [uid],
+  );
+  await client.query(
+    `INSERT INTO email_codes (email, code_hash, code_enc, link_token_hash, purpose, interaction_uid, ip, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8 * interval '1 millisecond')`,
+    [
+      email,
+      mac(secret, code),
+      encryptWithKey(code, encKey(secret)),
+      mac(secret, linkToken),
+      purpose,
+      uid,
+      ip,
+      CODE_TTL_MS,
+    ],
+  );
+}
+
+/**
  * Create a code and link token for an interaction, unless a rate limit applies.
  *
- * The check and the insert run in one transaction. A transaction-scoped advisory lock per
- * address serialises concurrent requests for one address, and a second lock serialises the
- * daily count, so concurrent requests cannot go past a limit.
+ * The check and the insert run in one transaction (reserveSendSlot, insertCodeRow).
  *
  * Limits: per address per hour (`email`), failed attempts per address in the last hour
  * (`email`, the lockout), per IP per hour (`ip`), and the daily cap (`daily`). Sign-up codes
@@ -54,44 +134,13 @@ export async function issueCode(pool, { secret, limits, email, uid, ip, purpose 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [email]);
-    await client.query('SELECT pg_advisory_xact_lock($1)', [CODE_DAILY_LOCK_KEY]);
-    const { rows } = await client.query(
-      `SELECT count(*) FILTER (WHERE email = $1 AND created_at > now() - interval '1 hour')::int AS by_email,
-              coalesce(sum(attempts) FILTER (WHERE email = $1 AND created_at > now() - interval '1 hour'), 0)::int AS failed_by_email,
-              count(*) FILTER (WHERE ip = $2 AND created_at > now() - interval '1 hour')::int AS by_ip,
-              count(*)::int AS by_day
-         FROM email_codes WHERE created_at > now() - interval '1 day'`,
-      [email, ip],
-    );
-    const r = rows[0];
-    const refused = refusal(r, { limits, ip, purpose });
+    const refused = await reserveSendSlot(client, { limits, email, ip, purpose });
     if (refused) {
       await client.query('ROLLBACK');
       return { ok: false, reason: refused };
     }
-
-    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-    const linkToken = randomBytes(32).toString('base64url');
-    // A new code replaces any earlier one for the same interaction.
-    await client.query(
-      'UPDATE email_codes SET consumed_at = now() WHERE interaction_uid = $1 AND consumed_at IS NULL',
-      [uid],
-    );
-    await client.query(
-      `INSERT INTO email_codes (email, code_hash, code_enc, link_token_hash, purpose, interaction_uid, ip, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8 * interval '1 millisecond')`,
-      [
-        email,
-        mac(secret, code),
-        encryptWithKey(code, encKey(secret)),
-        mac(secret, linkToken),
-        purpose,
-        uid,
-        ip,
-        CODE_TTL_MS,
-      ],
-    );
+    const { code, linkToken } = makeCodeMaterial();
+    await insertCodeRow(client, { secret, email, code, linkToken, purpose, uid, ip });
     await client.query('COMMIT');
     return { ok: true, code, linkToken };
   } catch (err) {
@@ -105,13 +154,14 @@ export async function issueCode(pool, { secret, limits, email, uid, ip, purpose 
 /**
  * Which limit, if any, refuses a new code. Pure: the counts come from issueCode's query.
  * @param {{ by_email: number, failed_by_email: number, by_ip: number, by_day: number }} r
- * @param {{ limits: Limits, ip: string | null, purpose: 'signup' | 'login' }} p
+ * @param {{ limits: Limits, ip: string | null, purpose: CodePurpose }} p
  * @returns {'email' | 'ip' | 'daily' | null}
  */
 export function refusal(r, { limits, ip, purpose }) {
   if (r.failed_by_email >= FAILED_ATTEMPTS_PER_HOUR) return 'email';
   if (r.by_email >= limits.perEmailPerHour) return 'email';
   if (ip && r.by_ip >= limits.perIpPerHour) return 'ip';
+  // Agent addresses use the sign-up cap: they never get the login allowance.
   const dailyMax =
     purpose === 'login' ? Math.floor(limits.mailPerDay * LOGIN_CAP_FACTOR) : limits.mailPerDay;
   if (r.by_day >= dailyMax) return 'daily';

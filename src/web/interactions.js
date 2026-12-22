@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { audit } from '../audit.js';
 import { dispatchSessionBackchannelLogouts } from '../oidc/backchannel.js';
-import { createUser, findUserByEmail, isAccountUsable, loadUser } from '../accounts.js';
+import {
+  createUser,
+  findUserByEmail,
+  isAccountUsable,
+  isAgentAddress,
+  loadUser,
+} from '../accounts.js';
 import { isReservedAgentEmail } from '../agentRules.js';
 import { clientAcceptsAgents, requestedResources } from '../oidc/agentAccess.js';
 import {
@@ -74,6 +80,17 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
   // The agent placeholder domain is never a sign-up address.
   const canSignUp = (/** @type {string} */ email) =>
     !isReservedAgentEmail(email) && signUpRule(email);
+  /**
+   * May a sign-in or sign-up code go to this address? A person's usable account, or a new address
+   * that may sign up and that no agent holds. An agent's own address never gets a code (it can
+   * never sign in with it), and the answer looks the same as for any other refused address.
+   * @param {string} email
+   * @param {Record<string, any> | undefined} user findUserByEmail's result (persons only)
+   */
+  const codeMayBeSent = async (email, user) => {
+    if (user) return isAccountUsable(user);
+    return canSignUp(email) && !(await isAgentAddress(pool, email));
+  };
   const form = express.urlencoded({ extended: false });
   const anonLimiter = rateLimit({
     capacity: config.limits?.anonymousPerIpPerMinute ?? 30,
@@ -284,7 +301,9 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       await deleteLoginChallenge(pool, uid);
       return finishLogin(req, res, user.id, 'signin', { emailVerified: true });
     }
-    if (user || !canSignUp(email)) return expired(req, res);
+    if (user || !canSignUp(email) || (await isAgentAddress(pool, email))) {
+      return expired(req, res);
+    }
     res.redirect(303, `${base(uid)}/name`);
   }
 
@@ -408,7 +427,9 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       if (!result.ok) return void (await failed(result.reason));
       // The same answer for a disabled account as for an unknown passkey.
       const user = await loadUser(pool, result.userId);
-      if (!user || !isAccountUsable(user)) return void (await failed('inactive'));
+      // An agent never gets a sign-in code, so it is refused here like an inactive account.
+      if (!user || !isAccountUsable(user) || user.account_type !== 'person')
+        return void (await failed('inactive'));
 
       const { rows } = await pool.query('SELECT last_email_verified_at FROM users WHERE id = $1', [
         user.id,
@@ -598,7 +619,7 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
 
     await saveLoginChallenge(pool, d.uid, email);
     const user = await findUserByEmail(pool, email);
-    const allowed = user ? isAccountUsable(user) : canSignUp(email);
+    const allowed = await codeMayBeSent(email, user);
     const totpReady =
       allowed && isTotpEligible(user, { reverifyDays: config.totpEmailReverifyDays });
     // The response is the same whether or not a code is sent, to avoid account enumeration.
@@ -622,7 +643,7 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     if (!email) return expired(req, res);
     const ctx = ctxOf(req);
     const user = await findUserByEmail(pool, email);
-    const allowed = user ? isAccountUsable(user) : canSignUp(email);
+    const allowed = await codeMayBeSent(email, user);
     if (allowed) {
       await issueAndSendEmailCode(req, d.uid, email, user ? 'login' : 'signup', ctx.locale);
     }
@@ -733,7 +754,11 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     const d = await details(req, res);
     const verified = d && (await getVerified(pool, d.uid));
     if (!d || !verified) return expired(req, res);
-    if (!canSignUp(verified.email) || (await findUserByEmail(pool, verified.email)))
+    if (
+      !canSignUp(verified.email) ||
+      (await findUserByEmail(pool, verified.email)) ||
+      (await isAgentAddress(pool, verified.email))
+    )
       return expired(req, res);
     const name =
       String(req.body.name ?? '')

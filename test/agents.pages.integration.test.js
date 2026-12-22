@@ -485,8 +485,9 @@ describe('owner pages', () => {
     const forms = routesOf(t).filter(
       (r) => r.method === 'POST' && r.path.startsWith('/account/agents'),
     );
-    // The two approval forms (phase 4) are checked too: origin, cross-site and CSRF come before them.
-    expect(forms.length).toBe(9);
+    // The two approval forms (phase 4) and the four address forms (phase 4b) are checked too: origin,
+    // cross-site and CSRF come before them.
+    expect(forms.length).toBe(13);
     for (const { path } of forms) {
       const url = withId(path, target);
       const data = { csrf, name: 'Hacked', groups: [], confirm: 'yes' };

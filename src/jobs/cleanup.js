@@ -3,6 +3,7 @@ import { dispatchAllBackchannelLogouts } from '../oidc/backchannel.js';
 import { audit } from '../audit.js';
 import { enqueueSubjectEvent } from '../subjects/events.js';
 import { endOwnerAgentSessions } from '../agents.js';
+import { deleteExpiredAgentEmailRequests } from '../agentEmail.js';
 
 /**
  * Cleanup tasks and the runner that executes them in order. Every time comparison uses the
@@ -33,6 +34,7 @@ const DAY_MS = 86_400_000;
  *   payloads: number,
  *   codes: number,
  *   agentLogins?: number,
+ *   agentEmailRequests?: number,
  *   auditIpsCleared: number,
  *   auditDeleted: number,
  *   warned: number,
@@ -488,6 +490,9 @@ export async function runCleanup({
     const payloads = await task('payloads', 0, () => deleteExpiredPayloads(pool, now));
     const codes = await task('codes', 0, () => deleteExpiredCodes(pool, now));
     const agentLogins = await task('agent_logins', 0, () => deleteExpiredAgentLogins(pool, now));
+    const agentEmailRequests = await task('agent_email_requests', 0, () =>
+      deleteExpiredAgentEmailRequests(pool, now),
+    );
     const auditIpsCleared = await task('audit_ips', 0, () =>
       clearAuditIps(pool, now, config.retention.auditIpRetentionDays),
     );
@@ -508,6 +513,7 @@ export async function runCleanup({
       payloads,
       codes,
       agentLogins,
+      agentEmailRequests,
       auditIpsCleared,
       auditDeleted,
       warned: warnings.warned,

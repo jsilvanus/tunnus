@@ -394,6 +394,14 @@ export const handlers = {
         if (before.account_type === 'agent' && body.is_admin === true) {
           throw new AdminError(409, 'agent_account', 'An agent cannot be an administrator');
         }
+        // An agent's address comes only from its owner's confirmation (docs/agent-accounts-plan.md).
+        if (before.account_type === 'agent' && email !== null && email !== before.email) {
+          throw new AdminError(
+            409,
+            'agent_account',
+            "An agent's email address is set by its owner",
+          );
+        }
 
         const status = body.status ?? before.status;
         const isAdmin = body.is_admin ?? before.is_admin;

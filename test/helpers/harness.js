@@ -138,6 +138,11 @@ export async function startTunnus({
       mails.push({ to, code: '', link: '', locale, text: `passkey ${kind}` });
       await mailer.sendPasskeyNotice(to, kind, locale);
     },
+    /** @param {string} to @param {string} code @param {string} agentName @param {any} locale */
+    async sendAgentEmailCode(to, code, agentName, locale) {
+      mails.push({ to, code, link: '', locale, text: 'agent-email' });
+      await mailer.sendAgentEmailCode?.(to, code, agentName, locale);
+    },
     /** @param {import('../../src/mail.js').Message} message */
     async send(message) {
       await mailer.send?.(message);
