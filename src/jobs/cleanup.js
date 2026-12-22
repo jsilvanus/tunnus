@@ -6,6 +6,7 @@ import { endOwnerAgentSessions, sendDeletionLogouts } from '../agents.js';
 import { deleteExpiredAgentEmailRequests } from '../agentEmail.js';
 import { logger as appLogger } from '../logger.js';
 import { deleteExpiredUserEmailRequests } from '../userEmail.js';
+import { ENDED_KEEP_DAYS } from '../invitations.js';
 
 /**
  * Cleanup tasks and the runner that executes them in order. Every time comparison uses the
@@ -38,6 +39,7 @@ const DAY_MS = 86_400_000;
  *   agentLogins?: number,
  *   agentEmailRequests?: number,
  *   userEmailRequests?: number,
+ *   invitations?: number,
  *   auditIpsCleared: number,
  *   auditDeleted: number,
  *   warned: number,
@@ -121,6 +123,26 @@ export function deleteExpiredAgentLogins(pool, now) {
     `DELETE FROM agent_logins WHERE ctid IN (
        SELECT ctid FROM agent_logins WHERE expires_at < $1 LIMIT $2)`,
     [daysBefore(now, 1)],
+  );
+}
+
+/**
+ * Delete invitations that ended more than ENDED_KEEP_DAYS ago: revoked, used up or expired. For a
+ * revoked one the end is its revocation (or its expiry, if that came first); otherwise it is the
+ * expiry. Their invitation_groups rows go with them.
+ * @param {import('pg').Pool} pool
+ * @param {Date} now
+ * @returns {Promise<number>}
+ */
+export function deleteEndedInvitations(pool, now) {
+  return inBatches(
+    pool,
+    `DELETE FROM invitations WHERE ctid IN (
+       SELECT ctid FROM invitations
+        WHERE (CASE WHEN revoked_at IS NOT NULL THEN LEAST(revoked_at, expires_at)
+                    ELSE expires_at END) < $1
+        LIMIT $2)`,
+    [daysBefore(now, ENDED_KEEP_DAYS)],
   );
 }
 
@@ -509,6 +531,7 @@ export async function runCleanup({
     const userEmailRequests = await task('user_email_requests', 0, () =>
       deleteExpiredUserEmailRequests(pool, now),
     );
+    const invitations = await task('invitations', 0, () => deleteEndedInvitations(pool, now));
     const auditIpsCleared = await task('audit_ips', 0, () =>
       clearAuditIps(pool, now, config.retention.auditIpRetentionDays),
     );
@@ -531,6 +554,7 @@ export async function runCleanup({
       agentLogins,
       agentEmailRequests,
       userEmailRequests,
+      invitations,
       auditIpsCleared,
       auditDeleted,
       warned: warnings.warned,

@@ -36,6 +36,7 @@ tags:
   - name: users
   - name: groups
   - name: memberships
+  - name: invitations
   - name: keys
   - name: audit
   - name: clients
@@ -422,6 +423,7 @@ paths:
       x-tunnus-cli: groups create
       tags: [groups]
       summary: Create a group
+      description: An invitable group needs a name without a privileged part (`409 group_not_invitable`).
       requestBody:
         required: true
         content:
@@ -454,13 +456,14 @@ paths:
       operationId: updateGroup
       x-tunnus-cli: groups update
       tags: [groups]
-      summary: Rename a group, change its description or set whether agents may hold it
+      summary: Rename a group, change its description, whether agents may hold it or whether leaders may give it
       description: |
         Default groups cannot be renamed (`409 default_group`); their description can change.
         `agents_allowed`: `true` or `false` is an explicit choice, `null` returns to the name rule
         (see docs/agent-accounts-plan.md). The group `admin` never accepts agents (`400`). When the
         change takes the group away from agents, the sessions of agents that held it end with
-        back-channel logout.
+        back-channel logout. Making a group invitable needs a name without a privileged part, also
+        after a rename (`409 group_not_invitable`).
       requestBody:
         required: true
         content:
@@ -595,6 +598,48 @@ paths:
         - { $ref: '#/components/parameters/RuleId' }
       responses:
         '204': { description: Removed }
+        default: { $ref: '#/components/responses/Error' }
+
+  /invitations:
+    get:
+      operationId: listInvitations
+      x-tunnus-cli: invitations list
+      x-tunnus-mcp: false
+      tags: [invitations]
+      summary: List invitations, newest first
+      description: Every leader's invitations, without the link token. Ended invitations are listed until the cleanup job deletes them (see docs/invitations-plan.md).
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Invitation' }
+                  next_cursor: { $ref: '#/components/schemas/NextCursor' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /invitations/{invitationId}:
+    parameters:
+      - { $ref: '#/components/parameters/InvitationId' }
+    delete:
+      operationId: revokeInvitation
+      x-tunnus-cli: invitations revoke
+      x-tunnus-mcp: false
+      x-tunnus-destructive: true
+      tags: [invitations]
+      summary: Revoke an invitation
+      description: Final and idempotent. The link stops working at once, for everyone.
+      responses:
+        '204': { description: Revoked }
         default: { $ref: '#/components/responses/Error' }
 
   /keys:
@@ -993,6 +1038,12 @@ components:
       required: true
       description: Group numeric ID or unique group name
       schema: { $ref: '#/components/schemas/GroupRef' }
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      description: Invitation UUID
+      schema: { type: string, format: uuid }
     RuleId:
       name: ruleId
       in: path
@@ -1257,7 +1308,7 @@ components:
 
     Group:
       type: object
-      required: [id, name, description, is_default, member_count]
+      required: [id, name, description, is_default, invitable, member_count]
       additionalProperties: false
       properties:
         id: { type: integer }
@@ -1267,6 +1318,9 @@ components:
         agents_allowed:
           type: [boolean, 'null']
           description: True or false when an administrator chose it; null when the name rule decides
+        invitable:
+          type: boolean
+          description: Leaders may give this group through an invitation (when its closure is safe).
         member_count: { type: integer, minimum: 0 }
 
     GroupCreate:
@@ -1276,6 +1330,7 @@ components:
       properties:
         name: { $ref: '#/components/schemas/GroupName' }
         description: { type: string, maxLength: 500, default: '' }
+        invitable: { type: boolean, default: false }
         members:
           type: array
           description: Initial members (user UUIDs or email addresses) to add to the group. An agent is refused with `409 agent_account`.
@@ -1291,6 +1346,44 @@ components:
         agents_allowed:
           description: Whether agent accounts may hold the group. `null` returns to the name rule.
           type: [boolean, 'null']
+        invitable: { type: boolean }
+
+    Invitation:
+      description: An invitation made by a leader. The link token is never part of it.
+      type: object
+      required:
+        [
+          id,
+          inviter_id,
+          purpose,
+          groups,
+          max_uses,
+          use_count,
+          expires_at,
+          revoked_at,
+          created_at,
+          state,
+        ]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        inviter_id:
+          type: string
+          format: uuid
+          x-tunnus-user-id: true
+        purpose: { type: string, maxLength: 100 }
+        groups:
+          type: array
+          description: Group names, sorted
+          items: { type: string }
+        max_uses: { type: integer, minimum: 1 }
+        use_count: { type: integer, minimum: 0 }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+        revoked_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        state:
+          type: string
+          enum: [open, used, expired, revoked]
 
     Membership:
       x-tunnus-membership-record: true

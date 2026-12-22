@@ -37,7 +37,7 @@ export function isAccountUsable(user, now = new Date()) {
  * The group closure SQL: `all_group_edges` (implications, transitively) and `user_effective_groups`
  * for the user in $1. Same closure as USER_SELECT in src/admin/serialize.js.
  */
-const GROUP_CLOSURE_SQL = `WITH RECURSIVE all_group_edges AS (
+export const GROUP_CLOSURE_SQL = `WITH RECURSIVE all_group_edges AS (
        SELECT source_group_id, implied_group_id FROM group_implications
        UNION
        SELECT age.source_group_id, gi.implied_group_id
@@ -110,7 +110,7 @@ const OWNER_COLUMNS = [
  * Load an account with its groups. For a person the row is as before. An agent also gets
  * `groups` (see loadAgentGroups) and `owner: { id, name, active }`, where `active` is
  * isAccountActive for the owner's account.
- * @param {import('pg').Pool} pool
+ * @param {Queryable} pool
  * @param {string} id
  */
 export async function loadUser(pool, id) {

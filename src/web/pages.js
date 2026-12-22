@@ -1265,6 +1265,7 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  *   } | null,
  *   agents?: { items: Array<{ name: string, state: string, disables_at: string | null }>, mayCreate: boolean } | null,
  *   passkeys?: { count: number },
+ *   invitations?: object,
  *   adminUsers?: {
  *     users: DirectoryUser[],
  *     selectedUser: DirectoryUser | null,
@@ -1785,6 +1786,15 @@ ${groupsRow}
 <tr><th>${esc(t(locale, 'account_totp_title'))}</th><td>${esc(statusText)}</td></tr>${p.passkeys ? `<tr><th>${esc(t(locale, 'passkeys_title'))}</th><td>${esc(String(p.passkeys.count))} · <a href="${esc(p.basePath)}/account/passkeys">${esc(t(locale, 'passkeys_manage'))}</a></td></tr>` : ''}
 </table>
 ${p.isActive !== false && p.agents ? accountAgentsSection(ctx, { basePath: p.basePath, csrf: p.csrf, items: p.agents.items, mayCreate: p.agents.mayCreate }) : ''}
+${
+  p.isActive !== false && p.invitations
+    ? `<div class="agent-box">
+<h3>${esc(t(locale, 'account_invitations_title'))}</h3>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'account_invitations_help'))}</p>
+<p><a href="${esc(p.basePath)}/account/invitations">${esc(t(locale, 'account_invitations_manage'))}</a></p>
+</div>`
+    : ''
+}
 ${p.isActive !== false ? appsSection : ''}
 ${p.isActive !== false ? mcpSection : ''}
 ${p.isActive !== false ? mcpIdentitiesSection : ''}

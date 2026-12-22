@@ -4,13 +4,14 @@ import { randomUUID } from 'node:crypto';
 const SAFE_REQUEST_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
 /**
- * The request path as it is logged: no query string, and link tokens (`/link/<token>`) replaced.
+ * The request path as it is logged: no query string, and link tokens replaced (`/link/<token>`,
+ * `/invite/<token>`, `/recover/<token>`).
  * @param {string} originalUrl
  */
 export function logPath(originalUrl) {
   return String(originalUrl)
     .split('?')[0]
-    .replace(/\/link\/[^/]+/g, '/link/:token');
+    .replace(/\/(link|invite|recover)\/[^/]+/g, '/$1/:token');
 }
 
 /**

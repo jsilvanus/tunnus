@@ -106,7 +106,28 @@ export function groupJson(row, defaultGroups) {
     description: row.description,
     is_default: defaultGroups.includes(row.name),
     agents_allowed: row.agents_allowed ?? null,
+    invitable: Boolean(row.invitable),
     member_count: Number(row.member_count),
+  };
+}
+
+/**
+ * The Invitation schema. Expects a row from listAllInvitations (src/invitations.js); the token is
+ * never in such a row.
+ * @param {Record<string, any>} row
+ */
+export function invitationJson(row) {
+  return {
+    id: row.id,
+    inviter_id: row.inviter_id,
+    purpose: row.purpose,
+    groups: [...row.groups],
+    max_uses: Number(row.max_uses),
+    use_count: Number(row.use_count),
+    expires_at: iso(row.expires_at),
+    revoked_at: iso(row.revoked_at),
+    created_at: iso(row.created_at),
+    state: row.state,
   };
 }
 

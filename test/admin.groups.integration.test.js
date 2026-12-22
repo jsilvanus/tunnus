@@ -46,6 +46,7 @@ describe('create and read', () => {
       description: 'Staff',
       is_default: false,
       agents_allowed: null,
+      invitable: false,
       member_count: 0,
     });
     const audit = await t.pool.query(
@@ -54,7 +55,7 @@ describe('create and read', () => {
     expect(audit.rows[0]).toEqual({
       target_type: 'group',
       target_id: String(res.body.id),
-      details: { status: 201, name: 'staff' },
+      details: { status: 201, name: 'staff', invitable: false },
     });
   });
 

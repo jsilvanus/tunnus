@@ -50,6 +50,8 @@ import {
 } from '../totp.js';
 import { sendInBackground } from './interactions.js';
 import { listPasskeys } from '../passkeys.js';
+import { mayInvite } from '../invitations.js';
+import { registerInvitationRoutes } from './invitations.js';
 import {
   COOKIE_FRESH,
   COOKIE_PASSKEY,
@@ -445,6 +447,26 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     challengeMs: FRESH_EMAIL_MS,
   });
   const passkeysOn = config.passkeys?.enabled === true;
+  const invitesOn = config.invites?.enabled === true;
+
+  // Invitations (docs/invitations-plan.md, phase 2). After the agent guard and the passkey routes;
+  // every route answers 404 while INVITES_ENABLED is off.
+  registerInvitationRoutes(router, {
+    config,
+    pool,
+    form,
+    resolveAccount,
+    ctxOf,
+    csrfOk: (sid, sent) => validCsrf(config.keyEncryptionSecret, sid, sent),
+    seal: (purpose, value) => seal(config.keyEncryptionSecret, purpose, value),
+    unseal: (purpose, raw) => unseal(config.keyEncryptionSecret, purpose, raw),
+    hasFreshProof: (req, acct) =>
+      isFresh(
+        { unseal: (purpose, raw) => unseal(config.keyEncryptionSecret, purpose, raw) },
+        parseCookies(String(req.headers.cookie ?? '')),
+        acct.user.id,
+      ),
+  });
   /**
    * Mark this browser fresh for passkey changes after an emailed code. Only when passkeys are on.
    * @param {any} res
@@ -689,6 +711,8 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       adminUsers,
       agents: agentsEnabled ? await accountAgentsView(acct.user.id) : null,
       passkeys: passkeysOn ? { count: (await listPasskeys(pool, acct.user.id)).length } : undefined,
+      // Shown only to a person who may invite (docs/invitations-plan.md).
+      invitations: invitesOn && (await mayInvite(pool, acct.user.id, config)) ? {} : undefined,
     };
     res.send(accountPage(ctx, pageOptions));
   });
@@ -2414,7 +2438,10 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     const ctx = ctxOf(req);
     const uid = `acct_${randomBytes(16).toString('base64url')}`;
     // After the code, go back to the passkey page: only this exact value is accepted.
-    const next = passkeysOn && req.body.next === 'passkeys' ? 'passkeys' : undefined;
+    const next =
+      (passkeysOn && req.body.next === 'passkeys' && 'passkeys') ||
+      (invitesOn && req.body.next === 'invitations' && 'invitations') ||
+      undefined;
     const issued = await issueCode(pool, {
       secret: config.keyEncryptionSecret,
       limits: config.limits,
@@ -2486,10 +2513,11 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     );
     clearCookie(res, COOKIE_CHALLENGE);
     setFresh(res, acct.user.id);
-    res.redirect(
-      303,
-      `${config.basePath}/account${chal.next === 'passkeys' && passkeysOn ? '/passkeys' : ''}`,
-    );
+    const after =
+      (chal.next === 'passkeys' && passkeysOn && '/passkeys') ||
+      (chal.next === 'invitations' && invitesOn && '/invitations') ||
+      '';
+    res.redirect(303, `${config.basePath}/account${after}`);
   });
 
   router.post('/account/totp/start', form, async (req, res) => {

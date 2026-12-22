@@ -1,6 +1,6 @@
 import { AdminError } from '../errors.js';
 import { page } from '../paging.js';
-import { isGroupAllowedForAgents } from '../../agentRules.js';
+import { hasPrivilegedPart, isGroupAllowedForAgents } from '../../agentRules.js';
 import { agentIdsHoldingGroup, endAgentsSessions, revokeAgentSessions } from '../../agents.js';
 import { logger, errorFields } from '../../logger.js';
 import { groupJson, membershipJson } from '../serialize.js';
@@ -20,7 +20,7 @@ import {
 /** @typedef {import('../types.js').HandlerResult} HandlerResult */
 /** @typedef {import('../../accounts.js').Queryable} Queryable */
 
-const GROUP_SELECT = `SELECT g.id, g.name, g.description, g.agents_allowed, count(ug.user_id)::int AS member_count
+const GROUP_SELECT = `SELECT g.id, g.name, g.description, g.agents_allowed, g.invitable, count(ug.user_id)::int AS member_count
   FROM groups g
   LEFT JOIN user_groups ug ON ug.group_id = g.id`;
 const GROUP_GROUP_BY = 'GROUP BY g.id';
@@ -79,6 +79,17 @@ async function endAgentsAfterGroupChange(ctx, agentIds, reason) {
 const defaultGroupConflict = (name) =>
   new AdminError(409, 'default_group', `"${name}" is a default group`);
 
+/**
+ * A group with a privileged name part cannot be given through invitations (docs/invitations-plan.md).
+ * @param {string} name
+ */
+const notInvitableConflict = (name) =>
+  new AdminError(
+    409,
+    'group_not_invitable',
+    `"${name}" has a privileged name and cannot be invitable`,
+  );
+
 export const handlers = {
   /**
    * Ordered by name; keyset paging on name. Name is exact; prefix includes the exact path and descendants.
@@ -113,12 +124,14 @@ export const handlers = {
    */
   async createGroup(ctx) {
     const { name, description, members } = ctx.body;
+    const invitable = ctx.body.invitable === true;
+    if (invitable && hasPrivilegedPart(name)) throw notInvitableConflict(name);
     let id;
     try {
       id = await inTransaction(ctx.pool, async (client) => {
         const { rows } = await client.query(
-          'INSERT INTO groups (name, description) VALUES ($1, $2) RETURNING id',
-          [name, description],
+          'INSERT INTO groups (name, description, invitable) VALUES ($1, $2, $3) RETURNING id',
+          [name, description, invitable],
         );
         const newId = Number(rows[0].id);
         if (Array.isArray(members) && members.length > 0) {
@@ -140,7 +153,7 @@ export const handlers = {
     return {
       status: 201,
       body: groupJson(row, ctx.config.defaultGroups),
-      audit: { targetType: 'group', targetId: String(id), details: { name } },
+      audit: { targetType: 'group', targetId: String(id), details: { name, invitable } },
     };
   },
 
@@ -165,7 +178,7 @@ export const handlers = {
    */
   async updateGroup(ctx) {
     const groupRef = ctx.params.groupId;
-    const { name, description, agents_allowed: agentsAllowed } = ctx.body;
+    const { name, description, agents_allowed: agentsAllowed, invitable } = ctx.body;
     const defaults = ctx.config.defaultGroups;
 
     let result;
@@ -174,7 +187,7 @@ export const handlers = {
         const target = await resolveGroup(client, groupRef);
         const groupId = Number(target.id);
         const { rows } = await client.query(
-          'SELECT name, description, agents_allowed FROM groups WHERE id = $1 FOR UPDATE',
+          'SELECT name, description, agents_allowed, invitable FROM groups WHERE id = $1 FOR UPDATE',
           [groupId],
         );
         const before = rows[0];
@@ -183,6 +196,10 @@ export const handlers = {
         const renamed = name !== undefined && name !== before.name;
         if (renamed && defaults.includes(before.name)) throw defaultGroupConflict(before.name);
         if (renamed && defaults.includes(name)) throw defaultGroupConflict(name);
+        // The name the group has after this change decides whether it may be invitable.
+        const finalName = name ?? before.name;
+        const finalInvitable = invitable ?? before.invitable;
+        if (finalInvitable && hasPrivilegedPart(finalName)) throw notInvitableConflict(finalName);
 
         const afterName = name ?? before.name;
         const afterFlag = agentsAllowed !== undefined ? agentsAllowed : before.agents_allowed;
@@ -199,7 +216,8 @@ export const handlers = {
           `UPDATE groups
               SET name = COALESCE($2, name),
                   description = COALESCE($3, description),
-                  agents_allowed = CASE WHEN $4::boolean THEN $5::boolean ELSE agents_allowed END
+                  agents_allowed = CASE WHEN $4::boolean THEN $5::boolean ELSE agents_allowed END,
+                  invitable = COALESCE($6, invitable)
             WHERE id = $1`,
           [
             groupId,
@@ -207,6 +225,7 @@ export const handlers = {
             description ?? null,
             agentsAllowed !== undefined,
             agentsAllowed ?? null,
+            invitable ?? null,
           ],
         );
         /** @type {string[]} */
@@ -216,6 +235,7 @@ export const handlers = {
           fields.push('description');
         if (agentsAllowed !== undefined && agentsAllowed !== before.agents_allowed)
           fields.push('agents_allowed');
+        if (invitable !== undefined && invitable !== before.invitable) fields.push('invitable');
         const agentIds = losesAgentAccess ? await agentIdsHoldingGroup(client, groupId) : [];
         return { row: await findGroup(client, groupId), fields, groupId, agentIds };
       });
