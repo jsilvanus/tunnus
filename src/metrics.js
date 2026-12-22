@@ -87,7 +87,7 @@ export function createMetrics() {
     collect: async () => {
       if (!scrapePool) return;
       const { rows } = await scrapePool.query(
-        'SELECT status, count(*)::int AS n FROM users GROUP BY status',
+        "SELECT status, count(*)::int AS n FROM users WHERE account_type = 'person' GROUP BY status",
       );
       users.reset();
       for (const row of rows) users.set({ status: row.status }, row.n);

@@ -128,7 +128,7 @@ export function createDirectoryRouter({ pool, keyEncryptionSecret, issuer }) {
       const { rows } = await pool.query(
         `${VISIBLE_CTE}
            SELECT ${CARD_COLUMNS} FROM users u
-            WHERE u.id = $2 AND u.status = 'active'
+            WHERE u.id = $2 AND u.status = 'active' AND u.account_type = 'person'
               AND u.id IN (SELECT user_id FROM visible)`,
         [res.locals.directoryGroups, sub],
       );
@@ -171,7 +171,7 @@ export function createDirectoryRouter({ pool, keyEncryptionSecret, issuer }) {
               WHERE age.implied_group_id = (SELECT id FROM groups WHERE name = $2)
            )
            SELECT ${CARD_COLUMNS} FROM users u
-            WHERE u.status = 'active'
+            WHERE u.status = 'active' AND u.account_type = 'person'
               AND u.id IN (SELECT user_id FROM visible)
               AND u.id IN (SELECT user_id FROM target_members)
             ORDER BY u.display_name

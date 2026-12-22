@@ -159,6 +159,17 @@ last hour, across all its sign-in pages. The checks and inserts run under
 advisory locks, so concurrent requests cannot exceed a limit. See
 [`security.md`](security.md) for the threat model.
 
+## Agent accounts
+
+A person can create accounts for their software agents. An agent signs in as itself, with
+the groups its owner picked, and never with the owner's identity. The feature is off until
+`AGENTS_ENABLED=true`. `AGENT_OWNER_GROUPS` limits who may create agents (empty: every person),
+`AGENT_MAX_PER_OWNER` (default 10) caps the number per owner, `AGENT_DEFAULT_DAYS` (default 90)
+sets the expiry of a new or renewed agent, and `AGENT_RESOURCE_URLS` lists the https resources
+that agents may reach through metadata-document clients. Agents have no address and no
+sign-in code; their tokens never carry the owner's address. The owner's pages and the browser
+approval are built in later phases; see [`agent-accounts-plan.md`](agent-accounts-plan.md).
+
 ## Required settings and secrets
 
 | Setting                                                                    | Notes                                                                                                                                                                                      |

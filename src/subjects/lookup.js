@@ -2,6 +2,7 @@ import express from 'express';
 import { sendError } from '../admin/errors.js';
 import { loadJwks } from '../oidc/keys.js';
 import { verifyMcpJwt } from '../mcp/oauth.js';
+import { isAccountActive } from '../accounts.js';
 
 /** Scope a service client needs (see src/oidc/serviceScopes.js). */
 export const LOOKUP_SCOPE = 'subject:lookup';
@@ -21,10 +22,26 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 export async function lookupSubjects(pool, subjects) {
   const unique = [...new Set(subjects)];
-  const { rows } = await pool.query('SELECT id, status FROM users WHERE id = ANY($1::uuid[])', [
-    unique,
-  ]);
-  const byId = new Map(rows.map((r) => [String(r.id), String(r.status)]));
+  const { rows } = await pool.query(
+    `SELECT u.id, u.status, u.account_type, o.status AS owner_status,
+            o.activates_at AS owner_activates_at, o.disables_at AS owner_disables_at
+       FROM users u
+       LEFT JOIN users o ON o.id = u.owner_user_id
+      WHERE u.id = ANY($1::uuid[])`,
+    [unique],
+  );
+  const byId = new Map(
+    rows.map((r) => {
+      // An agent works only while its owner's account is active (see isAccountUsable).
+      const ownerActive = isAccountActive({
+        status: r.owner_status,
+        activates_at: r.owner_activates_at,
+        disables_at: r.owner_disables_at,
+      });
+      const disabledByOwner = r.account_type === 'agent' && r.status === 'active' && !ownerActive;
+      return [String(r.id), disabledByOwner ? 'disabled' : String(r.status)];
+    }),
+  );
   return subjects.map((sub) => ({ sub, status: byId.get(sub) ?? 'not_found' }));
 }
 

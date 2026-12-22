@@ -5,6 +5,8 @@ import {
   revokeUserSessions as revokeSessionRows,
 } from '../../accounts.js';
 import { dispatchAllBackchannelLogouts } from '../../oidc/backchannel.js';
+import { endOwnerAgentSessions } from '../../agents.js';
+import { isReservedAgentEmail } from '../../agentRules.js';
 import { buildOtpAuthUri, encryptTotpSecret, generateTotpSecret } from '../../totp.js';
 import { AdminError } from '../errors.js';
 import { page } from '../paging.js';
@@ -128,7 +130,8 @@ export const handlers = {
     const after = ctx.query.cursor === undefined ? null : cursorField(ctx.query.cursor, 'email');
     const { rows } = await ctx.pool.query(
       `${USER_SELECT}
-        WHERE ($1::text IS NULL OR u.email ILIKE $1 OR u.display_name ILIKE $1 OR u.title ILIKE $1)
+        WHERE u.account_type = 'person'
+          AND ($1::text IS NULL OR u.email ILIKE $1 OR u.display_name ILIKE $1 OR u.title ILIKE $1)
           AND ($2::text IS NULL OR u.email = $2)
           AND ($3::text IS NULL OR u.status = $3)
           AND ($4::boolean IS NULL OR u.is_admin = $4)
@@ -264,6 +267,10 @@ export const handlers = {
       );
     }
 
+    if (isReservedAgentEmail(normalizeEmail(resolvedEmail))) {
+      throw new AdminError(400, 'invalid_request', 'This email address is reserved');
+    }
+
     let id;
     try {
       id = await inTransaction(ctx.pool, async (client) => {
@@ -369,17 +376,23 @@ export const handlers = {
           : null;
     const disablesVal =
       body.disables_at === undefined ? null : body.disables_at ? new Date(body.disables_at) : null;
+    if (email !== null && isReservedAgentEmail(email)) {
+      throw new AdminError(400, 'invalid_request', 'This email address is reserved');
+    }
 
     let result;
     try {
       result = await inTransaction(ctx.pool, async (client) => {
         const activeAdmins = await lockActiveAdmins(client);
         const { rows } = await client.query(
-          'SELECT email, display_name, title, phone_number, activates_at, disables_at, status, is_admin FROM users WHERE id = $1 FOR UPDATE',
+          'SELECT email, display_name, title, phone_number, activates_at, disables_at, status, is_admin, account_type FROM users WHERE id = $1 FOR UPDATE',
           [userId],
         );
         const before = rows[0];
         if (!before) throw notFound('User not found');
+        if (before.account_type === 'agent' && body.is_admin === true) {
+          throw new AdminError(409, 'agent_account', 'An agent cannot be an administrator');
+        }
 
         const status = body.status ?? before.status;
         const isAdmin = body.is_admin ?? before.is_admin;
@@ -397,7 +410,13 @@ export const handlers = {
                   phone_number = CASE WHEN $8::boolean THEN $9 ELSE phone_number END,
                   activates_at = CASE WHEN $10::boolean THEN $11 ELSE activates_at END,
                   disables_at = CASE WHEN $12::boolean THEN $13 ELSE disables_at END,
-                  disabled_at = CASE WHEN $4 = 'disabled' THEN now() WHEN $4 = 'active' THEN NULL ELSE disabled_at END
+                  disabled_at = CASE WHEN $4 = 'disabled' THEN now() WHEN $4 = 'active' THEN NULL ELSE disabled_at END,
+                  admin_locked = CASE
+                    WHEN account_type <> 'agent' THEN false
+                    WHEN $4 = 'disabled' THEN true
+                    WHEN $4 = 'active' THEN false
+                    ELSE admin_locked
+                  END
             WHERE id = $1`,
           [
             userId,
@@ -452,6 +471,17 @@ export const handlers = {
       });
     } catch (err) {
       throw mapEmailConflict(err);
+    }
+
+    // Disabling a person also ends their agents' sessions. The agents keep their own status.
+    if (body.status === 'disabled') {
+      void endOwnerAgentSessions(
+        { pool: ctx.pool, config: ctx.config, getProvider: ctx.getProvider },
+        userId,
+        'owner_disabled',
+      ).catch((err) => {
+        logger.warn({ err: errorFields(err), userId }, 'ending agent sessions failed on disable');
+      });
     }
 
     if (body.status === 'disabled' && ctx.getProvider) {

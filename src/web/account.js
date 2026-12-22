@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import express from 'express';
-import { isAccountActive, loadUser } from '../accounts.js';
+import { isAccountUsable, loadUser } from '../accounts.js';
 import { audit } from '../audit.js';
 import { consume, getVerified, issueCode, verifyCode } from '../codes.js';
 import { isValidEmail } from '../emailAddress.js';
@@ -342,7 +342,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           [acct.user.id],
         ),
         pool.query(
-          "SELECT id, email, display_name FROM users WHERE status = 'active' ORDER BY display_name, email LIMIT 500",
+          "SELECT id, email, display_name FROM users WHERE status = 'active' AND account_type = 'person' ORDER BY display_name, email LIMIT 500",
         ),
       ]);
       tokenRowsForMcp = tokenRows;
@@ -415,7 +415,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (isAdmin) {
       const [userListRes, allGroupsRes] = await Promise.all([
         pool.query(
-          "SELECT id, email, display_name FROM users WHERE status = 'active' ORDER BY display_name, email LIMIT 500",
+          "SELECT id, email, display_name FROM users WHERE status = 'active' AND account_type = 'person' ORDER BY display_name, email LIMIT 500",
         ),
         pool.query('SELECT id, name FROM groups ORDER BY name LIMIT 200'),
       ]);
@@ -521,7 +521,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           ? `${config.issuer}/profile-photo/${acct.user.profile_photo_id}`
           : null,
       status: acct.user.status,
-      isActive: isAccountActive(acct.user),
+      isActive: isAccountUsable(acct.user),
       activatesAt: acct.user.activates_at || null,
       disablesAt: acct.user.disables_at || null,
       groups: acct.user.groups,
@@ -724,7 +724,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     const [subjects, userRows, grantRows, tokenRows] = await Promise.all([
       listMcpIdentityDirectory(pool, acct.user.id),
       pool.query(
-        "SELECT id, email, display_name FROM users WHERE status = 'active' ORDER BY display_name, email LIMIT 500",
+        "SELECT id, email, display_name FROM users WHERE status = 'active' AND account_type = 'person' ORDER BY display_name, email LIMIT 500",
       ),
       pool.query(
         `SELECT payload FROM oidc_payloads
@@ -1032,7 +1032,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
 
         const userQuery = await pool.query(
           `SELECT id, email, display_name FROM users
-            WHERE (id::text = $1 OR lower(email) = lower($1)) AND status = 'active'
+            WHERE (id::text = $1 OR lower(email) = lower($1)) AND status = 'active' AND account_type = 'person'
             LIMIT 1`,
           [text],
         );
