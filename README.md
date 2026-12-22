@@ -114,6 +114,13 @@ list can be executed from the CLI (`tunnus mcp commit`) or by MCP via
 `executeCommitList` while the 15-minute window is active. Admin token management
 remains CLI-only so sensitive tokens never enter an AI context.
 
+## Agent accounts
+
+A person can own agents: software accounts with their own id and the groups the owner
+picked. The feature is off by default (`AGENTS_ENABLED`). Application developers should
+read [`docs/agents-for-app-developers.md`](docs/agents-for-app-developers.md). Owners
+should read the "How to use" section of [`docs/agent-accounts-plan.md`](docs/agent-accounts-plan.md).
+
 ## Licence
 
 [EUPL-1.2](LICENSE).

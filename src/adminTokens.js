@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { AgentAccountError } from './agentRules.js';
 
 /** Format of an admin token: `tun_` and 43 base64url characters (32 random bytes). */
 export const TOKEN_PATTERN = /^tun_[A-Za-z0-9_-]{43}$/;
@@ -27,6 +28,13 @@ export async function createAdminToken(
   pool,
   { userId, label, expiresInDays = 90, createdBy = null },
 ) {
+  const { rows: owners } = await pool.query('SELECT account_type FROM users WHERE id = $1', [
+    userId,
+  ]);
+  // An agent never holds an admin token (docs/agent-accounts-plan.md, phase 6). The database
+  // trigger on admin_tokens is the backstop.
+  if (owners[0]?.account_type === 'agent')
+    throw new AgentAccountError('Agents hold no admin token');
   const token = generateToken();
   const { rows } = await pool.query(
     `INSERT INTO admin_tokens (user_id, token_hash, label, created_by, expires_at)

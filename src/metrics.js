@@ -81,7 +81,7 @@ export function createMetrics() {
   /** @type {Gauge<'status'>} */
   const users = new Gauge({
     name: 'tunnus_users',
-    help: 'Accounts by status',
+    help: 'People by status (agent accounts are not counted here; see tunnus_agents)',
     labelNames: ['status'],
     registers: [registry],
     collect: async () => {
@@ -91,6 +91,32 @@ export function createMetrics() {
       );
       users.reset();
       for (const row of rows) users.set({ status: row.status }, row.n);
+    },
+  });
+  // Agent accounts by state. One label only, with a fixed set of values: no owner or agent ids.
+  const agents = new Gauge({
+    name: 'tunnus_agents',
+    help: 'Agent accounts by status: active, disabled (paused by the owner or expired), admin_disabled',
+    labelNames: ['status'],
+    registers: [registry],
+    collect: async () => {
+      if (!scrapePool) return;
+      const { rows } = await scrapePool.query(
+        `SELECT CASE
+                  WHEN admin_locked THEN 'admin_disabled'
+                  WHEN status = 'disabled' THEN 'disabled'
+                  ELSE 'active'
+                END AS state,
+                count(*)::int AS n
+           FROM users
+          WHERE account_type = 'agent'
+          GROUP BY 1`,
+      );
+      agents.reset();
+      for (const state of ['active', 'disabled', 'admin_disabled']) {
+        agents.set({ status: state }, 0);
+      }
+      for (const row of rows) agents.set({ status: row.state }, row.n);
     },
   });
 

@@ -555,7 +555,9 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         typeof req.query.user_search === 'string' ? req.query.user_search.trim() : '';
       if (userSearch) {
         const { rows } = await pool.query(
-          'SELECT id, email, display_name FROM users WHERE email = $1 OR id::text = $1 OR display_name ILIKE $2 LIMIT 1',
+          `SELECT id, email, display_name FROM users
+            WHERE (email = $1 OR id::text = $1 OR display_name ILIKE $2) AND account_type = 'person'
+            LIMIT 1`,
           [userSearch, `%${userSearch}%`],
         );
         if (rows[0]) {
@@ -1319,7 +1321,16 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       );
     }
 
-    const { rows: uRows } = await pool.query('SELECT id, email FROM users WHERE id = $1', [userId]);
+    const { rows: uRows } = await pool.query(
+      'SELECT id, email, account_type FROM users WHERE id = $1',
+      [userId],
+    );
+    if (uRows[0]?.account_type === 'agent') {
+      return void res.redirect(
+        302,
+        `${config.basePath}/account?user_search=${encodeURIComponent(userSearch)}&admin_error=${encodeURIComponent('An agent account cannot be added to a group')}`,
+      );
+    }
     if (!uRows[0]) {
       return void res.redirect(
         302,

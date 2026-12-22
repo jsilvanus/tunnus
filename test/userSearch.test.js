@@ -45,6 +45,8 @@ describe('user directory and autofill account search', () => {
     expect(/** @type {any} */ (res.body).items).toHaveLength(1);
     expect(/** @type {any} */ (res.body).items[0]).toEqual({
       id: 'u-1',
+      account_type: 'person',
+      owner: null,
       email: 'anna.pastori@example.org',
       display_name: 'Anna Pastori',
       title: 'Kirkkoherra',

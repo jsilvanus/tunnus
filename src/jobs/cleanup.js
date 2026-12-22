@@ -2,8 +2,9 @@ import { deleteUserAccount } from '../accounts.js';
 import { dispatchAllBackchannelLogouts } from '../oidc/backchannel.js';
 import { audit } from '../audit.js';
 import { enqueueSubjectEvent } from '../subjects/events.js';
-import { endOwnerAgentSessions } from '../agents.js';
+import { endOwnerAgentSessions, sendDeletionLogouts } from '../agents.js';
 import { deleteExpiredAgentEmailRequests } from '../agentEmail.js';
+import { logger as appLogger } from '../logger.js';
 
 /**
  * Cleanup tasks and the runner that executes them in order. Every time comparison uses the
@@ -206,10 +207,11 @@ export async function warnInactiveUsers({ pool, config, mailer, logger, now, cap
  * Agents are never deleted for inactivity on their own; they go with their owner (deleteUserAccount).
  * Each deletion re-checks the condition under a row lock, so a sign-in that happens in
  * the meantime keeps the account. Uses the same delete path as the admin API.
- * @param {{ pool: import('pg').Pool, config: import('../config.js').Config, now: Date }} deps
+ * The person's agents go too, and each gets back-channel logout first (sendDeletionLogouts).
+ * @param {{ pool: import('pg').Pool, config: import('../config.js').Config, now: Date, getProvider?: () => any }} deps
  * @returns {Promise<number>}
  */
-export async function deleteInactiveUsers({ pool, config, now }) {
+export async function deleteInactiveUsers({ pool, config, now, getProvider }) {
   const { inactiveUserDeleteDays, inactiveUserWarnDays } = config.retention;
   if (inactiveUserDeleteDays === 0) return 0;
 
@@ -228,6 +230,12 @@ export async function deleteInactiveUsers({ pool, config, now }) {
     );
     let roundDeleted = 0;
     for (const row of rows) {
+      // Logouts go out before the rows go (the deletion revokes the sessions in its transaction).
+      try {
+        await sendDeletionLogouts({ pool, config, getProvider }, row.id, 'account_deleted');
+      } catch (err) {
+        appLogger.warn({ err: errorMessage(err), userId: row.id }, 'deletion logouts failed');
+      }
       const removed = await inTransaction(pool, async (client) => {
         const { rows: locked } = await client.query(
           `SELECT id FROM users WHERE id = $1 AND ${eligible} FOR UPDATE`,
@@ -503,7 +511,7 @@ export async function runCleanup({
       warnInactiveUsers({ pool, config, mailer, logger, now, cap: config.limits.mailPerDay }),
     );
     const deleted = await task('inactive_deletes', 0, () =>
-      deleteInactiveUsers({ pool, config, now }),
+      deleteInactiveUsers({ pool, config, now, getProvider }),
     );
 
     /** @type {CleanupResult} */

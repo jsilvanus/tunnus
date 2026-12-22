@@ -92,6 +92,25 @@ describe('MCP restricted identity modes', () => {
     expect(JSON.stringify(result)).not.toContain('person@example.org');
   });
 
+  it('restricted modes drop an agent owner, with the owner id and name', async () => {
+    const OWNER_ID = 'a0000000-0000-4000-8000-000000000001';
+    const agent = {
+      ...USER,
+      account_type: 'agent',
+      owner: { id: OWNER_ID, name: 'Owner Name' },
+      email: null,
+    };
+    const { client } = await connect({
+      mode: 'pseudo_ref',
+      callApi: async () => ({ status: 200, body: { items: [agent], next_cursor: null } }),
+    });
+    const result = await client.callTool({ name: 'listUsers', arguments: {} });
+    expect(result.structuredContent.items[0]).toMatchObject({ account_type: 'agent' });
+    expect(result.structuredContent.items[0]).not.toHaveProperty('owner');
+    expect(JSON.stringify(result)).not.toContain('Owner Name');
+    expect(JSON.stringify(result)).not.toContain(OWNER_ID);
+  });
+
   it('does not expose direct-identity search filters in restricted mode', () => {
     const tools = mcpTools(spec, 'pseudo_ref');
     const listUsers = /** @type {any} */ (tools.find((tool) => tool.name === 'listUsers'));

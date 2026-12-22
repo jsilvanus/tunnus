@@ -382,6 +382,7 @@ describe('formatting', () => {
     const [header, row] = text.trimEnd().split('\n');
     expect(header.trim().split(/\s+/)).toEqual([
       'id',
+      'account_type',
       'email',
       'display_name',
       'title',

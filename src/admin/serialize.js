@@ -1,3 +1,5 @@
+import { agentAddressOf } from '../agentRules.js';
+
 /**
  * Row-to-JSON mapping shared by the admin handlers. Field sets follow the schemas in openapi.yaml.
  */
@@ -22,7 +24,9 @@ export const USER_SELECT = `WITH RECURSIVE all_group_edges AS (
      )
      SELECT u.id, u.email, u.display_name, u.title, u.phone_number, u.status, u.is_admin,
        u.created_at, u.last_login_at, u.last_email_verified_at, u.totp_enabled_at,
-       u.activates_at, u.disables_at, u.disabled_at,
+       u.activates_at, u.disables_at, u.disabled_at, u.account_type,
+       (SELECT jsonb_build_object('id', o.id, 'name', o.display_name)
+          FROM users o WHERE o.id = u.owner_user_id) AS owner,
        (SELECT count(*)::int FROM passkeys p WHERE p.user_id = u.id) AS passkey_count,
        COALESCE(array_agg(DISTINCT g.name ORDER BY g.name) FILTER (WHERE g.name IS NOT NULL), '{}') AS groups
   FROM users u
@@ -41,13 +45,17 @@ function iso(v) {
 }
 
 /**
- * The User schema.
+ * The User schema. For an agent, `email` is its confirmed address or null, never the placeholder
+ * (docs/agent-accounts-plan.md). `owner` is the owner's id and name, null for a person.
  * @param {Record<string, any>} row a USER_SELECT row
  */
 export function userJson(row) {
+  const isAgent = row.account_type === 'agent';
   return {
     id: row.id,
-    email: row.email,
+    account_type: isAgent ? 'agent' : 'person',
+    owner: isAgent && row.owner ? { id: row.owner.id, name: row.owner.name } : null,
+    email: isAgent ? agentAddressOf(row) : row.email,
     display_name: row.display_name,
     title: row.title ?? null,
     phone_number: row.phone_number ?? null,
@@ -94,6 +102,7 @@ export function groupJson(row, defaultGroups) {
     name: row.name,
     description: row.description,
     is_default: defaultGroups.includes(row.name),
+    agents_allowed: row.agents_allowed ?? null,
     member_count: Number(row.member_count),
   };
 }

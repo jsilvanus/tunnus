@@ -40,6 +40,8 @@ describe('openapi.yaml and handlers', () => {
     const user = createSpecValidators(spec, operations).component('User');
     const good = {
       id: '6f1c2a4e-7b8d-4e9f-9a0b-1c2d3e4f5a6b',
+      account_type: 'person',
+      owner: null,
       email: 'anna@example.org',
       display_name: 'Anna',
       status: 'active',

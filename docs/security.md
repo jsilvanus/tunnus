@@ -137,6 +137,112 @@ The design and build phases are in [`passkeys-plan.md`](passkeys-plan.md).
   emailed code. As with an emailed code, they can still open their own account
   page.
 
+## Agent accounts
+
+Agents are accounts that a person owns (see [`agent-accounts-plan.md`](agent-accounts-plan.md)).
+This section says who can do what, and what remains open.
+
+### Who can do what
+
+| Actor            | Can                                                                                                                                                                                                                           | Limited by                                                                                                                                                                                                          |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Owner (a person) | Create, rename, renew, pause, resume and delete their agents. Pick groups for an agent from the groups the owner holds. Ask for, confirm and remove an agent's address. Approve an agent's sign-in code in their own browser. | Owner must be active. `AGENT_OWNER_GROUPS` (if set) and `AGENT_MAX_PER_OWNER`. Pages show only the owner's own agents; another person's agent gives "not found".                                                    |
+| Agent            | Sign in to clients that accept agents and get tokens with its effective groups.                                                                                                                                               | Owner active; client `allow_agents`; agent not paused, expired or locked by an administrator. An agent cannot open the account pages, hold a group of a person, hold an admin token, or have sign-in codes or TOTP. |
+| Administrator    | List and filter agents, disable, enable, delete, and set `agents_allowed` on groups.                                                                                                                                          | Admin API audit (`admin.<operation>`). An administrator cannot make an agent an administrator, add it to a group, set its address, or create one through the API (`409 agent_account`).                             |
+| Relying party    | Receives the agent claims (`account_type`, `agent_owner`, name suffix).                                                                                                                                                       | Client flag `allow_agents` (default off). A metadata-document client gets agents only for `AGENT_RESOURCE_URLS`.                                                                                                    |
+
+### Owner responsibility
+
+The owner answers for what the agent does with its groups and its address. The owner should
+pick the fewest groups the agent needs, pause or delete agents that are no longer used, and
+approve only a code they were expecting from their own agent. An approval gives the agent its
+own rights, never the owner's.
+
+### Group rules
+
+- An agent holds only groups that agents may hold. A group is open to agents when
+  `agents_allowed` is `true`. When it is `null` (the default), the name rule decides: a name
+  part (split on `/ . _ @ -`) that is `admin`, `admins`, `superuser` or `owner` closes the group.
+  The group `admin` is never open to agents, whatever the flag says.
+- Picks are not expanded through group rules. An agent gets exactly the groups picked, and only
+  while the owner still holds them.
+- Effective groups are worked out again every time claims are issued, so a lost group goes at
+  the next refresh.
+- When a group stops being open to agents, or is deleted, the sessions of the agents that held
+  it end with back-channel logout.
+- No route adds an agent to a person's group: the admin API, the group create route, the account
+  page, and the MCP tools all refuse it with `409 agent_account`. Migration 023 adds a database
+  trigger that refuses `user_groups` and `admin_tokens` rows for an agent, as a last check.
+
+### Fail-closed clients
+
+- A client refuses agents unless `allow_agents` is true. The check runs at code issue, refresh,
+  userinfo and `prompt=none`, so a client that does not accept agents never sees one.
+- A metadata-document client (an https `client_id`) describes itself, so its own word does not
+  count. It gets agents only for the resources listed in `AGENT_RESOURCE_URLS`.
+
+### Email address rules
+
+- An agent's placeholder address (`agent-<id>@agents.invalid`) never appears in a token, a
+  mail, an admin response or a sign-in. It is shown as `null`.
+- An address counts only after the owner types the code mailed to it. A taken address gets the
+  same answer as a new one, so the page does not reveal who has an account.
+- An agent never signs in with its address.
+- `AGENT_EMAIL_DOMAINS` limits which domains a new address may use.
+- Administrators cannot set an agent's address. Deleting the agent frees the address.
+
+### Continue-as session isolation
+
+The owner's browser can connect an application as one of the owner's agents. The authorization
+uses a separate result key and a throwaway session for that one request. The owner's session row
+and cookie are not changed. The checks run again at resume, from the database. A failed check
+gives `access_denied`, and a request that would open a new prompt is refused. Choices are limited
+per IP by `RATE_LIMIT_CONTINUE_AS_PER_IP_PER_MINUTE`.
+
+### Logout order
+
+Back-channel logout goes out before the sessions are revoked. A disable, a delete, a pause, a
+group removal and an address change all follow this order, and the revoke runs again
+after the logout. Deleting a person sends a logout for the person and for each agent before the rows
+go. Inactivity cleanup does the same.
+
+### Audit events
+
+All agent events are audited with the owner as actor (`actor_user_id`) and the agent as target.
+No event holds an address or a code.
+
+| Action                         | Written when                               | Details                               |
+| ------------------------------ | ------------------------------------------ | ------------------------------------- |
+| `user.agent_created`           | the owner creates an agent                 | `groups` (names)                      |
+| `user.agent_renamed`           | the owner renames an agent                 | none                                  |
+| `user.agent_groups_changed`    | the owner changes the groups               | `added`, `removed` (names)            |
+| `user.agent_renewed`           | the owner renews an agent                  | none                                  |
+| `user.agent_paused`            | the owner pauses an agent                  | none                                  |
+| `user.agent_resumed`           | the owner resumes an agent                 | none                                  |
+| `user.agent_deleted`           | the owner deletes an agent                 | none                                  |
+| `user.agent_email_requested`   | the owner asks for an address              | none                                  |
+| `user.agent_email_confirmed`   | the owner confirms an address              | none                                  |
+| `user.agent_email_removed`     | the owner removes an address               | none                                  |
+| `user.agent_login_approved`    | the owner approves an agent's sign-in code | `client_id`                           |
+| `user.agent_login_code_failed` | a wrong approval code is typed             | none (counts the owner's wrong codes) |
+
+Administrator actions on agents are audited as ordinary admin calls (`admin.updateUser`,
+`admin.updateGroup`, and so on).
+
+### Residual risks
+
+- **Phishing for approval.** Someone can trick an owner into approving a code they made. The
+  page says to approve only expected codes. The attacker then gets the agent's groups only.
+- **Apps with their own sessions.** An application that keeps its own session keeps the groups
+  it read at sign-in until that session ends. Tunnus sends logout for paused, deleted, removed
+  and locked agents, but an app that ignores back-channel logout keeps working until then.
+- **Owner loses a group.** The agent keeps the group until its next token refresh. The access
+  token lives 1 hour, so the window is short. No logout is sent for this case.
+- **Apps that link accounts by email.** An app that links accounts by address can be fooled when
+  an address moves. If an agent's address is moved to another agent, or a deleted agent's address
+  is reused, the new holder can be linked to the old account in that app. Apps that link by email
+  should check `account_type` and `sub` first.
+
 ## Other points
 
 - Responses for known and unknown addresses are the same. Mail sending runs in

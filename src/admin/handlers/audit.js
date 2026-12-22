@@ -51,6 +51,19 @@ function auditJson(row) {
   };
 }
 
+/**
+ * True unless the event names an agent as actor or target, or its details contain an agent's id or
+ * confirmed address (the placeholder address is never stored in details).
+ */
+const NO_AGENT_INVOLVED = `NOT EXISTS (
+  SELECT 1 FROM users a
+   WHERE a.account_type = 'agent'
+     AND (a.id = audit_events.actor_user_id
+          OR a.id::text = audit_events.target_id
+          OR position(a.id::text IN audit_events.details::text) > 0
+          OR (a.email NOT LIKE '%@agents.invalid'
+              AND position(lower(a.email) IN lower(audit_events.details::text)) > 0)))`;
+
 export const handlers = {
   /**
    * Newest first (id descending). Filters combine with AND.
@@ -87,6 +100,10 @@ export const handlers = {
     if (q.since !== undefined) bind('at >= ?::timestamptz', q.since);
     if (q.until !== undefined) bind('at < ?::timestamptz', q.until);
     if (q.cursor !== undefined) bind('id < ?::bigint', cursorId(q.cursor));
+    // Restricted MCP identity modes leave out every event that involves an agent, so no agent id,
+    // name, address or owner is listed (the rows are dropped here, so paging stays exact).
+    const identityMode = /** @type {{ identityMode?: string }} */ (ctx).identityMode;
+    if (identityMode && identityMode !== 'open') where.push(NO_AGENT_INVOLVED);
 
     params.push(limit + 1);
     const sql = `SELECT id, at, actor_user_id, action, target_type, target_id, ip, details

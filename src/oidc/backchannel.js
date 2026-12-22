@@ -3,6 +3,10 @@ import { getActiveKey } from './keys.js';
 import { revokeUserSessions } from '../accounts.js';
 import { audit } from '../audit.js';
 import { errorFields, logger } from '../logger.js';
+import { forEachLimit } from '../concurrency.js';
+
+/** Logouts in flight at once, across the clients of one account. */
+export const BACKCHANNEL_CONCURRENCY = 5;
 
 /**
  * Build and sign an RS256 logout_token JWT.
@@ -177,7 +181,9 @@ export async function dispatchBackchannelLogout({
 
 /**
  * Dispatch backchannel logout and MCP revocation to ALL clients where the user has active grants,
- * sessions, or tokens, then revoke all sessions and admin tokens.
+ * sessions, or tokens, then revoke all sessions and admin tokens. With `revoke: false` the
+ * logouts are sent and nothing is revoked (used before a deletion, which revokes in its own
+ * transaction, so that a failed deletion does not end anyone's sessions).
  * @param {{
  *   config: import('../config.js').Config,
  *   pool: import('pg').Pool,
@@ -185,6 +191,7 @@ export async function dispatchBackchannelLogout({
  *   userId: string,
  *   events?: Record<string, any>,
  *   reason?: string,
+ *   revoke?: boolean,
  * }} params
  * @returns {Promise<{ clientIds: string[], count: number }>}
  */
@@ -195,6 +202,7 @@ export async function dispatchAllBackchannelLogouts({
   userId,
   events,
   reason = 'account_disabled',
+  revoke = true,
 }) {
   const { rows } = await pool.query(
     `SELECT DISTINCT payload->>'clientId' AS client_id
@@ -206,7 +214,9 @@ export async function dispatchAllBackchannelLogouts({
   const clientIds = rows.map((r) => r.client_id).filter(Boolean);
 
   if (getProvider) {
-    for (const clientId of clientIds) {
+    // In parallel, at most BACKCHANNEL_CONCURRENCY at a time: one slow client (up to its 5 s timeout)
+    // does not hold up the others. Each dispatch catches its own errors, so one failure stays alone.
+    await forEachLimit(clientIds, BACKCHANNEL_CONCURRENCY, async (clientId) => {
       try {
         await dispatchBackchannelLogout({
           config,
@@ -225,9 +235,10 @@ export async function dispatchAllBackchannelLogouts({
           'failed to dispatch backchannel logout in broadcast',
         );
       }
-    }
+    });
   }
 
+  if (!revoke) return { clientIds, count: 0 };
   const revokedCount = await revokeUserSessions(pool, userId);
   await pool.query(
     'UPDATE admin_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
