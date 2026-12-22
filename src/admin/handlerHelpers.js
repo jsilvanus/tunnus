@@ -89,24 +89,45 @@ export async function resolveGroup(db, ref) {
 
 /**
  * Resolve a user reference (UUID or email address) to a user row ({ id, email }).
+ * With `personOnly`, an agent that the reference names is refused with 409 `agent_account`: the
+ * caller is about to give the account a person's right (docs/agent-accounts-plan.md, phase 6).
  * @param {any} db
  * @param {string} ref
+ * @param {{ personOnly?: boolean }} [options]
  * @returns {Promise<{ id: string, email: string }>}
  */
-export async function resolveUser(db, ref) {
+export async function resolveUser(db, ref, { personOnly = false } = {}) {
   const str = String(ref).trim();
+  /** @type {{ id: string, email: string, account_type: string } | undefined} */
+  let found;
   if (str.includes('@')) {
-    const { rows } = await db.query('SELECT id, email FROM users WHERE email = $1', [
+    const { rows } = await db.query('SELECT id, email, account_type FROM users WHERE email = $1', [
       str.toLowerCase(),
     ]);
-    if (rows[0]) return { id: String(rows[0].id), email: rows[0].email };
+    found = rows[0];
   } else {
-    const { rows } = await db.query('SELECT id, email FROM users WHERE id = $1', [str]);
-    if (rows[0]) return { id: String(rows[0].id), email: rows[0].email };
-    const byEmail = await db.query('SELECT id, email FROM users WHERE email = $1', [
-      str.toLowerCase(),
+    const { rows } = await db.query('SELECT id, email, account_type FROM users WHERE id = $1', [
+      str,
     ]);
-    if (byEmail.rows[0]) return { id: String(byEmail.rows[0].id), email: byEmail.rows[0].email };
+    found = rows[0];
+    if (!found) {
+      const byEmail = await db.query('SELECT id, email, account_type FROM users WHERE email = $1', [
+        str.toLowerCase(),
+      ]);
+      found = byEmail.rows[0];
+    }
   }
-  throw notFound(`User not found: ${ref}`);
+  if (!found) throw notFound(`User not found: ${ref}`);
+  if (personOnly && found.account_type === 'agent') throw agentAccountRefused();
+  return { id: String(found.id), email: found.email };
+}
+
+/**
+ * The 409 for giving an agent a person's right.
+ * @param {string} [message]
+ */
+export function agentAccountRefused(
+  message = 'An agent account cannot be given this right. Agents never hold groups or admin tokens.',
+) {
+  return new AdminError(409, 'agent_account', message);
 }

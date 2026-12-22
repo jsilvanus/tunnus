@@ -45,6 +45,7 @@ describe('create and read', () => {
       name: 'staff',
       description: 'Staff',
       is_default: false,
+      agents_allowed: null,
       member_count: 0,
     });
     const audit = await t.pool.query(

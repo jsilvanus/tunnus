@@ -1,5 +1,8 @@
 import { AdminError } from '../errors.js';
 import { page } from '../paging.js';
+import { isGroupAllowedForAgents } from '../../agentRules.js';
+import { agentIdsHoldingGroup, endAgentsSessions, revokeAgentSessions } from '../../agents.js';
+import { logger, errorFields } from '../../logger.js';
 import { groupJson, membershipJson } from '../serialize.js';
 import {
   conflict,
@@ -16,7 +19,7 @@ import {
 /** @typedef {import('../types.js').HandlerResult} HandlerResult */
 /** @typedef {import('../../accounts.js').Queryable} Queryable */
 
-const GROUP_SELECT = `SELECT g.id, g.name, g.description, count(ug.user_id)::int AS member_count
+const GROUP_SELECT = `SELECT g.id, g.name, g.description, g.agents_allowed, count(ug.user_id)::int AS member_count
   FROM groups g
   LEFT JOIN user_groups ug ON ug.group_id = g.id`;
 const GROUP_GROUP_BY = 'GROUP BY g.id';
@@ -53,6 +56,22 @@ async function findMembership(db, userId, groupId) {
 function mapNameConflict(err) {
   if (isUniqueViolation(err)) return conflict('Group name already exists');
   return err;
+}
+
+/**
+ * Logout for agents that lost a group, then a second revoke of their sessions.
+ * @param {HandlerContext} ctx
+ * @param {string[]} agentIds
+ * @param {string} reason
+ */
+async function endAgentsAfterGroupChange(ctx, agentIds, reason) {
+  const deps = { pool: ctx.pool, config: ctx.config, getProvider: ctx.getProvider };
+  try {
+    await endAgentsSessions(deps, agentIds, reason);
+  } catch (err) {
+    logger.warn({ err: errorFields(err) }, 'ending agent sessions after a group change failed');
+  }
+  await revokeAgentSessions(ctx.pool, agentIds);
 }
 
 /** @param {string} name */
@@ -103,7 +122,7 @@ export const handlers = {
         const newId = Number(rows[0].id);
         if (Array.isArray(members) && members.length > 0) {
           for (const member of members) {
-            const user = await resolveUser(client, member);
+            const user = await resolveUser(client, member, { personOnly: true });
             await client.query(
               `INSERT INTO user_groups (user_id, group_id, granted_by) VALUES ($1, $2, $3)
                ON CONFLICT (user_id, group_id) DO NOTHING`,
@@ -137,13 +156,15 @@ export const handlers = {
 
   /**
    * Renaming a default group, or renaming any group to a default name, is `default_group`.
-   * The description of a default group can change. Runs in one transaction.
+   * The description of a default group can change. `agents_allowed` sets whether agents may hold
+   * the group (null: the name rule decides). Runs in one transaction. When the change takes the
+   * group away from agents, their sessions end with back-channel logout after the commit.
    * @param {HandlerContext} ctx
    * @returns {Promise<HandlerResult>}
    */
   async updateGroup(ctx) {
     const groupRef = ctx.params.groupId;
-    const { name, description } = ctx.body;
+    const { name, description, agents_allowed: agentsAllowed } = ctx.body;
     const defaults = ctx.config.defaultGroups;
 
     let result;
@@ -152,7 +173,7 @@ export const handlers = {
         const target = await resolveGroup(client, groupRef);
         const groupId = Number(target.id);
         const { rows } = await client.query(
-          'SELECT name, description FROM groups WHERE id = $1 FOR UPDATE',
+          'SELECT name, description, agents_allowed FROM groups WHERE id = $1 FOR UPDATE',
           [groupId],
         );
         const before = rows[0];
@@ -162,19 +183,46 @@ export const handlers = {
         if (renamed && defaults.includes(before.name)) throw defaultGroupConflict(before.name);
         if (renamed && defaults.includes(name)) throw defaultGroupConflict(name);
 
+        const afterName = name ?? before.name;
+        const afterFlag = agentsAllowed !== undefined ? agentsAllowed : before.agents_allowed;
+        if (afterName === 'admin' && afterFlag === true) {
+          throw new AdminError(400, 'invalid_request', 'The admin group never accepts agents', [
+            { path: '/agents_allowed', message: 'not allowed for the admin group' },
+          ]);
+        }
+        const losesAgentAccess =
+          isGroupAllowedForAgents(before.name, before.agents_allowed) &&
+          !isGroupAllowedForAgents(afterName, afterFlag);
+
         await client.query(
-          'UPDATE groups SET name = COALESCE($2, name), description = COALESCE($3, description) WHERE id = $1',
-          [groupId, name ?? null, description ?? null],
+          `UPDATE groups
+              SET name = COALESCE($2, name),
+                  description = COALESCE($3, description),
+                  agents_allowed = CASE WHEN $4::boolean THEN $5::boolean ELSE agents_allowed END
+            WHERE id = $1`,
+          [
+            groupId,
+            name ?? null,
+            description ?? null,
+            agentsAllowed !== undefined,
+            agentsAllowed ?? null,
+          ],
         );
         /** @type {string[]} */
         const fields = [];
         if (renamed) fields.push('name');
         if (description !== undefined && description !== before.description)
           fields.push('description');
-        return { row: await findGroup(client, groupId), fields, groupId };
+        if (agentsAllowed !== undefined && agentsAllowed !== before.agents_allowed)
+          fields.push('agents_allowed');
+        const agentIds = losesAgentAccess ? await agentIdsHoldingGroup(client, groupId) : [];
+        return { row: await findGroup(client, groupId), fields, groupId, agentIds };
       });
     } catch (err) {
       throw mapNameConflict(err);
+    }
+    if (result.agentIds.length > 0) {
+      await endAgentsAfterGroupChange(ctx, result.agentIds, 'agent_group_removed');
     }
     return {
       body: groupJson(result.row, defaults),
@@ -187,13 +235,14 @@ export const handlers = {
   },
 
   /**
-   * Memberships are removed with the group. Runs in one transaction.
+   * Memberships are removed with the group. Runs in one transaction. Agents that held the group
+   * lose it: their sessions end with back-channel logout after the commit.
    * @param {HandlerContext} ctx
    * @returns {Promise<HandlerResult>}
    */
   async deleteGroup(ctx) {
     const groupRef = ctx.params.groupId;
-    const { groupId, name } = await inTransaction(ctx.pool, async (client) => {
+    const { groupId, name, agentIds } = await inTransaction(ctx.pool, async (client) => {
       const target = await resolveGroup(client, groupRef);
       const gid = Number(target.id);
       const { rows } = await client.query('SELECT name FROM groups WHERE id = $1 FOR UPDATE', [
@@ -203,9 +252,13 @@ export const handlers = {
       if (ctx.config.defaultGroups.includes(rows[0].name)) {
         throw defaultGroupConflict(rows[0].name);
       }
+      const holders = await agentIdsHoldingGroup(client, gid);
       await client.query('DELETE FROM groups WHERE id = $1', [gid]);
-      return { groupId: gid, name: rows[0].name };
+      return { groupId: gid, name: rows[0].name, agentIds: holders };
     });
+    if (agentIds.length > 0) {
+      await endAgentsAfterGroupChange(ctx, agentIds, 'agent_group_removed');
+    }
     return {
       status: 204,
       audit: { targetType: 'group', targetId: String(groupId), details: { name } },
@@ -257,7 +310,7 @@ export const handlers = {
   async grantMembership(ctx) {
     const [group, user] = await Promise.all([
       resolveGroup(ctx.pool, ctx.params.groupId),
-      resolveUser(ctx.pool, ctx.params.userId),
+      resolveUser(ctx.pool, ctx.params.userId, { personOnly: true }),
     ]);
     const groupId = Number(group.id);
     const userId = String(user.id);
@@ -292,7 +345,7 @@ export const handlers = {
   async revokeMembership(ctx) {
     const [group, user] = await Promise.all([
       resolveGroup(ctx.pool, ctx.params.groupId),
-      resolveUser(ctx.pool, ctx.params.userId),
+      resolveUser(ctx.pool, ctx.params.userId, { personOnly: true }),
     ]);
     const groupId = Number(group.id);
     const userId = String(user.id);

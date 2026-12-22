@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { AgentAccountError } from '../agentRules.js';
 
 export const MCP_IDENTITY_MODES = Object.freeze(['open', 'pseudo_ref', 'ref_only']);
 export const DEFAULT_MCP_REF_TTL_MS = 24 * 60 * 60 * 1000;
@@ -66,6 +67,18 @@ export function scopeOf(scope) {
 }
 
 /**
+ * An identity subject is linked to a person. An agent is never linked (docs/agent-accounts-plan.md).
+ * @param {import('pg').Pool} pool
+ * @param {string} userId
+ */
+async function refuseAgentIdentity(pool, userId) {
+  const { rows } = await pool.query('SELECT account_type FROM users WHERE id = $1', [userId]);
+  if (rows[0]?.account_type === 'agent') {
+    throw new AgentAccountError('An agent account cannot be linked to an identity');
+  }
+}
+
+/**
  * Find or create the owner's subject for a Tunnus user.
  * @param {import('pg').Pool} pool
  * @param {ReturnType<typeof scopeOf>} scope
@@ -73,6 +86,7 @@ export function scopeOf(scope) {
  */
 export async function ensureMcpIdentitySubject(pool, scope, userId) {
   assertScope(scope);
+  await refuseAgentIdentity(pool, userId);
   const { rows } = await pool.query(
     `INSERT INTO mcp_identity_subjects (owner_user_id, tunnus_user_id)
      VALUES ($1, $2)
@@ -150,6 +164,28 @@ export async function resolveMcpUserReference(pool, scope, identifier, mode) {
 }
 
 /**
+ * The value an agent (or an unknown id) is shown as in a restricted identity mode. It is the same for
+ * every such id, and a client cannot pass it back as a reference.
+ */
+export const REDACTED_MCP_USER = 'redacted';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * True for the id of an existing person account (never an agent, never a malformed id).
+ * @param {import('pg').Pool} pool
+ * @param {unknown} userId
+ */
+async function isLinkablePerson(pool, userId) {
+  if (typeof userId !== 'string' || !UUID_PATTERN.test(userId)) return false;
+  const { rows } = await pool.query(
+    "SELECT 1 FROM users WHERE id = $1 AND account_type = 'person'",
+    [userId],
+  );
+  return rows.length > 0;
+}
+
+/**
  * Get the preferred alias for a linked user, creating a temporary ref when necessary.
  * @param {import('pg').Pool} pool
  * @param {ReturnType<typeof scopeOf>} scope
@@ -159,6 +195,9 @@ export async function resolveMcpUserReference(pool, scope, identifier, mode) {
  */
 export async function representMcpUser(pool, scope, userId, mode, options = {}) {
   assertScope(scope);
+  // Agents are never linked to an identity, and a missing or malformed id has no person behind it.
+  // Both are represented by the fixed value, so no agent id, name, address or owner is shown.
+  if (!(await isLinkablePerson(pool, userId))) return REDACTED_MCP_USER;
   const subject = await ensureMcpIdentitySubject(pool, scope, userId);
   if (mode === 'pseudo_ref') {
     const aliases = await pool.query(
@@ -381,6 +420,7 @@ export async function createMcpIdentityRefForSubject(pool, input, options = {}) 
  * @param {{ ownerUserId: string, userId: string }} input
  */
 export async function ensureMcpIdentitySubjectForOwner(pool, { ownerUserId, userId }) {
+  await refuseAgentIdentity(pool, userId);
   const { rows } = await pool.query(
     `INSERT INTO mcp_identity_subjects (owner_user_id, tunnus_user_id)
      VALUES ($1, $2)

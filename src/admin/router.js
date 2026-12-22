@@ -10,6 +10,8 @@ import {
   projectOperationOutput,
 } from '../mcp/identity.js';
 
+import { AgentAccountError, isAgentAccountDbError } from '../agentRules.js';
+import { agentAccountRefused } from './handlerHelpers.js';
 import { createAdminAuth } from './auth.js';
 import { AdminError, errorBody, sendError } from './errors.js';
 import { listOperations, loadSpec, readSpecText } from './spec.js';
@@ -285,7 +287,12 @@ export function createAdminRouter({
           representMcpUser(pool, scope, uid, identityMode),
         );
       }
-    } catch (err) {
+    } catch (caught) {
+      // A person's right given to an agent: the handler's check or the database trigger (migration 023).
+      const err =
+        caught instanceof AgentAccountError || isAgentAccountDbError(caught)
+          ? agentAccountRefused()
+          : caught;
       if (err instanceof AdminError) {
         status = err.status;
         let msg = err.message;

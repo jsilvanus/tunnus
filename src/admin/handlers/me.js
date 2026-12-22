@@ -1,4 +1,5 @@
 import { createAdminToken } from '../../adminTokens.js';
+import { agentAccountRefused } from '../handlerHelpers.js';
 import { setMcpIdentityMode } from '../../mcp/identity.js';
 import { AdminError } from '../errors.js';
 import { tokenJson, userJson, USER_GROUP_BY, USER_SELECT } from '../serialize.js';
@@ -64,10 +65,14 @@ export const handlers = {
       identity_mode: identityMode,
     } = ctx.body;
     const userId = requestedUser ?? ctx.actor.userId;
-    const { rows } = await ctx.pool.query('SELECT id, status, is_admin FROM users WHERE id = $1', [
-      userId,
-    ]);
+    const { rows } = await ctx.pool.query(
+      'SELECT id, status, is_admin, account_type FROM users WHERE id = $1',
+      [userId],
+    );
     if (!rows[0]) throw new AdminError(404, 'not_found', 'User not found');
+    if (rows[0].account_type === 'agent') {
+      throw agentAccountRefused('An agent account cannot hold an admin token');
+    }
     if (rows[0].status !== 'active' || !rows[0].is_admin) {
       throw new AdminError(400, 'invalid_request', 'User is not an active admin', [
         { path: '/user_id', message: 'must name an active admin user' },

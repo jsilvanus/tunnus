@@ -7,7 +7,8 @@ import {
   revokeUserSessions,
 } from './accounts.js';
 import { AGENT_EMAIL_SUFFIX, agentAddressOf, isGroupAllowedForAgents } from './agentRules.js';
-import { dispatchAllBackchannelLogouts } from './oidc/backchannel.js';
+import { BACKCHANNEL_CONCURRENCY, dispatchAllBackchannelLogouts } from './oidc/backchannel.js';
+import { forEachLimit } from './concurrency.js';
 import { enqueueSubjectEvent } from './subjects/events.js';
 
 export { isGroupAllowedForAgents, isReservedAgentEmail } from './agentRules.js';
@@ -515,8 +516,78 @@ export async function endOwnerAgentSessions(deps, ownerId, reason) {
     `SELECT id FROM users WHERE owner_user_id = $1 AND account_type = 'agent' ORDER BY id`,
     [ownerId],
   );
-  for (const row of rows) {
-    await endAgentSessions(deps, row.id, reason);
-  }
+  // Bounded and parallel: each agent's logouts are sent BACKCHANNEL_CONCURRENCY at a time, and one
+  // agent's failure does not stop the others. The first failure is rethrown once all are tried.
+  const errors = await forEachLimit(rows, BACKCHANNEL_CONCURRENCY, (row) =>
+    endAgentSessions(deps, row.id, reason),
+  );
+  if (errors.length > 0) throw errors[0];
   return rows.length;
+}
+
+/**
+ * Before a person is deleted, send back-channel logout for the person and for each of their
+ * agents. Nothing is revoked here: deleteUserAccount revokes in its own transaction, so a deletion
+ * that is refused afterwards does not end anyone's sessions.
+ * @param {{ pool: import('pg').Pool, config: any, getProvider?: () => any }} deps
+ * @param {string} userId
+ * @param {string} reason sent to the clients as the mcp-revoke reason
+ * @returns {Promise<number>} accounts that were sent logouts (the person and agents)
+ */
+export async function sendDeletionLogouts({ pool, config, getProvider }, userId, reason) {
+  const { rows } = await pool.query(
+    `SELECT id FROM users WHERE id = $1 OR (owner_user_id = $1 AND account_type = 'agent') ORDER BY id`,
+    [userId],
+  );
+  // Bounded and parallel, as in endOwnerAgentSessions. Nothing is revoked here.
+  const errors = await forEachLimit(rows, BACKCHANNEL_CONCURRENCY, (row) =>
+    dispatchAllBackchannelLogouts({
+      config,
+      pool,
+      getProvider,
+      userId: row.id,
+      reason,
+      revoke: false,
+    }),
+  );
+  if (errors.length > 0) throw errors[0];
+  return rows.length;
+}
+
+/**
+ * The agents that hold a group (picked it), for a change that takes the group away from them.
+ * @param {import('pg').Pool | import('pg').PoolClient} db
+ * @param {number} groupId
+ * @returns {Promise<string[]>}
+ */
+export async function agentIdsHoldingGroup(db, groupId) {
+  const { rows } = await db.query(
+    'SELECT DISTINCT agent_id FROM agent_groups WHERE group_id = $1 ORDER BY agent_id',
+    [groupId],
+  );
+  return rows.map((r) => String(r.agent_id));
+}
+
+/**
+ * End the sessions of some agents, with back-channel logout. Call it after the change is committed
+ * (or, for a delete, before the rows go); the caller then revokes again (revokeAgentSessions).
+ * @param {{ pool: import('pg').Pool, config: any, getProvider?: () => any }} deps
+ * @param {string[]} agentIds
+ * @param {string} reason
+ */
+export async function endAgentsSessions(deps, agentIds, reason) {
+  for (const id of agentIds) await endAgentSessions(deps, id, reason);
+}
+
+/**
+ * Revoke the sessions and tokens of some agents in one transaction (the second revoke of a
+ * change, after the logouts went out).
+ * @param {import('pg').Pool} pool
+ * @param {string[]} agentIds
+ */
+export async function revokeAgentSessions(pool, agentIds) {
+  if (agentIds.length === 0) return;
+  await inTransaction(pool, async (client) => {
+    for (const id of agentIds) await revokeUserSessions(client, id);
+  });
 }

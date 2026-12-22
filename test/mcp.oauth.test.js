@@ -283,6 +283,8 @@ describe('createAdminAuth with OAuth JWT', () => {
     expect(await res.json()).toEqual({
       user: {
         id: adminUser.id,
+        account_type: 'person',
+        owner: null,
         email: adminUser.email,
         display_name: adminUser.display_name,
         title: null,

@@ -37,6 +37,12 @@ Only if you have one:
 - If you add a passkey (only where the administrator has turned passkeys on):
   its public key, the name you give it, and when it was added and last used.
   Your fingerprint or face never leaves your device.
+- If you own agent accounts (only where the service has turned them on): for
+  each agent, its name, its groups, its state (active, paused, expired or locked
+  by an administrator), its expiry date, and the time it last signed in. An
+  agent can also have its own email address, which you confirmed with a code.
+  Each agent is linked to you as its owner. An agent is not a person and gets no
+  mail of its own. Your own account is not affected by an agent's activity.
 
 We do not store passwords. Sign-in uses a one-time code sent to your email
 address.
@@ -50,13 +56,14 @@ the other data listed above.
 
 ## How long we keep it
 
-| Data                              | Kept for                                                                    | Notes                                                                                          |
-| --------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Account with no sign-in           | 365 days after the last sign-in (or after creation, if you never signed in) | You get an email 30 days before deletion. Signing in at any time keeps the account.            |
-| Administrator accounts            | Not deleted automatically                                                   | Handled by hand                                                                                |
-| Audit log entries                 | 365 days                                                                    |                                                                                                |
-| IP addresses in audit log entries | 30 days                                                                     | Removed from the entry; the rest of the entry is kept until the audit log entry itself expires |
-| Sign-in codes                     | About one day after they expire                                             |                                                                                                |
+| Data                              | Kept for                                                                                                                                                       | Notes                                                                                                    |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Account with no sign-in           | 365 days after the last sign-in (or after creation, if you never signed in)                                                                                    | You get an email 30 days before deletion. Signing in at any time keeps the account.                      |
+| Administrator accounts            | Not deleted automatically                                                                                                                                      | Handled by hand                                                                                          |
+| Audit log entries                 | 365 days                                                                                                                                                       |                                                                                                          |
+| IP addresses in audit log entries | 30 days                                                                                                                                                        | Removed from the entry; the rest of the entry is kept until the audit log entry itself expires           |
+| Sign-in codes                     | About one day after they expire                                                                                                                                |                                                                                                          |
+| Agent accounts                    | While the owner's account exists. An agent is paused at its expiry date unless its owner renews it. It is deleted with its owner, or when its owner deletes it | An agent gets no mail and no inactivity warning. Deleting an agent removes its name, groups and address. |
 
 If the deployment changes these settings, change this table too. A setting of
 zero means that deletion or removal does not happen for that data, so say that

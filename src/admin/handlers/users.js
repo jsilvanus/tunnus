@@ -5,7 +5,7 @@ import {
   revokeUserSessions as revokeSessionRows,
 } from '../../accounts.js';
 import { dispatchAllBackchannelLogouts } from '../../oidc/backchannel.js';
-import { endOwnerAgentSessions } from '../../agents.js';
+import { endOwnerAgentSessions, sendDeletionLogouts } from '../../agents.js';
 import { removeAllPasskeys } from '../../passkeys.js';
 import { isReservedAgentEmail } from '../../agentRules.js';
 import { buildOtpAuthUri, encryptTotpSecret, generateTotpSecret } from '../../totp.js';
@@ -15,6 +15,7 @@ import { userJson, USER_GROUP_BY, USER_SELECT } from '../serialize.js';
 import { errorFields, logger } from '../../logger.js';
 import { resolveMcpSubjectReference } from '../../mcp/identity.js';
 import {
+  agentAccountRefused,
   conflict,
   cursorField,
   escapeLike,
@@ -37,6 +38,12 @@ import {
 /** @typedef {import('pg').PoolClient} PoolClient */
 
 const USER_BY_ID = `${USER_SELECT} WHERE u.id = $1 ${USER_GROUP_BY}`;
+
+/**
+ * SQL that keeps the agent placeholder domain out of email matches (search never finds it).
+ * Agents' confirmed addresses are in other domains, so they still match.
+ */
+const NOT_PLACEHOLDER = "u.email NOT ILIKE '%@agents.invalid'";
 
 /** @param {string} email */
 const normalizeEmail = (email) => email.trim().toLowerCase();
@@ -85,7 +92,7 @@ function assertOtherAdminRemains(activeAdmins, userId) {
 
 /**
  * Revoke the user's admin tokens. Their next call fails with 401.
- * @param {PoolClient} client
+ * @param {import('pg').Pool | PoolClient} client
  * @param {string} userId
  */
 async function revokeAdminTokens(client, userId) {
@@ -99,6 +106,52 @@ async function revokeAdminTokens(client, userId) {
 function mapEmailConflict(err) {
   if (isUniqueViolation(err)) return conflict('Email address already in use');
   return err;
+}
+
+/**
+ * After an administrator disables a person or an agent: back-channel logout to the clients (and,
+ * for a person, to each agent), then revoke sessions and admin tokens. Failures are logged, and the
+ * revocation still runs.
+ * @param {HandlerContext} ctx
+ * @param {string} userId
+ */
+async function endSessionsAfterDisable(ctx, userId) {
+  const deps = { pool: ctx.pool, config: ctx.config, getProvider: ctx.getProvider };
+  try {
+    await dispatchAllBackchannelLogouts({ ...deps, userId, reason: 'admin_disabled' });
+  } catch (err) {
+    logger.warn(
+      { err: errorFields(err), userId },
+      'dispatchAllBackchannelLogouts failed on disable',
+    );
+  }
+  try {
+    await endOwnerAgentSessions(deps, userId, 'owner_disabled');
+  } catch (err) {
+    logger.warn({ err: errorFields(err), userId }, 'ending agent sessions failed on disable');
+  }
+  await revokeSessionRows(ctx.pool, userId);
+  await revokeAdminTokens(ctx.pool, userId);
+}
+
+/**
+ * Refuse (409 last_admin) when deleting or disabling `userId` would leave no active admin. A read
+ * only check, made before any logout goes out; the transaction checks again under lock.
+ * @param {import('pg').Pool} pool
+ * @param {string} userId
+ */
+async function assertNotLastAdminIfActive(pool, userId) {
+  const { rows } = await pool.query(
+    "SELECT count(*)::int AS n FROM users WHERE is_admin AND status = 'active' AND id <> $1",
+    [userId],
+  );
+  const { rows: self } = await pool.query('SELECT status, is_admin FROM users WHERE id = $1', [
+    userId,
+  ]);
+  const user = self[0];
+  if (user && user.status === 'active' && user.is_admin && rows[0].n === 0) {
+    throw new AdminError(409, 'last_admin', 'This change would leave no active admin');
+  }
 }
 
 export const handlers = {
@@ -123,17 +176,32 @@ export const handlers = {
       has_disables_at: hasDisablesAt,
       disables_after: disablesAfter,
       disables_before: disablesBefore,
+      account_type: accountTypeFilter,
+      owner,
       limit,
     } = ctx.query;
+    // Default applied here, not by the spec: `owner` implies agents, otherwise people.
+    const accountType = accountTypeFilter ?? (owner === undefined ? 'person' : 'agent');
+    const identityMode = /** @type {IdentityHandlerContext} */ (ctx).identityMode;
+    if (identityMode && identityMode !== 'open' && accountType !== 'person') {
+      throw new AdminError(
+        400,
+        'invalid_request',
+        'Agent accounts are not listed in restricted identity mode',
+        [{ path: '/account_type', message: 'only person is listed in restricted identity mode' }],
+      );
+    }
+    const ownerId = owner === undefined ? null : String((await resolveUser(ctx.pool, owner)).id);
     const pattern = q === undefined ? null : `%${escapeLike(q)}%`;
     const namePattern = name === undefined ? null : `%${escapeLike(name)}%`;
     const titlePattern = title === undefined ? null : `%${escapeLike(title)}%`;
     const after = ctx.query.cursor === undefined ? null : cursorField(ctx.query.cursor, 'email');
     const { rows } = await ctx.pool.query(
       `${USER_SELECT}
-        WHERE u.account_type = 'person'
-          AND ($1::text IS NULL OR u.email ILIKE $1 OR u.display_name ILIKE $1 OR u.title ILIKE $1)
-          AND ($2::text IS NULL OR u.email = $2)
+        WHERE ($18::text = 'all' OR u.account_type = $18)
+          AND ($17::uuid IS NULL OR u.owner_user_id = $17::uuid)
+          AND ($1::text IS NULL OR (u.email ILIKE $1 AND ${NOT_PLACEHOLDER}) OR u.display_name ILIKE $1 OR u.title ILIKE $1)
+          AND ($2::text IS NULL OR (u.email = $2 AND ${NOT_PLACEHOLDER}))
           AND ($3::text IS NULL OR u.status = $3)
           AND ($4::boolean IS NULL OR u.is_admin = $4)
           AND ($5::text IS NULL OR EXISTS (
@@ -175,6 +243,8 @@ export const handlers = {
         hasDisablesAt ?? null,
         disablesAfter === undefined ? null : new Date(disablesAfter),
         disablesBefore === undefined ? null : new Date(disablesBefore),
+        ownerId,
+        accountType,
       ],
     );
     const result = page(rows, limit, (row) => ({ email: row.email }));
@@ -197,7 +267,13 @@ export const handlers = {
       disables_at: disablesAt,
       is_admin: isAdmin,
       groups,
+      account_type: accountType = 'person',
     } = ctx.body;
+    if (accountType === 'agent') {
+      throw agentAccountRefused(
+        'Agents are created by their owner on the account pages, not through the admin API',
+      );
+    }
 
     let effectiveRef = ref;
     let effectiveEmail = email;
@@ -348,8 +424,9 @@ export const handlers = {
   },
 
   /**
-   * Runs in one transaction. Disabling a user ends their sessions and revokes their admin tokens;
-   * removing admin status revokes their admin tokens. Audit details name the changed fields and,
+   * Runs in one transaction. Disabling a user sends back-channel logout after the change is
+   * committed, then ends their sessions and revokes their admin tokens (see endSessionsAfterDisable).
+   * Removing admin status revokes their admin tokens. Audit details name the changed fields and,
    * for status and admin flags, the new values. Email and display name values are never audited.
    * @param {HandlerContext} ctx
    * @returns {Promise<HandlerResult>}
@@ -443,10 +520,7 @@ export const handlers = {
             disablesVal,
           ],
         );
-        if (body.status === 'disabled') {
-          await revokeSessionRows(client, userId);
-          await revokeAdminTokens(client, userId);
-        }
+        // Disabling revokes sessions only after the logouts are sent, below.
         if (body.is_admin === false) await revokeAdminTokens(client, userId);
 
         const fields = [];
@@ -482,30 +556,10 @@ export const handlers = {
       throw mapEmailConflict(err);
     }
 
-    // Disabling a person also ends their agents' sessions. The agents keep their own status.
     if (body.status === 'disabled') {
-      void endOwnerAgentSessions(
-        { pool: ctx.pool, config: ctx.config, getProvider: ctx.getProvider },
-        userId,
-        'owner_disabled',
-      ).catch((err) => {
-        logger.warn({ err: errorFields(err), userId }, 'ending agent sessions failed on disable');
-      });
-    }
-
-    if (body.status === 'disabled' && ctx.getProvider) {
-      void dispatchAllBackchannelLogouts({
-        config: ctx.config,
-        pool: ctx.pool,
-        getProvider: ctx.getProvider,
-        userId,
-        reason: 'admin_disabled',
-      }).catch((err) => {
-        logger.warn(
-          { err: errorFields(err), userId },
-          'dispatchAllBackchannelLogouts failed on admin disable',
-        );
-      });
+      // The change is committed. Back-channel logout goes out first, because it needs the sessions
+      // that revoking would delete; then the sessions and admin tokens are revoked again.
+      await endSessionsAfterDisable(ctx, userId);
     }
 
     return {
@@ -522,6 +576,17 @@ export const handlers = {
   async deleteUser(ctx) {
     const targetUser = await resolveUser(ctx.pool, ctx.params.userId);
     const userId = String(targetUser.id);
+    await assertNotLastAdminIfActive(ctx.pool, userId);
+    // Logouts go out before the rows go. The deletion revokes the sessions in its own transaction.
+    try {
+      await sendDeletionLogouts(
+        { pool: ctx.pool, config: ctx.config, getProvider: ctx.getProvider },
+        userId,
+        'account_deleted',
+      );
+    } catch (err) {
+      logger.warn({ err: errorFields(err), userId }, 'sending deletion logouts failed');
+    }
     await inTransaction(ctx.pool, async (client) => {
       const activeAdmins = await lockActiveAdmins(client);
       const { rows } = await client.query(
@@ -561,9 +626,15 @@ export const handlers = {
   async enableUserTotp(ctx) {
     const targetUser = await resolveUser(ctx.pool, ctx.params.userId);
     const userId = String(targetUser.id);
-    const { rows } = await ctx.pool.query('SELECT id, email FROM users WHERE id = $1', [userId]);
+    const { rows } = await ctx.pool.query(
+      'SELECT id, email, account_type FROM users WHERE id = $1',
+      [userId],
+    );
     const user = rows[0];
     if (!user) throw notFound('User not found');
+    if (user.account_type === 'agent') {
+      throw agentAccountRefused('Agents have no sign-in codes or TOTP');
+    }
 
     const { base32 } = generateTotpSecret();
     const secretEnc = encryptTotpSecret(base32, ctx.config.keyEncryptionSecret);

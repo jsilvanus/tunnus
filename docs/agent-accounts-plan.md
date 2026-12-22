@@ -1,6 +1,6 @@
 # Agent accounts: design and build phases
 
-Status: approved, being built in phases. Checked against Tunnus 0.15.0 and oidc-provider 9.13.3.
+Status: built in Tunnus 0.16.0 (all six phases, with the optional email address and continue-as). Checked against oidc-provider 9.13.3.
 
 ## Goal
 
@@ -196,3 +196,27 @@ Device authorization (RFC 8628) for scripts with no browser at all. The library 
 - Agents acting inside the owner's own identity.
 - Shared agents with several owners. A service that belongs to nobody is a service client, as today.
 - Long-lived API keys for agents.
+
+## How to use (for owners)
+
+1. Sign in to Tunnus and open your account page. The "Your agents" section lists your
+   agents. It appears only when the service has turned agents on and you may own them.
+2. Choose "Create agent", give it a name, and tick the groups it needs. You can pick only
+   groups you hold that agents may hold. A new agent has no groups until you pick them, so
+   pick as few as you can.
+3. To sign in an agent from its own browser, the agent shows an 8-character code. Open
+   `/account/agents/approve` in your signed-in browser, type the code and approve it. Approve
+   only a code you were expecting from your own agent. The approval gives the agent its own
+   groups, never yours.
+4. To give the agent an address of its own, ask for it on the agent's page. A code is mailed
+   to that address. Type the code on the same page. Removing the address takes effect at once.
+5. To connect an app or an MCP client as one of your agents from your own browser, start its
+   sign-in in that browser while you are signed in. On the sign-in page, choose "Continue as an
+   agent" and pick the agent, then confirm on the consent page. The app then uses the agent's
+   account, not yours, with the agent's groups.
+6. Pause stops an agent at once, and resume starts it again. Renew extends the expiry by the
+   default number of days. An agent past its expiry must be renewed before it can be resumed.
+7. Delete removes the agent and ends its sessions. Deleting your own account deletes all your
+   agents.
+
+If an administrator locks an agent, you cannot resume or renew it. Ask an administrator.

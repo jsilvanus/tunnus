@@ -86,12 +86,12 @@ describe('composite creation with natural keys', () => {
           if (sql.includes('INSERT INTO groups')) {
             return { rows: [{ id: 42 }] };
           }
-          if (sql.includes('SELECT id, email FROM users WHERE email = $1')) {
+          if (sql.includes('SELECT id, email, account_type FROM users WHERE email = $1')) {
             if (params[0] === 'alice@example.com')
               return { rows: [{ id: 'u-alice', email: 'alice@example.com' }] };
             return { rows: [] };
           }
-          if (sql.includes('SELECT id, email FROM users WHERE id = $1')) {
+          if (sql.includes('SELECT id, email, account_type FROM users WHERE id = $1')) {
             if (params[0] === 'u-bob') return { rows: [{ id: 'u-bob', email: 'bob@example.com' }] };
             return { rows: [] };
           }
@@ -138,6 +138,7 @@ describe('composite creation with natural keys', () => {
       name: 'devs',
       description: 'Dev team',
       is_default: false,
+      agents_allowed: null,
       member_count: 2,
     });
     expect(insertedMembers).toEqual([
@@ -157,7 +158,7 @@ describe('composite creation with natural keys', () => {
           if (params[0] === 'devs') return { rows: [{ id: 42, name: 'devs' }] };
           return { rows: [] };
         }
-        if (sql.includes('SELECT id, email FROM users WHERE email = $1')) {
+        if (sql.includes('SELECT id, email, account_type FROM users WHERE email = $1')) {
           if (params[0] === 'alice@example.com')
             return { rows: [{ id: 'u-alice', email: 'alice@example.com' }] };
           return { rows: [] };

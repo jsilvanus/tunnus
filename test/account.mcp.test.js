@@ -448,11 +448,7 @@ describe('createAccountRouter MCP endpoints', () => {
               ],
             };
           }
-          if (
-            sql.includes(
-              'SELECT id, email, display_name FROM users WHERE email = $1 OR id::text = $1 OR display_name ILIKE $2',
-            )
-          ) {
+          if (sql.includes("account_type = 'person'") && sql.includes('display_name ILIKE $2')) {
             return {
               rows: [
                 { id: targetUserId, email: 'target@example.org', display_name: 'Target User' },
@@ -464,7 +460,7 @@ describe('createAccountRouter MCP endpoints', () => {
               rows: groupsState.map((name, idx) => ({ id: idx + 1, name })),
             };
           }
-          if (sql.includes('SELECT id, email FROM users WHERE id = $1')) {
+          if (sql.includes('SELECT id, email, account_type FROM users WHERE id = $1')) {
             return { rows: [{ id: targetUserId, email: 'target@example.org' }] };
           }
           if (sql.includes('INSERT INTO groups')) {

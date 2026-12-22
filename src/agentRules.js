@@ -50,3 +50,31 @@ export function agentAddressOf(user) {
   if (typeof user.email !== 'string' || user.email.length === 0) return null;
   return isReservedAgentEmail(user.email) ? null : user.email;
 }
+
+/** The error code for any attempt to give an agent a person's rights (409 in the admin API). */
+export const AGENT_ACCOUNT_CODE = 'agent_account';
+
+/**
+ * Thrown when a person's right (a group membership, an admin token, admin status, an identity
+ * link) is about to be given to an agent. Maps to 409 `agent_account` in the admin API.
+ */
+export class AgentAccountError extends Error {
+  /** @param {string} [message] */
+  constructor(message = 'This right cannot be given to an agent account') {
+    super(message);
+    this.name = 'AgentAccountError';
+    this.code = AGENT_ACCOUNT_CODE;
+    this.status = 409;
+  }
+}
+
+/**
+ * The database raises `agent_account` (SQLSTATE 23514) from the triggers in migration 023. True
+ * for that error, so the caller can answer 409 instead of 500.
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+export function isAgentAccountDbError(err) {
+  const e = /** @type {{ code?: unknown, message?: unknown } | null} */ (err);
+  return e?.code === '23514' && e.message === AGENT_ACCOUNT_CODE;
+}

@@ -276,8 +276,31 @@ addresses in the internal `agents.invalid` domain are always refused. The owner 
 address on its page; it counts only after the owner types the code mailed to it, and it is then
 shared in the ID token and userinfo under the `email` scope (`email_verified` is `true`). Agent
 confirmation mails always use the built-in text, so no mail-provider template is needed. Their tokens
-never carry the owner's address. The owner's pages and the browser
-approval are built in later phases; see [`agent-accounts-plan.md`](agent-accounts-plan.md).
+never carry the owner's address. The owner's pages are at `/account/agents`, the
+browser approval is at `/account/agents/approve`, and the sign-in page offers "Continue as an agent"
+for an app or MCP client that the owner runs in their own browser. See
+[`agent-accounts-plan.md`](agent-accounts-plan.md).
+
+### Agent settings
+
+| Variable                                   | Default | Meaning                                                                                          |
+| ------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------ |
+| `AGENTS_ENABLED`                           | `false` | Turns the feature on. Off: no agent pages, no agent sign-in                                      |
+| `AGENT_OWNER_GROUPS`                       | empty   | Groups a person needs to own agents (comma-separated). Empty: every active person                |
+| `AGENT_MAX_PER_OWNER`                      | `10`    | Most agents one owner may have                                                                   |
+| `AGENT_DEFAULT_DAYS`                       | `90`    | Days until a new or renewed agent expires (at least 1)                                           |
+| `AGENT_RESOURCE_URLS`                      | empty   | https resources that agents may reach through metadata-document clients                          |
+| `AGENT_EMAIL_DOMAINS`                      | empty   | Domains allowed for an agent's own address (exact match, leading `@` ignored). Empty: any domain |
+| `RATE_LIMIT_CONTINUE_AS_PER_IP_PER_MINUTE` | `20`    | Choices of an agent to continue as, per IP and minute                                            |
+
+To let an application accept agents, set `allow_agents: true` on its client (in
+`CLIENTS_FILE`, or through the admin API with `PUT /clients/{clientId}` or
+`PATCH /clients/{clientId}`). It is off by default. Turning it off ends the
+refresh tokens of agents at that client. Nothing else is needed: agents use the
+groups their owners picked, subject to each group's `agents_allowed` (see
+[`admin-api.md`](admin-api.md#agent-accounts-phase-6)).
+
+Migration 023 adds the guard triggers. It runs with the other migrations at start.
 
 ## Passkeys
 

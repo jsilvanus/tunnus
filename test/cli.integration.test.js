@@ -75,7 +75,7 @@ describe('CLI against a running Tunnus', () => {
 
     const table = await run(['users', 'list', '--q', 'ada']);
     expect(table.code).toBe(0);
-    expect(table.out.split('\n')[0]).toMatch(/^id\s+email\s+display_name/);
+    expect(table.out.split('\n')[0]).toMatch(/^id\s+account_type\s+email\s+display_name/);
     expect(table.out).toContain('ada@example.org');
 
     const got = await run(['users', 'get', created.id]);
