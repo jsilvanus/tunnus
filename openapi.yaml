@@ -1428,6 +1428,7 @@ components:
           first_party,
           always_include_groups,
           allow_anonymous,
+          allow_agents,
           source,
           disabled,
           secret_set_at,
@@ -1444,6 +1445,9 @@ components:
         first_party: { type: boolean }
         always_include_groups: { type: boolean }
         allow_anonymous: { type: boolean }
+        allow_agents:
+          type: boolean
+          description: Client may sign in agent accounts (see docs/deployment.md, Agent accounts). A metadata-document client cannot set it; it follows AGENT_RESOURCE_URLS instead. Not allowed on service clients.
         redirect_uris: { type: array, items: { type: string } }
         post_logout_redirect_uris: { type: array, items: { type: string } }
         grant_types: { type: array, items: { type: string } }
@@ -1471,6 +1475,7 @@ components:
           first_party,
           always_include_groups,
           allow_anonymous,
+          allow_agents,
           source,
           disabled,
           secret_set_at,
@@ -1488,6 +1493,9 @@ components:
         first_party: { type: boolean }
         always_include_groups: { type: boolean }
         allow_anonymous: { type: boolean }
+        allow_agents:
+          type: boolean
+          description: Client may sign in agent accounts (see docs/deployment.md, Agent accounts). A metadata-document client cannot set it; it follows AGENT_RESOURCE_URLS instead. Not allowed on service clients.
         redirect_uris: { type: array, items: { type: string } }
         post_logout_redirect_uris: { type: array, items: { type: string } }
         grant_types: { type: array, items: { type: string } }
@@ -1538,6 +1546,9 @@ components:
         first_party: { type: boolean }
         always_include_groups: { type: boolean }
         allow_anonymous: { type: boolean }
+        allow_agents:
+          type: boolean
+          description: Client may sign in agent accounts (see docs/deployment.md, Agent accounts). A metadata-document client cannot set it; it follows AGENT_RESOURCE_URLS instead. Not allowed on service clients.
         allowed_resources:
           type: array
           items: { type: string }
@@ -1580,6 +1591,9 @@ components:
         first_party: { type: boolean }
         always_include_groups: { type: boolean }
         allow_anonymous: { type: boolean }
+        allow_agents:
+          type: boolean
+          description: Client may sign in agent accounts (see docs/deployment.md, Agent accounts). A metadata-document client cannot set it; it follows AGENT_RESOURCE_URLS instead. Not allowed on service clients.
         allowed_resources:
           type: array
           items: { type: string }

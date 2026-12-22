@@ -107,6 +107,8 @@ describe('loadAgentsConfig', () => {
 });
 
 describe('createFindAccount for agents', () => {
+  /** A context whose client accepts agents (a registered client with allow_agents). */
+  const acceptingAgents = { oidc: { client: { clientId: 'rp', allow_agents: true }, params: {} } };
   /** A loadUser row for an agent, with the owner's columns flat as the SQL returns them. */
   const agentRow = {
     id: 'agent-1',
@@ -138,7 +140,7 @@ describe('createFindAccount for agents', () => {
     const findAccount = createFindAccount(poolWith(agentRow), 'https://auth.example.org', {
       agentsEnabled: true,
     });
-    const account = await findAccount({}, 'agent-1');
+    const account = await findAccount(acceptingAgents, 'agent-1');
     const claims = await account?.claims('id_token', 'openid');
     expect(claims).toEqual({
       sub: 'agent-1',
@@ -151,7 +153,9 @@ describe('createFindAccount for agents', () => {
 
   it('adds the name, with the suffix, and the owner name only with the profile scope', async () => {
     const findAccount = createFindAccount(poolWith(agentRow), '', { agentsEnabled: true });
-    const claims = await (await findAccount({}, 'agent-1'))?.claims('userinfo', 'openid profile');
+    const claims = await (
+      await findAccount(acceptingAgents, 'agent-1')
+    )?.claims('userinfo', 'openid profile');
     expect(claims).toMatchObject({
       name: 'Test agent (agent)',
       agent_owner: { sub: 'owner-1', name: 'Owner One' },
@@ -179,14 +183,18 @@ describe('createFindAccount for agents', () => {
       '',
       { agentsEnabled: true },
     );
-    const claims = await (await findAccount({}, 'agent-1'))?.claims('id_token', 'openid');
+    const claims = await (
+      await findAccount(acceptingAgents, 'agent-1')
+    )?.claims('id_token', 'openid');
     expect(claims?.groups).toEqual(['parish/staff']);
   });
 
   it('gives a person no agent claims', async () => {
     const person = { ...agentRow, account_type: 'person', owner_id: null };
     const findAccount = createFindAccount(poolWith(person), '', { agentsEnabled: true });
-    const claims = await (await findAccount({}, 'agent-1'))?.claims('id_token', 'openid profile');
+    const claims = await (
+      await findAccount(acceptingAgents, 'agent-1')
+    )?.claims('id_token', 'openid profile');
     expect(claims).not.toHaveProperty('account_type');
     expect(claims).not.toHaveProperty('agent_owner');
   });

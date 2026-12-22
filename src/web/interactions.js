@@ -4,6 +4,7 @@ import { audit } from '../audit.js';
 import { dispatchSessionBackchannelLogouts } from '../oidc/backchannel.js';
 import { createUser, findUserByEmail, isAccountUsable, loadUser } from '../accounts.js';
 import { isReservedAgentEmail } from '../agentRules.js';
+import { clientAcceptsAgents, requestedResources } from '../oidc/agentAccess.js';
 import { consume, getVerified, issueCode, verifyCode, verifyLink } from '../codes.js';
 import { displayNameFromEmail } from '../displayName.js';
 import { isValidEmail } from '../emailAddress.js';
@@ -18,6 +19,7 @@ import {
 } from '../totp.js';
 import {
   codePage,
+  agentRefusedPage,
   consentPage,
   continuePage,
   emailPage,
@@ -77,6 +79,24 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     return Boolean(client?.allow_anonymous);
   }
 
+  /**
+   * True when the account is an agent and the interaction's client does not accept agents. No
+   * client (for example a lost interaction) counts as a refusal.
+   * @param {Record<string, any> | undefined} user a loadUser result
+   * @param {Record<string, any> | undefined} params the interaction's params
+   */
+  async function refusesAgent(user, params) {
+    if (user?.account_type !== 'agent') return false;
+    const client = params?.client_id
+      ? await getProvider().Client.find(String(params.client_id))
+      : undefined;
+    return !clientAcceptsAgents({
+      client,
+      resources: requestedResources({ params }),
+      agents: config.agents,
+    });
+  }
+
   /** @param {any} req */
   const ctxOf = (req) => ({ config, locale: pickLocale(req, config.defaultLocale) });
   /** @param {string} uid */
@@ -107,6 +127,18 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
    * @param {{ emailVerified?: boolean }} [opts]
    */
   async function finishLogin(req, res, userId, action = 'signin', opts = {}) {
+    // Defence in depth: the login policy already refuses an agent at a client that does not accept
+    // agents. Nothing here may finish such a login, whatever the caller did.
+    const agentUser = await loadUser(pool, userId);
+    if (agentUser?.account_type === 'agent') {
+      const d = await details(req, res);
+      if (!d) return expired(req, res);
+      if (await refusesAgent(agentUser, d.params)) {
+        return void res
+          .status(403)
+          .send(agentRefusedPage(ctxOf(req), { otherAction: `${base(d.uid)}/other` }));
+      }
+    }
     if (opts.emailVerified) {
       await pool.query(
         `UPDATE users
@@ -196,6 +228,11 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     if (!d) return expired(req, res);
     const ctx = ctxOf(req);
     if (d.prompt.name === 'login') {
+      if (d.prompt.reasons?.includes('agent_client_refused')) {
+        return void res
+          .status(403)
+          .send(agentRefusedPage(ctx, { otherAction: `${base(d.uid)}/other` }));
+      }
       const anonymousAction = (await allowAnonymousFor(d.params.client_id))
         ? `${base(d.uid)}/anonymous`
         : undefined;
@@ -204,6 +241,11 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
         .includes('login');
       if (d.session?.accountId && !forceLogin) {
         const user = await loadUser(pool, d.session.accountId);
+        if (user && isAccountUsable(user) && (await refusesAgent(user, d.params))) {
+          return void res
+            .status(403)
+            .send(agentRefusedPage(ctx, { otherAction: `${base(d.uid)}/other` }));
+        }
         if (user && isAccountUsable(user)) {
           return void res.send(
             continuePage(ctx, {
@@ -234,6 +276,11 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     // Disabling a user ends its sessions, but a session that outlived the change must not sign in.
     const user = await loadUser(pool, d.session.accountId);
     if (!user || !isAccountUsable(user)) return expired(req, res);
+    if (await refusesAgent(user, d.params)) {
+      return void res
+        .status(403)
+        .send(agentRefusedPage(ctxOf(req), { otherAction: `${base(d.uid)}/other` }));
+    }
     await finishLogin(req, res, user.id, 'signin_continue');
   });
 

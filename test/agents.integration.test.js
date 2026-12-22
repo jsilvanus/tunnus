@@ -42,6 +42,8 @@ const RP_CLIENT = {
   grant_types: ['authorization_code', 'refresh_token'],
   first_party: true,
   always_include_groups: true,
+  // Agents sign in to this relying party, so it accepts them (a client refuses agents by default).
+  allow_agents: true,
 };
 
 /** @type {Awaited<ReturnType<typeof startTunnus>>} */

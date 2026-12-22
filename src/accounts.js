@@ -1,6 +1,7 @@
 import { displayNameFromEmail } from './displayName.js';
 import { enqueueUserDeleted } from './subjects/events.js';
 import { isGroupAllowedForAgents, isReservedAgentEmail } from './agentRules.js';
+import { clientAcceptsAgents, requestedResources } from './oidc/agentAccess.js';
 
 /**
  * Check whether a user account is active at the given time.
@@ -279,14 +280,43 @@ function agentClaims(user, scope) {
 
 /**
  * Account lookup for oidc-provider's findAccount. An agent is found only when the feature is on
- * (`options.agentsEnabled`, from config.agents.enabled) and its own and its owner's accounts are
- * active (isAccountUsable).
+ * (`options.agentsEnabled`, from config.agents.enabled), its own and its owner's accounts are
+ * active (isAccountUsable), and the client in the context accepts agents (clientAcceptsAgents).
+ *
+ * Every oidc-provider call site (checked against node_modules/oidc-provider 9.13.3):
+ * - authorization `loadAccount` (session.js): the session's account, with `ctx.oidc.client` set.
+ *   Undefined means no account, so the interaction runs; the login policy in provider.js
+ *   refuses the agent there (access_denied for prompt=none, a refusal page otherwise).
+ * - code exchange `validateAccount` (grant_common.js, called by authorization_code.js): the
+ *   code's account, with the client set and the code as `source`. Undefined is invalid_grant.
+ * - refresh `validateAccount` (refresh_token.js): the refresh token's account, with the client
+ *   set and the token as `source`. Undefined is invalid_grant. This is how an existing refresh
+ *   token stops working when its client stops accepting agents.
+ * - userinfo `loadAccessTokenAccount` (shared/access_token.js): the access token's account, after
+ *   loadAccessTokenClient. Undefined is invalid_token.
+ * - JWT customizer (provider.js) when `ctx.oidc.entities.Account` is not set: the token's account,
+ *   with the client set and the token as `source`. Undefined means the token gets no agent or
+ *   group claims; the grant has already passed the checks above.
+ * - session end, logout and back-channel logout: no findAccount call. They use the session and
+ *   the stored sessions, not an account lookup.
+ *
+ * With no client in the context an agent is not found: nothing in oidc-provider calls it that way,
+ * and a caller that does should not get an agent's claims.
+ *
  * @param {import('pg').Pool} pool
  * @param {string} [issuer]
- * @param {{ agentsEnabled?: boolean }} [options]
+ * @param {{ agentsEnabled?: boolean, agentResourceUrls?: string[] }} [options]
  */
-export function createFindAccount(pool, issuer = '', { agentsEnabled = false } = {}) {
-  return async (/** @type {any} */ _ctx, /** @type {string} */ id) => {
+export function createFindAccount(
+  pool,
+  issuer = '',
+  { agentsEnabled = false, agentResourceUrls = [] } = {},
+) {
+  return async (
+    /** @type {any} */ ctx,
+    /** @type {string} */ id,
+    /** @type {Record<string, any> | undefined} */ source = undefined,
+  ) => {
     if (isAnonymousAccountId(id)) {
       return {
         accountId: id,
@@ -298,7 +328,16 @@ export function createFindAccount(pool, issuer = '', { agentsEnabled = false } =
     }
     const user = await loadUser(pool, id);
     if (!user || !isAccountUsable(user)) return undefined;
-    if (user.account_type === 'agent' && !agentsEnabled) return undefined;
+    if (user.account_type === 'agent') {
+      if (!agentsEnabled) return undefined;
+      const client = ctx?.oidc?.client;
+      const accepts = clientAcceptsAgents({
+        client,
+        resources: requestedResources({ params: ctx?.oidc?.params, sources: [source] }),
+        agents: { enabled: agentsEnabled, resourceUrls: agentResourceUrls },
+      });
+      if (!accepts) return undefined;
+    }
     return {
       accountId: id,
       /**

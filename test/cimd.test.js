@@ -252,6 +252,7 @@ const OPERATOR_VALUES = {
   first_party: true,
   always_include_groups: true,
   allow_anonymous: true,
+  allow_agents: true,
   disabled: false,
   allowed_resources: [CIMD_RESOURCE],
   directory_groups: ['staff'],
