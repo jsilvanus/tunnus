@@ -35,3 +35,22 @@ export function refusedAsCrossSite(req, issuerOrigin) {
   if (origin !== undefined && origin !== 'null' && origin !== issuerOrigin) return true;
   return false;
 }
+
+/**
+ * Content security policy for a page that renders a passkey button or signal element (see
+ * docs/passkeys-plan.md). Exactly one script URL and the listed options URLs; no inline scripts.
+ * @param {{ issuer: string }} config
+ * @param {string[]} connectUrls the exact URLs the page's script may fetch from
+ * @returns {string}
+ */
+export function passkeyPageCsp(config, connectUrls) {
+  return [
+    "default-src 'none'",
+    `script-src ${config.issuer}/passkeys.js`,
+    `connect-src ${connectUrls.join(' ')}`,
+    "style-src 'unsafe-inline'",
+    'img-src https: data:',
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}

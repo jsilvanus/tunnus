@@ -81,9 +81,16 @@ export function browser(lang = 'en') {
 
 /**
  * Start Tunnus on an ephemeral port in an isolated schema.
- * @param {{ schema: string, env?: Record<string, string>, clients?: Record<string, any>[], transport?: import('../../src/mail.js').Transport }} opts
+ * @param {{ schema: string, env?: Record<string, string>, clients?: Record<string, any>[], transport?: import('../../src/mail.js').Transport, hostname?: string }} opts
+ *   hostname: the host name in the issuer URL (default 127.0.0.1)
  */
-export async function startTunnus({ schema, env = {}, clients, transport }) {
+export async function startTunnus({
+  schema,
+  env = {},
+  clients,
+  transport,
+  hostname = '127.0.0.1',
+}) {
   const admin = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await admin.connect();
   await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE; CREATE SCHEMA ${schema}`);
@@ -92,7 +99,7 @@ export async function startTunnus({ schema, env = {}, clients, transport }) {
   const server = http.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', () => r(undefined)));
   const port = /** @type {any} */ (server.address()).port;
-  const issuer = `http://127.0.0.1:${port}/id`;
+  const issuer = `http://${hostname}:${port}/id`;
   const origin = new URL(issuer).origin;
 
   const config = loadConfig({
@@ -125,6 +132,11 @@ export async function startTunnus({ schema, env = {}, clients, transport }) {
     async sendInactiveWarning(to, deleteOn, locale) {
       mails.push({ to, code: '', link: '', locale, text: `deleted on ${deleteOn.toISOString()}` });
       await mailer.sendInactiveWarning(to, deleteOn, locale);
+    },
+    /** @param {string} to @param {'added' | 'removed'} kind @param {any} locale */
+    async sendPasskeyNotice(to, kind, locale) {
+      mails.push({ to, code: '', link: '', locale, text: `passkey ${kind}` });
+      await mailer.sendPasskeyNotice(to, kind, locale);
     },
     /** @param {import('../../src/mail.js').Message} message */
     async send(message) {

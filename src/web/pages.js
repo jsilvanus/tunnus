@@ -125,10 +125,49 @@ ${brand.copyright ? `<p class="copyright">${esc(brand.copyright)}</p>\n` : ''}<p
 const errorLine = (error, ctx) => (error ? `<p class="err">${esc(t(ctx.locale, error))}</p>` : '');
 
 /**
+ * Styles for the passkey blocks and the passkey page. Kept apart from AGENT_STYLE, which the agent
+ * pages use.
+ */
+const PASSKEY_STYLE = `<style>
+.pk-block{margin-top:.75rem}
+.pk-block .err:empty{margin:0;padding:0}
+.pk-muted{color:#475569;font-size:.9rem}
+.pk-list{list-style:none;padding:0;margin:.5rem 0}
+.pk-item{padding:.75rem 0;border-bottom:1px solid #cbd5e1}
+.pk-item strong{display:block}
+.pk-item .pk-muted{margin:.25rem 0}
+.pk-item form{margin:.5rem 0 0}
+.pk-rename{display:flex;gap:.5rem;align-items:center}
+.pk-rename input{flex:1;min-width:0;margin:0}
+.pk-rename button{flex:none}
+.pk-danger{background:#b00020;color:#fff;border-color:#b00020}
+</style>`;
+
+/**
+ * Sign-in with a passkey, under a sign-in form. The button is hidden until the script finds that
+ * the browser supports passkeys, so the page works without scripts. A failure text is written
+ * outside the hidden block, so it shows even without the script.
+ * @typedef {{ optionsUrl: string, action: string, error?: string }} PasskeySigninOptions
+ * @param {Ctx} ctx
+ * @param {PasskeySigninOptions} passkey
+ */
+export function passkeySigninBlock(ctx, passkey) {
+  const { locale, config } = ctx;
+  const msg = (/** @type {string} */ key) => esc(t(locale, key));
+  const failure = passkey.error ? `<p class="err" role="alert">${msg(passkey.error)}</p>` : '';
+  return `${PASSKEY_STYLE}${failure}
+<div hidden class="pk-block" data-passkey="get" data-options-url="${esc(passkey.optionsUrl)}" data-action="${esc(passkey.action)}" data-msg-failed="${msg('passkey_failed')}" data-msg-cancelled="${msg('passkey_cancelled')}" data-msg-exists="${msg('passkey_exists')}" data-msg-busy="${msg('passkey_busy')}">
+<button class="alt" type="button" data-passkey-start>${msg('passkey_signin')}</button>
+<p class="err" role="alert"></p>
+</div>
+<script src="${esc(config.issuer)}/passkeys.js" defer></script>`;
+}
+
+/**
  * @param {Ctx} ctx
  * @param {string} action
  * @param {string} [error] message key
- * @param {{ anonymousAction?: string, agentAction?: string }} [opts]
+ * @param {{ anonymousAction?: string, agentAction?: string, passkey?: PasskeySigninOptions }} [opts]
  */
 export function emailPage(ctx, action, error, opts = {}) {
   const { locale } = ctx;
@@ -142,7 +181,7 @@ export function emailPage(ctx, action, error, opts = {}) {
     t(locale, 'signin'),
     `<form method="post" action="${esc(action)}">
 <label>${esc(t(locale, 'email'))}<input type="email" name="email" autocomplete="email" required autofocus></label>
-${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'send_code'))}</button></form>${anonForm}${agentSignInForm(ctx, opts.agentAction)}`,
+${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'send_code'))}</button></form>${anonForm}${agentSignInForm(ctx, opts.agentAction)}${opts.passkey ? passkeySigninBlock(ctx, opts.passkey) : ''}`,
   );
 }
 
@@ -478,8 +517,9 @@ export function logoutDonePage(ctx) {
  * @param {Ctx} ctx
  * @param {string} action
  * @param {string} [error]
+ * @param {{ passkey?: PasskeySigninOptions }} [opts]
  */
-export function accountLoginPage(ctx, action, error) {
+export function accountLoginPage(ctx, action, error, opts = {}) {
   const { locale } = ctx;
   return layout(
     ctx,
@@ -488,7 +528,7 @@ export function accountLoginPage(ctx, action, error) {
 <p>${esc(t(locale, 'account_signin_help'))}</p>
 <form method="post" action="${esc(action)}">
 <label>${esc(t(locale, 'email'))}<input type="email" name="email" autocomplete="email" required autofocus></label>
-${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'send_code'))}</button></form>`,
+${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'send_code'))}</button></form>${opts.passkey ? passkeySigninBlock(ctx, opts.passkey) : ''}`,
   );
 }
 
@@ -1071,6 +1111,7 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  *     users: DirectoryUser[],
  *   } | null,
  *   agents?: { items: Array<{ name: string, state: string, disables_at: string | null }>, mayCreate: boolean } | null,
+ *   passkeys?: { count: number },
  *   adminUsers?: {
  *     users: DirectoryUser[],
  *     selectedUser: DirectoryUser | null,
@@ -1585,7 +1626,7 @@ ${phoneRow}
 ${statusRow}
 ${lifecycleRows}
 ${groupsRow}
-<tr><th>${esc(t(locale, 'account_totp_title'))}</th><td>${esc(statusText)}</td></tr>
+<tr><th>${esc(t(locale, 'account_totp_title'))}</th><td>${esc(statusText)}</td></tr>${p.passkeys ? `<tr><th>${esc(t(locale, 'passkeys_title'))}</th><td>${esc(String(p.passkeys.count))} · <a href="${esc(p.basePath)}/account/passkeys">${esc(t(locale, 'passkeys_manage'))}</a></td></tr>` : ''}
 </table>
 ${p.isActive !== false && p.agents ? accountAgentsSection(ctx, { basePath: p.basePath, csrf: p.csrf, items: p.agents.items, mayCreate: p.agents.mayCreate }) : ''}
 ${p.isActive !== false ? appsSection : ''}
@@ -2173,5 +2214,117 @@ ${notice}${error}
 </form>
 </details>
 ${mcpScriptAndStyles()}`,
+  );
+}
+
+/** Longest passkey name in code points; the same limit as src/passkeys.js. */
+const PASSKEY_NAME_MAX_CHARS = 60;
+
+/**
+ * @typedef {{
+ *   id: string,
+ *   name: string,
+ *   rpId: string,
+ *   createdAt: string | Date,
+ *   lastUsedAt: string | Date | null,
+ * }} PasskeyRow
+ */
+
+/**
+ * The account's passkey page (docs/passkeys-plan.md). Without a fresh proof the forms are replaced
+ * by the verify-first choice. The signal element is for the browser's password-manager hint.
+ * @param {Ctx} ctx
+ * @param {{
+ *   csrf: string,
+ *   passkeys: PasskeyRow[],
+ *   rpId: string,
+ *   fresh: boolean,
+ *   usable: boolean,
+ *   atLimit: boolean,
+ *   hasPasskeyForRp: boolean,
+ *   signal: { rpId: string, userId: string, allAcceptedCredentialIds: string[] } | null,
+ *   maxPasskeys: number,
+ *   notice?: string,
+ *   error?: string,
+ * }} p
+ */
+export function passkeysPage(ctx, p) {
+  const { locale, config } = ctx;
+  const base = esc(config.issuer);
+  const csrf = `<input type="hidden" name="csrf" value="${esc(p.csrf)}">`;
+  const date = (/** @type {string | Date | null} */ value) =>
+    value
+      ? esc(
+          new Date(value).toLocaleDateString(locale, {
+            day: 'numeric',
+            month: 'numeric',
+            year: 'numeric',
+          }),
+        )
+      : esc(t(locale, 'passkeys_never'));
+
+  const rows = p.passkeys.length
+    ? `<ul class="pk-list">\n${p.passkeys
+        .map((k) => {
+          const other =
+            k.rpId !== p.rpId
+              ? `<p class="pk-muted">${esc(t(locale, 'passkeys_other_domain'))}</p>`
+              : '';
+          const forms = p.fresh
+            ? `<form class="pk-rename" method="post" action="${base}/account/passkeys/${esc(k.id)}/rename">${csrf}
+<input name="name" maxlength="${esc(String(PASSKEY_NAME_MAX_CHARS))}" value="${esc(k.name)}" aria-label="${esc(t(locale, 'passkeys_name'))}">
+<button class="secondary">${esc(t(locale, 'passkeys_rename'))}</button></form>
+<form method="post" action="${base}/account/passkeys/${esc(k.id)}/remove">${csrf}
+<button class="pk-danger" aria-label="${esc(`${t(locale, 'passkeys_remove')} ${k.name}`)}">${esc(t(locale, 'passkeys_remove'))}</button></form>`
+            : '';
+          return `<li class="pk-item"><strong>${esc(k.name)}</strong>
+<p class="pk-muted">${esc(t(locale, 'passkeys_created'))}: ${date(k.createdAt)} · ${esc(t(locale, 'passkeys_last_used'))}: ${date(k.lastUsedAt)}</p>
+${other}${forms}</li>`;
+        })
+        .join('\n')}\n</ul>`
+    : `<p class="pk-muted">${esc(t(locale, 'passkeys_none'))}</p>`;
+
+  let actions;
+  if (!p.fresh) {
+    const passkeyVerify = p.hasPasskeyForRp
+      ? `<div hidden class="pk-block" data-passkey="get" data-options-url="${base}/account/passkeys/verify/options" data-action="${base}/account/passkeys/verify" data-csrf="${esc(p.csrf)}" data-msg-failed="${esc(t(locale, 'passkey_failed'))}" data-msg-cancelled="${esc(t(locale, 'passkey_cancelled'))}" data-msg-exists="${esc(t(locale, 'passkey_exists'))}" data-msg-busy="${esc(t(locale, 'passkey_busy'))}">
+<button class="alt" type="button" data-passkey-start>${esc(t(locale, 'passkeys_verify_passkey'))}</button>
+<p class="err" role="alert"></p>
+</div>`
+      : '';
+    actions = `<p>${esc(t(locale, 'passkeys_verify_first'))}</p>
+<form method="post" action="${base}/account/verify">${csrf}
+<input type="hidden" name="next" value="passkeys">
+<button>${esc(t(locale, 'send_email_code'))}</button></form>
+${passkeyVerify}`;
+  } else {
+    const limit = p.atLimit ? `<p class="err">${esc(t(locale, 'passkeys_limit'))}</p>` : '';
+    const add =
+      p.usable && !p.atLimit
+        ? `<div hidden class="pk-block" data-passkey="create" data-options-url="${base}/account/passkeys/options" data-action="${base}/account/passkeys" data-csrf="${esc(p.csrf)}" data-msg-failed="${esc(t(locale, 'passkeys_err_add'))}" data-msg-cancelled="${esc(t(locale, 'passkey_cancelled'))}" data-msg-exists="${esc(t(locale, 'passkey_exists'))}" data-msg-busy="${esc(t(locale, 'passkey_busy'))}">
+<label>${esc(t(locale, 'passkeys_name'))}<input name="name" maxlength="${esc(String(PASSKEY_NAME_MAX_CHARS))}" placeholder="${esc(t(locale, 'passkeys_name_placeholder'))}"></label>
+<button type="button" data-passkey-start>${esc(t(locale, 'passkeys_add'))}</button>
+<p class="err" role="alert"></p>
+</div>`
+        : '';
+    actions = `${limit}${add}`;
+  }
+
+  const signal = p.signal
+    ? `\n<div hidden data-passkey-signal>${esc(JSON.stringify(p.signal))}</div>`
+    : '';
+
+  return layout(
+    ctx,
+    t(locale, 'passkeys_title'),
+    `${PASSKEY_STYLE}<h2>${esc(t(locale, 'passkeys_title'))}</h2>
+<p><a href="${base}/account">${esc(t(locale, 'passkeys_back'))}</a></p>
+<p>${esc(t(locale, 'passkeys_help'))}</p>
+${p.notice ? agentNotice(t(locale, p.notice)) : ''}${p.error ? agentError(t(locale, p.error)) : ''}
+<p hidden data-passkey-unsupported class="err">${esc(t(locale, 'passkeys_unsupported'))}</p>
+${rows}
+<p class="pk-muted">${esc(t(locale, 'passkeys_remove_note'))}</p>
+${actions}${signal}
+<script src="${base}/passkeys.js" defer></script>`,
   );
 }

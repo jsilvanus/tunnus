@@ -3,7 +3,7 @@ import * as client from 'openid-client';
 import { createUser } from '../src/accounts.js';
 import { createAgent, pauseAgent, resumeAgent } from '../src/agents.js';
 import { browser, POST_LOGOUT, REDIRECT, startTunnus } from './helpers/harness.js';
-import { runCleanup } from '../src/jobs/cleanup.js';
+import { runCleanupToCompletion } from './helpers/cleanup.js';
 
 /**
  * Agent sign-in in the agent's own browser, approved by the owner in the owner's browser
@@ -675,7 +675,7 @@ describe('expired rows', () => {
               ('new-request', gen_random_uuid(), 'y', 'agent-app', now() - interval '1 hour')`,
     );
     const logger = { debug() {}, info() {}, warn() {}, error() {} };
-    const result = await runCleanup({
+    const result = await runCleanupToCompletion({
       pool: h.pool,
       config: h.config,
       mailer: /** @type {any} */ ({ sendInactiveWarning: async () => {} }),

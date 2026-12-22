@@ -38,6 +38,8 @@ export const BUILTIN_FAMILIES = Object.freeze({
   // `print:admin` is reserved and deliberately not listed.
   print: { actions: ['submit', 'generate', 'read'], instances: [] },
   notify: { actions: ['send', 'read'] },
+  // Apps reading their own received mail from a mail service.
+  mail: { actions: ['read'] },
   // Pi to VPS calls.
   relay: { actions: ['lifecycle', 'captions:write'], instances: [] },
   events: { actions: ['read'] },

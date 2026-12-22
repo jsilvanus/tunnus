@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { findLocalLogoFile, findLocalFaviconFile } from './branding.js';
 import { parseDiscoveryUpstreams } from './services/discoveryFederation.js';
+import { isIP } from 'node:net';
 
 /**
  * @param {NodeJS.ProcessEnv} env
@@ -107,6 +108,65 @@ export function loadAgentsConfig(env = process.env) {
     defaultDays,
     resourceUrls: [...new Set(resourceUrls)],
   };
+}
+
+/**
+ * Passkey settings (docs/passkeys-plan.md). Off unless PASSKEYS_ENABLED=true. The RP ID and
+ * origins are checked only when the feature is on, so a disabled instance starts as before.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} issuer
+ */
+export function loadPasskeysConfig(env, issuer) {
+  const issuerUrl = new URL(issuer);
+  const enabled = env.PASSKEYS_ENABLED === 'true';
+  const rpId = (env.PASSKEY_RP_ID ?? '').trim().toLowerCase() || issuerUrl.hostname;
+  const origins = parseList(env.PASSKEY_ORIGINS);
+  const emailReverifyDays = int(env, 'PASSKEY_EMAIL_REVERIFY_DAYS', 90);
+  const issuerOrigin = issuerUrl.origin;
+  if (!enabled) {
+    return {
+      enabled,
+      rpId,
+      origins: origins.length ? origins : [issuerOrigin],
+      emailReverifyDays,
+    };
+  }
+
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(rpId)) {
+    throw new Error(
+      'PASSKEY_RP_ID must be a plain host name: letters, digits, hyphens and dots, no scheme, port or path',
+    );
+  }
+  if (isIP(rpId) || /^\d+$/.test(rpId.split('.').at(-1) ?? '')) {
+    throw new Error('PASSKEY_RP_ID must be a host name, not an IP address');
+  }
+  if (!rpId.includes('.') && rpId !== 'localhost') {
+    throw new Error('PASSKEY_RP_ID must contain a dot, unless it is localhost');
+  }
+  const issuerHost = issuerUrl.hostname;
+  if (issuerHost !== rpId && !issuerHost.endsWith('.' + rpId)) {
+    throw new Error('PASSKEY_RP_ID must be the ISSUER host or a parent domain of it');
+  }
+
+  const originList = origins.length ? origins : [issuerOrigin];
+  for (const o of originList) {
+    let parsed;
+    try {
+      parsed = new URL(o);
+    } catch {
+      throw new Error('PASSKEY_ORIGINS entries must be origins such as https://host');
+    }
+    if (parsed.origin !== o) throw new Error('PASSKEY_ORIGINS entries must be exact origins');
+    const local = parsed.hostname === 'localhost';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && local))
+      throw new Error('PASSKEY_ORIGINS entries must be https, or http for localhost');
+    if (parsed.hostname !== rpId && !parsed.hostname.endsWith('.' + rpId))
+      throw new Error('PASSKEY_ORIGINS entries must be at PASSKEY_RP_ID or below it');
+  }
+  if (!originList.includes(issuerOrigin))
+    throw new Error('PASSKEY_ORIGINS must include the ISSUER origin');
+
+  return { enabled, rpId, origins: originList, emailReverifyDays };
 }
 
 /**
@@ -362,6 +422,8 @@ export function loadConfig(env = process.env, io = {}) {
     allowedResourceOrigins: parseList(env.ALLOWED_RESOURCE_ORIGINS),
     // Agent accounts (off by default); see loadAgentsConfig.
     agents: loadAgentsConfig(env),
+    // Passkey sign-in (off by default); see loadPasskeysConfig.
+    passkeys: loadPasskeysConfig(env, issuer),
     // Service scope families (print printers, new capabilities); see src/oidc/serviceScopes.js.
     serviceScopes: parseServiceScopesConfig(env.SERVICE_SCOPES),
     mcp: {

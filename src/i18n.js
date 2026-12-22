@@ -258,6 +258,46 @@ const messages = {
     account_admin_users_delete: 'Delete',
     account_admin_users_add_placeholder: 'Group name',
     account_admin_users_add_button: '+ Add',
+    passkey_signin: 'Sign in with a passkey',
+    passkey_failed: 'The passkey was not accepted. Try again, or sign in with an email code.',
+    passkey_cancelled: 'Signing in with the passkey was cancelled.',
+    passkey_busy: 'Too many attempts. Wait a minute and try again.',
+    passkey_exists: 'This device already has a passkey for your account.',
+    passkey_reverify_prompt:
+      'Your passkey was accepted. From time to time we also check your email address. Enter the 6-digit code we sent to it.',
+    passkeys_title: 'Passkeys',
+    passkeys_manage: 'Manage passkeys',
+    passkeys_help:
+      'With a passkey you sign in with your fingerprint, face or device PIN. No code by email is needed.',
+    passkeys_none: 'You have no passkeys yet.',
+    passkeys_created: 'Added',
+    passkeys_last_used: 'Last used',
+    passkeys_never: 'Never',
+    passkeys_name: 'Name',
+    passkeys_name_placeholder: 'For example: My phone',
+    passkeys_add: 'Add a passkey',
+    passkeys_rename: 'Save name',
+    passkeys_remove: 'Remove',
+    passkeys_remove_note:
+      'Removing a passkey does not sign out a device that is already signed in. If a device is lost, contact the administrator too.',
+    passkeys_other_domain: 'Made for another web address. It does not work here.',
+    passkeys_limit: 'You have the largest number of passkeys. Remove one to add another.',
+    passkeys_unsupported: 'This browser does not support passkeys.',
+    passkeys_verify_first: 'Confirm that it is you before you change your passkeys.',
+    passkeys_verify_passkey: 'Confirm with a passkey',
+    passkeys_notice_added: 'The passkey was added.',
+    passkeys_notice_renamed: 'The name was saved.',
+    passkeys_notice_removed: 'The passkey was removed.',
+    passkeys_err_add: 'The passkey could not be added. Try again.',
+    passkeys_back: 'Back to my account',
+    privacy_passkeys:
+      'If you add a passkey, we also store its public key, the name you give it, and when it was added and last used. Your fingerprint or face never leaves your device.',
+    mail_passkey_added_subject: 'A passkey was added to your {brand} account',
+    mail_passkey_removed_subject: 'A passkey was removed from your {brand} account',
+    mail_passkey_added_body:
+      'A passkey was added to your {brand} account. It can be used to sign in without an email code.\n\nIf this was you, you do not need to do anything. If not, remove it here and contact the administrator:\n{url}',
+    mail_passkey_removed_body:
+      'A passkey was removed from your {brand} account.\n\nIf this was you, you do not need to do anything. If not, check your passkeys here and contact the administrator:\n{url}',
   },
   fi: {
     agent_signin_button: 'Kirjaudu agenttina',
@@ -514,6 +554,47 @@ const messages = {
     account_admin_users_delete: 'Poista',
     account_admin_users_add_placeholder: 'Ryhmän nimi',
     account_admin_users_add_button: '+ Lisää',
+    passkey_signin: 'Kirjaudu avainkoodilla',
+    passkey_failed:
+      'Avainkoodia ei hyväksytty. Yritä uudelleen tai kirjaudu sähköpostiin tulevalla koodilla.',
+    passkey_cancelled: 'Avainkoodin käyttö keskeytyi.',
+    passkey_busy: 'Liian monta yritystä. Odota minuutti ja yritä uudelleen.',
+    passkey_exists: 'Tällä laitteella on jo avainkoodi tilillesi.',
+    passkey_reverify_prompt:
+      'Avainkoodi hyväksyttiin. Tarkistamme välillä myös sähköpostiosoitteesi. Kirjoita 6-numeroinen koodi, jonka lähetimme siihen.',
+    passkeys_title: 'Avainkoodit',
+    passkeys_manage: 'Hallitse avainkoodeja',
+    passkeys_help:
+      'Avainkoodilla (passkey) kirjaudut sormenjäljellä, kasvoilla tai laitteen PIN-koodilla. Et tarvitse sähköpostiin tulevaa koodia.',
+    passkeys_none: 'Sinulla ei ole vielä avainkoodeja.',
+    passkeys_created: 'Lisätty',
+    passkeys_last_used: 'Käytetty viimeksi',
+    passkeys_never: 'Ei koskaan',
+    passkeys_name: 'Nimi',
+    passkeys_name_placeholder: 'Esimerkiksi: Oma puhelin',
+    passkeys_add: 'Lisää avainkoodi',
+    passkeys_rename: 'Tallenna nimi',
+    passkeys_remove: 'Poista',
+    passkeys_remove_note:
+      'Avainkoodin poistaminen ei kirjaa ulos laitetta, joka on jo kirjautunut. Jos laite katoaa, ota yhteyttä myös ylläpitoon.',
+    passkeys_other_domain: 'Tehty toiselle verkko-osoitteelle. Ei toimi täällä.',
+    passkeys_limit: 'Sinulla on enimmäismäärä avainkoodeja. Poista yksi, jotta voit lisätä uuden.',
+    passkeys_unsupported: 'Tämä selain ei tue avainkoodeja.',
+    passkeys_verify_first: 'Vahvista henkilöllisyytesi ennen kuin muutat avainkoodeja.',
+    passkeys_verify_passkey: 'Vahvista avainkoodilla',
+    passkeys_notice_added: 'Avainkoodi lisättiin.',
+    passkeys_notice_renamed: 'Nimi tallennettiin.',
+    passkeys_notice_removed: 'Avainkoodi poistettiin.',
+    passkeys_err_add: 'Avainkoodia ei voitu lisätä. Yritä uudelleen.',
+    passkeys_back: 'Takaisin omaan tiliin',
+    privacy_passkeys:
+      'Jos lisäät avainkoodin, tallennamme myös sen julkisen avaimen, antamasi nimen sekä lisäämisen ja viimeisen käytön ajan. Sormenjälkesi tai kasvosi eivät koskaan poistu laitteestasi.',
+    mail_passkey_added_subject: '{brand}-tiliisi lisättiin avainkoodi',
+    mail_passkey_removed_subject: '{brand}-tililtäsi poistettiin avainkoodi',
+    mail_passkey_added_body:
+      '{brand}-tiliisi lisättiin avainkoodi. Sillä voi kirjautua ilman sähköpostiin tulevaa koodia.\n\nJos lisäsit sen itse, sinun ei tarvitse tehdä mitään. Jos et, poista se täällä ja ota yhteyttä ylläpitoon:\n{url}',
+    mail_passkey_removed_body:
+      '{brand}-tililtäsi poistettiin avainkoodi.\n\nJos poistit sen itse, sinun ei tarvitse tehdä mitään. Jos et, tarkista avainkoodisi täällä ja ota yhteyttä ylläpitoon:\n{url}',
   },
   sv: {
     agent_signin_button: 'Logga in som agent',
@@ -773,6 +854,48 @@ const messages = {
     account_admin_users_delete: 'Ta bort',
     account_admin_users_add_placeholder: 'Gruppnamn',
     account_admin_users_add_button: '+ Lägg till',
+    passkey_signin: 'Logga in med en lösennyckel',
+    passkey_failed:
+      'Lösennyckeln godkändes inte. Försök igen eller logga in med en kod via e-post.',
+    passkey_cancelled: 'Användningen av lösennyckeln avbröts.',
+    passkey_busy: 'För många försök. Vänta en minut och försök igen.',
+    passkey_exists: 'Den här enheten har redan en lösennyckel för ditt konto.',
+    passkey_reverify_prompt:
+      'Lösennyckeln godkändes. Ibland kontrollerar vi också din e-postadress. Ange den 6-siffriga koden som vi skickade till den.',
+    passkeys_title: 'Lösennycklar',
+    passkeys_manage: 'Hantera lösennycklar',
+    passkeys_help:
+      'Med en lösennyckel (passkey) loggar du in med fingeravtryck, ansikte eller enhetens PIN-kod. Ingen kod via e-post behövs.',
+    passkeys_none: 'Du har inga lösennycklar ännu.',
+    passkeys_created: 'Tillagd',
+    passkeys_last_used: 'Senast använd',
+    passkeys_never: 'Aldrig',
+    passkeys_name: 'Namn',
+    passkeys_name_placeholder: 'Till exempel: Min telefon',
+    passkeys_add: 'Lägg till en lösennyckel',
+    passkeys_rename: 'Spara namnet',
+    passkeys_remove: 'Ta bort',
+    passkeys_remove_note:
+      'När du tar bort en lösennyckel loggas en redan inloggad enhet inte ut. Om en enhet försvinner, kontakta också administratören.',
+    passkeys_other_domain: 'Skapad för en annan webbadress. Den fungerar inte här.',
+    passkeys_limit:
+      'Du har det största tillåtna antalet lösennycklar. Ta bort en för att lägga till en ny.',
+    passkeys_unsupported: 'Den här webbläsaren stöder inte lösennycklar.',
+    passkeys_verify_first: 'Bekräfta att det är du innan du ändrar dina lösennycklar.',
+    passkeys_verify_passkey: 'Bekräfta med en lösennyckel',
+    passkeys_notice_added: 'Lösennyckeln lades till.',
+    passkeys_notice_renamed: 'Namnet sparades.',
+    passkeys_notice_removed: 'Lösennyckeln togs bort.',
+    passkeys_err_add: 'Lösennyckeln kunde inte läggas till. Försök igen.',
+    passkeys_back: 'Tillbaka till mitt konto',
+    privacy_passkeys:
+      'Om du lägger till en lösennyckel sparar vi också dess publika nyckel, namnet du ger den och när den lades till och senast användes. Ditt fingeravtryck eller ansikte lämnar aldrig din enhet.',
+    mail_passkey_added_subject: 'En lösennyckel lades till i ditt {brand}-konto',
+    mail_passkey_removed_subject: 'En lösennyckel togs bort från ditt {brand}-konto',
+    mail_passkey_added_body:
+      'En lösennyckel lades till i ditt {brand}-konto. Med den kan man logga in utan en kod via e-post.\n\nOm det var du behöver du inte göra något. Om inte, ta bort den här och kontakta administratören:\n{url}',
+    mail_passkey_removed_body:
+      'En lösennyckel togs bort från ditt {brand}-konto.\n\nOm det var du behöver du inte göra något. Om inte, kontrollera dina lösennycklar här och kontakta administratören:\n{url}',
   },
 };
 

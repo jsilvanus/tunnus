@@ -32,6 +32,12 @@ describe('built-in families', () => {
       expect(list).toContain(sc);
     }
   });
+  it('has mail:read as a service scope and no mail:write', () => {
+    expect(isServiceScope('mail:read')).toBe(true);
+    expect(isServiceScope('mail:write')).toBe(false);
+    expect(serviceScopeList()).toContain('mail:read');
+    expect(serviceScopeList()).not.toContain('mail:write');
+  });
   it('has no print:admin, no instance scopes on plain families, and no people scopes', () => {
     const list = serviceScopeList();
     expect(list).not.toContain('print:admin');
