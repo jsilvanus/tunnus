@@ -17,7 +17,7 @@ import { resolveMcpSubjectReference } from '../../mcp/identity.js';
 import {
   agentAccountRefused,
   conflict,
-  cursorField,
+  emailKeyset,
   escapeLike,
   inTransaction,
   isUniqueViolation,
@@ -156,7 +156,7 @@ async function assertNotLastAdminIfActive(pool, userId) {
 
 export const handlers = {
   /**
-   * Filters combine with AND. Ordered by email; keyset paging on email.
+   * Filters combine with AND. Ordered by email, people without an address last; keyset paging.
    * @param {HandlerContext} ctx
    * @returns {Promise<HandlerResult>}
    */
@@ -195,7 +195,7 @@ export const handlers = {
     const pattern = q === undefined ? null : `%${escapeLike(q)}%`;
     const namePattern = name === undefined ? null : `%${escapeLike(name)}%`;
     const titlePattern = title === undefined ? null : `%${escapeLike(title)}%`;
-    const after = ctx.query.cursor === undefined ? null : cursorField(ctx.query.cursor, 'email');
+    const after = emailKeyset(ctx.query.cursor);
     const { rows } = await ctx.pool.query(
       `${USER_SELECT}
         WHERE ($18::text = 'all' OR u.account_type = $18)
@@ -216,7 +216,9 @@ export const handlers = {
                   AND (g.name = $6 OR left(g.name, length($6) + 1) = $6 || '/')))
           AND ($7::text IS NULL OR u.display_name ILIKE $7)
           AND ($8::text IS NULL OR u.title ILIKE $8)
-          AND ($9::text IS NULL OR u.email > $9)
+          AND ($9::int = 0
+               OR ($9::int = 1 AND (u.email > $19::text OR u.email IS NULL))
+               OR ($9::int = 2 AND u.email IS NULL AND u.id > $20::uuid))
           AND ($11::boolean IS NULL OR (($11 AND u.activates_at IS NOT NULL) OR (NOT $11 AND u.activates_at IS NULL)))
           AND ($12::timestamptz IS NULL OR u.activates_at >= $12)
           AND ($13::timestamptz IS NULL OR u.activates_at < $13)
@@ -224,7 +226,7 @@ export const handlers = {
           AND ($15::timestamptz IS NULL OR u.disables_at >= $15)
           AND ($16::timestamptz IS NULL OR u.disables_at < $16)
         ${USER_GROUP_BY}
-        ORDER BY u.email
+        ORDER BY u.email ASC NULLS LAST, u.id ASC
         LIMIT $10`,
       [
         pattern,
@@ -235,7 +237,7 @@ export const handlers = {
         groupPrefix ?? null,
         namePattern,
         titlePattern,
-        after,
+        after.mode,
         limit + 1,
         hasActivatesAt ?? null,
         activatesAfter === undefined ? null : new Date(activatesAfter),
@@ -245,9 +247,11 @@ export const handlers = {
         disablesBefore === undefined ? null : new Date(disablesBefore),
         ownerId,
         accountType,
+        after.email,
+        after.id,
       ],
     );
-    const result = page(rows, limit, (row) => ({ email: row.email }));
+    const result = page(rows, limit, (row) => ({ email: row.email, id: row.id }));
     return { body: { items: result.items.map(userJson), next_cursor: result.next_cursor } };
   },
 
@@ -471,6 +475,11 @@ export const handlers = {
         if (before.account_type === 'agent' && body.is_admin === true) {
           throw new AdminError(409, 'agent_account', 'An agent cannot be an administrator');
         }
+        // An administrator needs an address to be reached at (docs/invitations-plan.md).
+        const finalEmail = email ?? before.email;
+        if (body.is_admin === true && finalEmail === null) {
+          throw new AdminError(409, 'email_required', 'An administrator needs an email address');
+        }
         // An agent's address comes only from its owner's confirmation (docs/agent-accounts-plan.md).
         if (before.account_type === 'agent' && email !== null && email !== before.email) {
           throw new AdminError(
@@ -634,6 +643,10 @@ export const handlers = {
     if (!user) throw notFound('User not found');
     if (user.account_type === 'agent') {
       throw agentAccountRefused('Agents have no sign-in codes or TOTP');
+    }
+    // TOTP sign-in starts with an emailed code, so it cannot work without an address.
+    if (user.email === null) {
+      throw new AdminError(409, 'email_required', 'The user has no email address');
     }
 
     const { base32 } = generateTotpSecret();

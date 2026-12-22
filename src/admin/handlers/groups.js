@@ -7,6 +7,7 @@ import { groupJson, membershipJson } from '../serialize.js';
 import {
   conflict,
   cursorField,
+  emailKeyset,
   inTransaction,
   isForeignKeyViolation,
   isUniqueViolation,
@@ -280,7 +281,7 @@ export const handlers = {
   },
 
   /**
-   * Members ordered by email; keyset paging on email.
+   * Members ordered by email, people without an address last (then by id). Keyset paging.
    * @param {HandlerContext} ctx
    * @returns {Promise<HandlerResult>}
    */
@@ -288,15 +289,18 @@ export const handlers = {
     const target = await resolveGroup(ctx.pool, ctx.params.groupId);
     const groupId = Number(target.id);
     const { limit } = ctx.query;
-    const after = ctx.query.cursor === undefined ? null : cursorField(ctx.query.cursor, 'email');
+    const after = emailKeyset(ctx.query.cursor);
     const { rows } = await ctx.pool.query(
       `${MEMBERSHIP_SELECT}
-        WHERE ug.group_id = $1 AND ($2::text IS NULL OR u.email > $2)
-        ORDER BY u.email
-        LIMIT $3`,
-      [groupId, after, limit + 1],
+        WHERE ug.group_id = $1
+          AND ($2::int = 0
+               OR ($2::int = 1 AND (u.email > $3::text OR u.email IS NULL))
+               OR ($2::int = 2 AND u.email IS NULL AND u.id > $4::uuid))
+        ORDER BY u.email ASC NULLS LAST, u.id ASC
+        LIMIT $5`,
+      [groupId, after.mode, after.email, after.id, limit + 1],
     );
-    const result = page(rows, limit, (row) => ({ email: row.email }));
+    const result = page(rows, limit, (row) => ({ email: row.email, id: row.user_id }));
     return {
       body: { items: result.items.map(membershipJson), next_cursor: result.next_cursor },
     };

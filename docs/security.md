@@ -24,6 +24,23 @@ the follow-up list in [`TODO.md`](TODO.md). Operational settings are in
 - Every ID token and userinfo response says `email_verified: true`, because
   every account exists only through that proof. There is no unverified account
   state to report.
+- An account can have **no address** (`users.email` NULL) only when it joined by
+  invitation (`joined_by_invite`), is a person, and is not an admin. A database
+  check (`users_email_required_check`) enforces this, so no other kind of account
+  can lack an address. Such an account has no `email` and no `email_verified`
+  claim in ID tokens or userinfo; the claim is absent, not `null`.
+- A person without an address confirms one of their own from `/account/email`.
+  The address gets an emailed code (purpose `user_email`), which is single use,
+  expires after 10 minutes, and is limited to five wrong attempts. Requesting a
+  code needs a fresh proof (a recent passkey or email sign-in), and the request is
+  refused for admins and other staff (members of the `admin` group). A taken
+  address gets a random stored code and no mail, so the form does not reveal
+  which addresses are registered. Confirming writes the address only while it is
+  still NULL, and the claim becomes `true` at that point.
+- An account without an address cannot request a verification or resend code,
+  cannot be made an admin (`409 email_required`), cannot have TOTP enabled by an
+  admin (`409 email_required`), and cannot have its last passkey removed. Its
+  passkey shows the display name to the authenticator, not an address.
 - An admin can change a user's address through the admin API. The new address
   is **not** verified again: the claim stays `true` and the account is not asked
   to prove the new address. Admins must treat an address change as trusting the

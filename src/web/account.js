@@ -5,6 +5,14 @@ import { audit } from '../audit.js';
 import { consume, getVerified, issueCode, verifyCode } from '../codes.js';
 import { isValidEmail } from '../emailAddress.js';
 import {
+  cancelUserEmailRequest,
+  confirmUserEmail,
+  mayAddUserEmail,
+  readPendingUserEmail,
+  requestUserEmail,
+  UserEmailError,
+} from '../userEmail.js';
+import {
   checkAgentEmailShape,
   confirmAgentEmail,
   cancelAgentEmailRequest,
@@ -45,6 +53,7 @@ import { listPasskeys } from '../passkeys.js';
 import {
   COOKIE_FRESH,
   COOKIE_PASSKEY,
+  isFresh,
   markFresh,
   registerPasskeyRoutes,
   sendAccountLogin,
@@ -59,6 +68,8 @@ import {
   accountCodePage,
   accountPage,
   accountTotpSetupPage,
+  errorPage,
+  userEmailPage,
   agentApproveCodePage,
   agentApproveConfirmPage,
   agentApproveDonePage,
@@ -201,6 +212,14 @@ function parseCookies(header) {
     }
   }
   return out;
+}
+
+/**
+ * Staff: an administrator, by flag or by the admin group. Staff never get the address routes.
+ * @param {{ is_admin?: boolean, groups?: string[] }} user
+ */
+function isStaffUser(user) {
+  return Boolean(user.is_admin) || (user.groups ?? []).includes('admin');
 }
 
 /**
@@ -639,10 +658,14 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       };
     }
 
+    const emailNotice =
+      req.query.email_notice === 'account_email_added' ? 'account_email_added' : '';
     const pageOptions = {
       basePath: config.basePath,
       email: acct.user.email,
-      displayName: acct.user.display_name || acct.user.email,
+      canAddEmail: mayAddUserEmail(acct.user, isStaffUser(acct.user)),
+      emailNotice: emailNotice ? t(ctx.locale, emailNotice) : undefined,
+      displayName: acct.user.display_name || acct.user.email || '',
       title: acct.user.title || null,
       phoneNumber: acct.user.phone_number || null,
       profilePhoto:
@@ -716,6 +739,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     'agents_email_domain',
     'agents_email_limited',
     'agents_email_wrong',
+    'account_email_add_first',
   ]);
 
   /** @param {any} req @param {'notice' | 'error'} name */
@@ -836,7 +860,8 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         return void res.status(403).send(agentErrorPage(req, 'agents_csrf_refused'));
       }
       if (fresh && !acct.freshEmail) {
-        return void res.redirect(303, `${errorTo(req)}?error=agents_verify_first`);
+        const key = acct.user.email === null ? 'account_email_add_first' : 'agents_verify_first';
+        return void res.redirect(303, `${errorTo(req)}?error=${key}`);
       }
       try {
         // `fn` returns null when it has already answered (a refused request).
@@ -931,6 +956,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           limitReached: agents.length >= config.agents.maxPerOwner,
           maxPerOwner: config.agents.maxPerOwner,
           freshEmail: acct.freshEmail,
+          hasEmail: acct.user.email !== null,
           notice: notice ? t(ctx.locale, notice) : undefined,
           error: error ? t(ctx.locale, error) : undefined,
         }),
@@ -1063,6 +1089,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           email: await readAgentEmail(pool, owner, agentIdOf(req)),
           assignable: await listAssignableGroups(pool, owner),
           freshEmail: acct.freshEmail,
+          hasEmail: acct.user.email !== null,
           defaultDays: config.agents.defaultDays,
           notice: notice ? t(ctx.locale, notice) : undefined,
           error: error ? t(ctx.locale, error) : undefined,
@@ -1087,6 +1114,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           limitReached: false,
           maxPerOwner: config.agents.maxPerOwner,
           freshEmail: acct.freshEmail,
+          hasEmail: acct.user.email !== null,
           error: t(ctx.locale, 'agents_cannot_create'),
         }),
       );
@@ -1364,7 +1392,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
 
     res.redirect(
       302,
-      `${config.basePath}/account?user_search=${encodeURIComponent(userSearch || uRows[0].email)}&admin_notice=${encodeURIComponent(`Added to group ${groupName}`)}`,
+      `${config.basePath}/account?user_search=${encodeURIComponent(userSearch || uRows[0].email || uRows[0].id)}&admin_notice=${encodeURIComponent(`Added to group ${groupName}`)}`,
     );
   });
 
@@ -1729,7 +1757,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         let email = text;
         if (userQuery.rows[0]) {
           const u = userQuery.rows[0];
-          displayName = u.display_name || u.email;
+          displayName = u.display_name || u.email || u.id;
           email = u.email;
           const subj = await ensureMcpIdentitySubjectForOwner(pool, {
             ownerUserId: acct.user.id,
@@ -2222,9 +2250,165 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     );
   });
 
+  // Confirming your own address (docs/invitations-plan.md, phase 1). Only an invited person with no
+  // address may do this, and only with a fresh passkey proof. Everyone else is sent back to the
+  // account page, so the routes reveal nothing more than that.
+  const emailUrl = `${config.basePath}/account/email`;
+  /**
+   * The answer keys of the address routes; translated on the page, never echoed.
+   * @param {unknown} err
+   */
+  const userEmailErrorKey = (err) => {
+    if (!(err instanceof UserEmailError)) return 'account_email_invalid';
+    /** @type {Record<string, string>} */
+    const byCode = {
+      invalid_email: 'account_email_invalid',
+      email_domain: 'account_email_domain',
+      not_found: 'account_email_unavailable',
+    };
+    return byCode[err.code] ?? 'account_email_invalid';
+  };
+
+  /**
+   * Guard for the address routes: the person's session, then (for POST) same origin and CSRF.
+   * Returns the account, or null after the answer was sent.
+   * @param {any} req
+   * @param {any} res
+   * @param {{ post: boolean }} opts
+   */
+  async function addressGuard(req, res, { post }) {
+    const acct = await resolveAccount(req, res);
+    if (!acct || !mayAddUserEmail(acct.user, isStaffUser(acct.user))) {
+      res.redirect(303, `${config.basePath}/account`);
+      return null;
+    }
+    if (post) {
+      if (refusedAsCrossSite(req, new URL(config.issuer).origin)) {
+        res.status(403).send(errorPage(ctxOf(req)));
+        return null;
+      }
+      if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body?.csrf)) {
+        res.status(403).send(errorPage(ctxOf(req)));
+        return null;
+      }
+    }
+    return acct;
+  }
+
+  /**
+   * True when this browser has a fresh passkey (or emailed) proof for this person.
+   * @param {any} req
+   * @param {any} acct
+   */
+  const hasFreshProof = (req, acct) =>
+    isFresh(
+      { unseal: (purpose, raw) => unseal(config.keyEncryptionSecret, purpose, raw) },
+      parseCookies(String(req.headers.cookie ?? '')),
+      acct.user.id,
+    );
+
+  router.get('/account/email', async (req, res) => {
+    if (!passkeysOn) return void res.redirect(303, `${config.basePath}/account`);
+    const acct = await addressGuard(req, res, { post: false });
+    if (!acct) return;
+    if (!hasFreshProof(req, acct))
+      return void res.redirect(303, `${config.basePath}/account/passkeys`);
+    const ctx = ctxOf(req);
+    const pending = await readPendingUserEmail(pool, acct.user.id);
+    const notice = req.query.notice === 'account_email_added' ? 'account_email_added' : '';
+    const error = [
+      'account_email_invalid',
+      'account_email_domain',
+      'account_email_limited',
+      'account_email_wrong',
+      'account_email_unavailable',
+    ].find((k) => k === req.query.error);
+    res.send(
+      userEmailPage(ctx, {
+        basePath: config.basePath,
+        csrf: acct.csrf,
+        pending,
+        notice: notice ? t(ctx.locale, notice) : undefined,
+        error: error ? t(ctx.locale, error) : undefined,
+      }),
+    );
+  });
+
+  router.post('/account/email', form, async (req, res) => {
+    if (!passkeysOn) return void res.redirect(303, `${config.basePath}/account`);
+    const acct = await addressGuard(req, res, { post: true });
+    if (!acct) return;
+    if (!hasFreshProof(req, acct))
+      return void res.redirect(303, `${config.basePath}/account/passkeys`);
+    try {
+      const result = await requestUserEmail({ pool, config }, acct.user.id, req.body?.email, {
+        ip: req.ip ?? null,
+      });
+      if (result.outcome === 'limited') {
+        return void res.redirect(303, `${emailUrl}?error=account_email_limited`);
+      }
+      await audit(pool, {
+        actorUserId: acct.user.id,
+        action: 'account_email_requested',
+        targetType: 'user',
+        targetId: acct.user.id,
+        ip: req.ip ?? null,
+      });
+      if (result.send) {
+        const { email, code } = result.send;
+        const locale = ctxOf(req).locale;
+        sendInBackground(pool, {
+          ip: req.ip ?? null,
+          kind: 'user_email_code',
+          send: async () => {
+            if (!mailer.sendUserEmailCode) throw new Error('mailer cannot send address codes');
+            await mailer.sendUserEmailCode(email, code, locale);
+          },
+        });
+      }
+      res.redirect(303, emailUrl);
+    } catch (err) {
+      if (!(err instanceof UserEmailError)) throw err;
+      res.redirect(303, `${emailUrl}?error=${userEmailErrorKey(err)}`);
+    }
+  });
+
+  router.post('/account/email/confirm', form, async (req, res) => {
+    if (!passkeysOn) return void res.redirect(303, `${config.basePath}/account`);
+    const acct = await addressGuard(req, res, { post: true });
+    if (!acct) return;
+    if (!hasFreshProof(req, acct))
+      return void res.redirect(303, `${config.basePath}/account/passkeys`);
+    const result = await confirmUserEmail({ pool, config }, acct.user.id, req.body?.code);
+    if (result.outcome !== 'ok') {
+      return void res.redirect(303, `${emailUrl}?error=account_email_wrong`);
+    }
+    await audit(pool, {
+      actorUserId: acct.user.id,
+      action: 'account_email_added',
+      targetType: 'user',
+      targetId: acct.user.id,
+      ip: req.ip ?? null,
+    });
+    res.redirect(303, `${config.basePath}/account?email_notice=account_email_added`);
+  });
+
+  router.post('/account/email/cancel', form, async (req, res) => {
+    if (!passkeysOn) return void res.redirect(303, `${config.basePath}/account`);
+    const acct = await addressGuard(req, res, { post: true });
+    if (!acct) return;
+    await cancelUserEmailRequest(pool, acct.user.id);
+    res.redirect(303, emailUrl);
+  });
+
   router.post('/account/verify', form, async (req, res) => {
     const acct = await resolveAccount(req, res);
-    if (!acct || !validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)) {
+    // No address, no emailed check: the passkey is the check for such an account.
+    if (
+      !acct ||
+      acct.user.email === null ||
+      !validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)
+    ) {
       return void res.redirect(303, `${config.basePath}/account`);
     }
     const ctx = ctxOf(req);

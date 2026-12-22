@@ -296,7 +296,8 @@ export async function registrationOptions(pool, config, { binding, user }) {
     rpName: config.brand.name,
     rpID: cfg.rpId,
     userID: new Uint8Array(Buffer.from(handle, 'base64url')),
-    userName: user.email,
+    // A person without an address is named by the display name in the authenticator.
+    userName: user.email || user.displayName,
     userDisplayName: user.displayName,
     attestationType: 'none',
     excludeCredentials: rows.map((r) => ({ id: r.credential_id, transports: r.transports })),
@@ -448,11 +449,26 @@ export async function renamePasskey(pool, userId, id, name) {
  */
 export async function removePasskey(pool, userId, id) {
   if (!UUID_RE.test(id)) return false;
-  const { rowCount } = await pool.query('DELETE FROM passkeys WHERE id = $1 AND user_id = $2', [
-    id,
-    userId,
-  ]);
-  return (rowCount ?? 0) > 0;
+  return inTransaction(pool, async (client) => {
+    // Locking the person's row serialises two removals, so neither can see the other's passkey.
+    // A person without an address signs in with a passkey only: their last one stays
+    // (docs/invitations-plan.md, rule 7).
+    const { rows } = await client.query('SELECT email FROM users WHERE id = $1 FOR UPDATE', [
+      userId,
+    ]);
+    if (rows[0] && rows[0].email === null) {
+      const { rows: count } = await client.query(
+        'SELECT count(*)::int AS n FROM passkeys WHERE user_id = $1',
+        [userId],
+      );
+      if (count[0].n <= 1) return false;
+    }
+    const { rowCount } = await client.query('DELETE FROM passkeys WHERE id = $1 AND user_id = $2', [
+      id,
+      userId,
+    ]);
+    return (rowCount ?? 0) > 0;
+  });
 }
 
 /**
@@ -472,14 +488,16 @@ export async function removeAllPasskeys(pool, userId) {
 
 /**
  * True when a passkey sign-in must also ask for one emailed code: the check is on and the
- * address was never confirmed, or was confirmed at least PASSKEY_EMAIL_REVERIFY_DAYS ago.
- * @param {{ last_email_verified_at?: string | Date | null }} user
+ * address was never confirmed, or was confirmed at least PASSKEY_EMAIL_REVERIFY_DAYS ago. A person
+ * without an address has no mailbox to check, so the passkey alone is enough.
+ * @param {{ email?: string | null, last_email_verified_at?: string | Date | null }} user (email null: no address)
  * @param {import('./config.js').Config} config
  * @param {number} [nowMs]
  */
 export function needsEmailReverify(user, config, nowMs = Date.now()) {
   const days = config.passkeys.emailReverifyDays;
   if (days <= 0) return false;
+  if (user.email === null) return false;
   if (!user.last_email_verified_at) return true;
   return nowMs - new Date(user.last_email_verified_at).getTime() >= days * DAY_MS;
 }

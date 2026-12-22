@@ -5,6 +5,7 @@ import { enqueueSubjectEvent } from '../subjects/events.js';
 import { endOwnerAgentSessions, sendDeletionLogouts } from '../agents.js';
 import { deleteExpiredAgentEmailRequests } from '../agentEmail.js';
 import { logger as appLogger } from '../logger.js';
+import { deleteExpiredUserEmailRequests } from '../userEmail.js';
 
 /**
  * Cleanup tasks and the runner that executes them in order. Every time comparison uses the
@@ -36,6 +37,7 @@ const DAY_MS = 86_400_000;
  *   codes: number,
  *   agentLogins?: number,
  *   agentEmailRequests?: number,
+ *   userEmailRequests?: number,
  *   auditIpsCleared: number,
  *   auditDeleted: number,
  *   warned: number,
@@ -173,6 +175,7 @@ export async function warnInactiveUsers({ pool, config, mailer, logger, now, cap
   const { rows } = await pool.query(
     `SELECT id, email FROM users
       WHERE status = 'active' AND NOT is_admin AND account_type = 'person' AND inactive_warned_at IS NULL
+        AND email IS NOT NULL AND NOT joined_by_invite
         AND coalesce(last_login_at, created_at) < $1
       ORDER BY coalesce(last_login_at, created_at), id
       LIMIT $2`,
@@ -217,7 +220,9 @@ export async function deleteInactiveUsers({ pool, config, now, getProvider }) {
 
   const deleteBefore = daysBefore(now, inactiveUserDeleteDays);
   const warnBefore = daysBefore(now, inactiveUserWarnDays);
+  // Invited accounts are left alone here; their own rules come in a later phase (docs/invitations-plan.md).
   const eligible = `NOT is_admin
+        AND NOT joined_by_invite
         AND account_type = 'person'
         AND coalesce(last_login_at, created_at) < $2
         AND (status = 'disabled' OR (inactive_warned_at IS NOT NULL AND inactive_warned_at <= $3))`;
@@ -501,6 +506,9 @@ export async function runCleanup({
     const agentEmailRequests = await task('agent_email_requests', 0, () =>
       deleteExpiredAgentEmailRequests(pool, now),
     );
+    const userEmailRequests = await task('user_email_requests', 0, () =>
+      deleteExpiredUserEmailRequests(pool, now),
+    );
     const auditIpsCleared = await task('audit_ips', 0, () =>
       clearAuditIps(pool, now, config.retention.auditIpRetentionDays),
     );
@@ -522,6 +530,7 @@ export async function runCleanup({
       codes,
       agentLogins,
       agentEmailRequests,
+      userEmailRequests,
       auditIpsCleared,
       auditDeleted,
       warned: warnings.warned,

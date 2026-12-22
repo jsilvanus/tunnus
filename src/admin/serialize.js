@@ -23,7 +23,8 @@ export const USER_SELECT = `WITH RECURSIVE all_group_edges AS (
          JOIN all_group_edges age ON age.source_group_id = ug.group_id
      )
      SELECT u.id, u.email, u.display_name, u.title, u.phone_number, u.status, u.is_admin,
-       u.created_at, u.last_login_at, u.last_email_verified_at, u.totp_enabled_at,
+     SELECT u.id, u.email, u.display_name, u.title, u.phone_number, u.status, u.is_admin,
+       u.joined_by_invite, u.created_at, u.last_login_at, u.last_email_verified_at, u.totp_enabled_at,
        u.activates_at, u.disables_at, u.disabled_at, u.account_type,
        (SELECT jsonb_build_object('id', o.id, 'name', o.display_name)
           FROM users o WHERE o.id = u.owner_user_id) AS owner,
@@ -55,12 +56,14 @@ export function userJson(row) {
     id: row.id,
     account_type: isAgent ? 'agent' : 'person',
     owner: isAgent && row.owner ? { id: row.owner.id, name: row.owner.name } : null,
-    email: isAgent ? agentAddressOf(row) : row.email,
+    // Null for a person who has no address yet (docs/invitations-plan.md).
+    email: isAgent ? agentAddressOf(row) : (row.email ?? null),
     display_name: row.display_name,
     title: row.title ?? null,
     phone_number: row.phone_number ?? null,
     status: row.status,
     is_admin: row.is_admin,
+    joined_by_invite: Boolean(row.joined_by_invite),
     created_at: iso(row.created_at),
     last_login_at: iso(row.last_login_at),
     last_email_verified_at: iso(row.last_email_verified_at),
@@ -114,7 +117,7 @@ export function groupJson(row, defaultGroups) {
 export function membershipJson(row) {
   return {
     user_id: row.user_id,
-    email: row.email,
+    email: row.email ?? null,
     display_name: row.display_name,
     group_id: Number(row.group_id),
     group_name: row.group_name,

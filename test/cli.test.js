@@ -389,6 +389,7 @@ describe('formatting', () => {
       'phone_number',
       'status',
       'is_admin',
+      'joined_by_invite',
       'created_at',
       'last_login_at',
       'last_email_verified_at',

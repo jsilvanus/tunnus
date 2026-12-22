@@ -185,8 +185,12 @@ export function registerPasskeyRoutes(router, deps) {
   const audited = (req, auditAction, details) =>
     audit(pool, { actorUserId: null, action: auditAction, ip: req.ip ?? null, details });
 
-  /** @param {any} acct @param {'added' | 'removed'} kind @param {any} req */
+  /**
+   * No mailbox, no notice (docs/invitations-plan.md): the change is still audited.
+   * @param {any} acct @param {'added' | 'removed'} kind @param {any} req
+   */
   const noticeMail = (acct, kind, req) =>
+    !acct.user.email ||
     sendInBackground(pool, {
       ip: req.ip ?? null,
       kind: 'passkey_notice',
@@ -235,10 +239,11 @@ export function registerPasskeyRoutes(router, deps) {
     // Only a person gets a sign-in code here; an agent is refused as an unknown passkey.
     if (!user || user.account_type !== 'person') return void (await failed('unknown'));
 
-    const { rows } = await pool.query('SELECT last_email_verified_at FROM users WHERE id = $1', [
-      user.id,
-    ]);
-    if (needsEmailReverify({ last_email_verified_at: rows[0]?.last_email_verified_at }, config)) {
+    const { rows } = await pool.query(
+      'SELECT email, last_email_verified_at FROM users WHERE id = $1',
+      [user.id],
+    );
+    if (needsEmailReverify(rows[0] ?? {}, config)) {
       // One emailed code first; the /account/login/code route then signs in.
       const uid = `acct_${randomBytes(16).toString('base64url')}`;
       const issued = await issueCode(pool, {
@@ -324,6 +329,7 @@ export function registerPasskeyRoutes(router, deps) {
         csrf: acct.csrf,
         passkeys,
         rpId,
+        hasEmail: acct.user.email !== null,
         fresh: isFresh(
           { unseal },
           deps.parseCookies(String(req.headers.cookie ?? '')),

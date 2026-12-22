@@ -502,6 +502,7 @@ describe('tunnus-admin cleanup', () => {
       'deleted',
       'errors',
       'payloads',
+      'userEmailRequests',
       'warnFailed',
       'warned',
     ]);

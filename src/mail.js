@@ -25,6 +25,7 @@ import { logger as defaultLogger } from './logger.js';
  *   sendInactiveWarning(to: string, deleteOn: Date, locale: import('./i18n.js').Locale): Promise<void>,
  *   sendPasskeyNotice(to: string, kind: 'added' | 'removed', locale: import('./i18n.js').Locale): Promise<void>,
  *   sendAgentEmailCode?(to: string, code: string, agentName: string, locale: import('./i18n.js').Locale): Promise<void>,
+ *   sendUserEmailCode?(to: string, code: string, locale: import('./i18n.js').Locale): Promise<void>,
  *   send?(message: Message): Promise<void>,
  * }} Mailer
  */
@@ -124,6 +125,22 @@ export function buildAgentEmailMail(config, { code, agentName, locale }) {
     .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
     .join('\n');
   return { subject: t(locale, 'mail_agent_subject'), text, html };
+}
+
+/**
+ * Build the mail that confirms a person's own address (docs/invitations-plan.md, phase 1): subject,
+ * plain text and HTML. The code is in the text, never in a link. Built-in text, like the agent mail.
+ * @param {import('./config.js').Config} config
+ * @param {{ code: string, locale: import('./i18n.js').Locale }} p
+ * @returns {{ subject: string, text: string, html: string }}
+ */
+export function buildUserEmailMail(config, { code, locale }) {
+  const text = t(locale, 'mail_user_email_body', { code }) + mailFooter(config, locale);
+  const html = text
+    .split(/\n\n+/)
+    .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
+    .join('\n');
+  return { subject: t(locale, 'mail_user_email_subject'), text, html };
 }
 
 /**
@@ -266,6 +283,11 @@ export function createMailer(config, transport) {
     async sendAgentEmailCode(to, code, agentName, locale) {
       /** @type {Message} */
       const message = { to, ...buildAgentEmailMail(config, { code, agentName, locale }) };
+      await transport.send(message);
+    },
+    async sendUserEmailCode(to, code, locale) {
+      /** @type {Message} */
+      const message = { to, ...buildUserEmailMail(config, { code, locale }) };
       await transport.send(message);
     },
     async send(message) {
