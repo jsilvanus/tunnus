@@ -182,6 +182,7 @@ describe('createMailRelayRouter', () => {
     const mailer = {
       sendCode: async () => {},
       sendInactiveWarning: async () => {},
+      sendPasskeyNotice: async () => {},
       send: async (/** @type {any} */ m) => {
         sent.push(m);
         await send(m);

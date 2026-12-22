@@ -34,6 +34,9 @@ Only if you have one:
 - The times you signed in.
 - Log entries (audit records) about your account. These can include your IP
   address for a limited time (see below).
+- If you add a passkey (only where the administrator has turned passkeys on):
+  its public key, the name you give it, and when it was added and last used.
+  Your fingerprint or face never leaves your device.
 
 We do not store passwords. Sign-in uses a one-time code sent to your email
 address.

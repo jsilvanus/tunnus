@@ -93,6 +93,17 @@ export async function createApp({ config, pool, mailer }, options = {}) {
     res.set('Cache-Control', 'public, max-age=86400');
     res.type('application/javascript; charset=utf-8').send(ERROR_COPY_SCRIPT);
   });
+  // The passkey script exists only while passkeys are on (docs/passkeys-plan.md).
+  if (config.passkeys?.enabled === true) {
+    const passkeysScript = readFileSync(
+      new URL('./web/client/passkeys.js', import.meta.url),
+      'utf8',
+    );
+    router.get('/passkeys.js', (_req, res) => {
+      res.set('Cache-Control', 'no-cache');
+      res.type('application/javascript; charset=utf-8').send(passkeysScript);
+    });
+  }
   router.use(createHealthRouter({ pool, version: PACKAGE_VERSION }));
   router.use(metrics.router({ pool, token: config.metricsBearerToken }));
   router.use(createPrivacyRouter({ config }));

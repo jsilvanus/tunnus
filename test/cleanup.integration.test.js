@@ -23,6 +23,7 @@ let failing = new Set();
 /** A mailer that records inactivity warnings and can refuse given addresses. */
 const mailer = {
   async sendCode() {},
+  async sendPasskeyNotice() {},
   async sendInactiveWarning(
     /** @type {string} */ to,
     /** @type {Date} */ deleteOn,

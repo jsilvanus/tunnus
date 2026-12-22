@@ -10,7 +10,7 @@ TOTP in Tunnus is not a second step. It is another way to answer the code questi
 
 - A passkey is a complete sign-in on its own. Tunnus always requires user verification (fingerprint, face or PIN), so it proves both the device and the person. No TOTP code is asked after it, also for people who have TOTP on. Asking for one would add work and no real protection, because the same phone usually holds both.
 - The email check exists for another reason: a person whose mailbox has been closed should lose access. A passkey alone would remove that protection. So a passkey sign-in asks for one emailed code when the address was last confirmed more than `PASSKEY_EMAIL_REVERIFY_DAYS` ago. The default is 90. It is longer than for TOTP because a passkey cannot be phished. `0` turns the check off.
-- Disabled accounts are refused at once, whatever the method.
+- Disabled accounts cannot sign in to any application, whatever the method. As with an emailed code, a disabled person can still open their own account page to see their data and status, but cannot add a passkey there.
 
 ## Settings
 
