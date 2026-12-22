@@ -74,6 +74,13 @@ the follow-up list in [`TODO.md`](TODO.md). Operational settings are in
   printed to stdout or stderr. Generated secrets (32 random bytes, base64url)
   are printed once on stdout.
 
+## Client key pairs (private_key_jwt, service clients)
+
+A service client may authenticate with a key pair instead of a secret. Tunnus stores only the
+public keys (`jwks`), so a database leak yields nothing that can sign in as the client. A signed
+assertion must expire within 5 minutes and work once; `alg none` and HS256 are refused. The private
+key still has to be kept safely in the app's environment (see `docs/deployment.md`, "Key pair").
+
 ## Limits and lockouts
 
 | Limit                               | Setting                         | Scope                                                           |

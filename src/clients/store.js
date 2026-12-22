@@ -9,7 +9,9 @@ import {
   ClientError,
   generateClientSecret,
   serviceClientRuleDetails,
+  usesClientSecret,
   validateClientId,
+  validateJwks,
   validateMetadata,
   validateSuppliedSecret,
   validateWithOidcProvider,
@@ -70,6 +72,31 @@ function jsonEqual(a, b) {
 }
 
 /**
+ * Error text for a client that holds no secret (token_endpoint_auth_method none or private_key_jwt).
+ * @param {string} method
+ * @returns {string}
+ */
+function noSecretMessage(method) {
+  return method === 'private_key_jwt'
+    ? 'Clients with token_endpoint_auth_method private_key_jwt have no client_secret; they authenticate with their key pair'
+    : `Clients with token_endpoint_auth_method ${method} have no client_secret`;
+}
+
+/**
+ * Audit detail for a change to the public key set: the kids before and after, never key material.
+ * @param {Record<string, any>} before
+ * @param {Record<string, any>} after
+ * @returns {{ jwks_kids?: { old: string[], new: string[] } }}
+ */
+function jwksKidDetails(before, after) {
+  if (jsonEqual(before.jwks, after.jwks)) return {};
+  /** @param {any} jwks @returns {string[]} */
+  const kidsOf = (jwks) =>
+    Array.isArray(jwks?.keys) ? jwks.keys.map((/** @type {any} */ k) => k.kid) : [];
+  return { jwks_kids: { old: kidsOf(before.jwks), new: kidsOf(after.jwks) } };
+}
+
+/**
  * @param {unknown} v
  * @returns {string | null}
  */
@@ -96,6 +123,7 @@ export function clientJson(row) {
     allow_agents: Boolean(m.allow_agents),
     allowed_resources: [...(m.allowed_resources ?? [])],
     ...(m.scope ? { scope: String(m.scope) } : {}),
+    ...(m.jwks ? { jwks: m.jwks } : {}),
     backchannel_logout_uri: m.backchannel_logout_uri ?? null,
     backchannel_logout_session_required:
       m.backchannel_logout_session_required === undefined
@@ -322,13 +350,20 @@ export async function putClient(
   }
   const cleanMeta = validateMetadata(metadata, { allowNullClear: false });
   const authMethod = cleanMeta.token_endpoint_auth_method ?? 'client_secret_basic';
-  const isPublic = authMethod === 'none';
+  const hasSecret = usesClientSecret(authMethod);
 
-  if (isPublic) {
+  if (!hasSecret) {
     if (clientSecret !== undefined || generateSecret) {
-      throw new ClientError('invalid_request', 'Public clients must not have a client_secret', [
-        { path: '/client_secret', message: 'not allowed when token_endpoint_auth_method is none' },
-      ]);
+      throw new ClientError(
+        'invalid_request',
+        `client_secret is not allowed. ${noSecretMessage(authMethod)}`,
+        [
+          {
+            path: '/client_secret',
+            message: `not allowed when token_endpoint_auth_method is ${authMethod}`,
+          },
+        ],
+      );
     }
   } else if (clientSecret !== undefined) {
     validateSuppliedSecret(clientSecret);
@@ -362,7 +397,7 @@ export async function putClient(
       /** @type {Date | null} */
       let secretSetAt = null;
 
-      if (!isPublic) {
+      if (hasSecret) {
         if (clientSecret !== undefined) {
           plainSecret = clientSecret;
         } else {
@@ -422,7 +457,7 @@ export async function putClient(
     let nextSecretSetAt = existing.secret_set_at;
     let secretChanged = false;
 
-    if (isPublic) {
+    if (!hasSecret) {
       plainSecret = undefined;
       nextSecretEnc = null;
       nextSecretSetAt = null;
@@ -454,8 +489,8 @@ export async function putClient(
       if (existing.secret_enc === null || existing.secret_enc === undefined) {
         throw new ClientError(
           'invalid_request',
-          'client_secret is required when changing a public client to confidential',
-          [{ path: '/client_secret', message: 'required for confidential client' }],
+          `client_secret is required when switching to ${authMethod} from a client without a secret`,
+          [{ path: '/client_secret', message: 'required for a secret-based auth method' }],
         );
       }
       plainSecret = decryptWithKey(existing.secret_enc, key);
@@ -507,6 +542,7 @@ export async function putClient(
           },
         }
       : {};
+    const jwksDetails = jwksKidDetails(existingMeta, cleanMeta);
 
     if (disabledChanged && Boolean(disabled)) {
       await audit(client, {
@@ -518,6 +554,7 @@ export async function putClient(
         details: {
           fields,
           ...redirectDetails,
+          ...jwksDetails,
           disabled: true,
           ...(via ? { via } : {}),
         },
@@ -533,6 +570,7 @@ export async function putClient(
         details: {
           fields,
           ...redirectDetails,
+          ...jwksDetails,
           ...(disabledChanged ? { disabled: Boolean(disabled) } : {}),
           ...(via ? { via } : {}),
         },
@@ -626,7 +664,7 @@ export async function patchClient(
 
     const nextDisabled = rawDisabled !== undefined ? rawDisabled : Boolean(existing.disabled);
     const nextAuthMethod = mergedMeta.token_endpoint_auth_method ?? 'client_secret_basic';
-    const isPublic = nextAuthMethod === 'none';
+    const hasSecret = usesClientSecret(nextAuthMethod);
 
     /** @type {string | undefined} */
     let plainSecret;
@@ -635,7 +673,7 @@ export async function patchClient(
     /** @type {Date | null} */
     let nextSecretSetAt = existing.secret_set_at;
 
-    if (isPublic) {
+    if (!hasSecret) {
       plainSecret = undefined;
       nextSecretEnc = null;
       nextSecretSetAt = null;
@@ -643,11 +681,11 @@ export async function patchClient(
       if (existing.secret_enc === null || existing.secret_enc === undefined) {
         throw new ClientError(
           'invalid_request',
-          'Cannot change a public client to confidential without setting client_secret via PUT',
+          'Cannot change a client without a secret to a secret-based auth method via PATCH; set client_secret with PUT',
           [
             {
               path: '/token_endpoint_auth_method',
-              message: 'confidential client requires a secret',
+              message: 'a secret-based auth method requires a secret',
             },
           ],
         );
@@ -698,6 +736,7 @@ export async function patchClient(
           },
         }
       : {};
+    const jwksDetails = jwksKidDetails(existingMeta, mergedMeta);
 
     if (disabledChanged && nextDisabled) {
       await audit(client, {
@@ -709,6 +748,7 @@ export async function patchClient(
         details: {
           fields,
           ...redirectDetails,
+          ...jwksDetails,
           disabled: true,
           ...(via ? { via } : {}),
         },
@@ -724,6 +764,7 @@ export async function patchClient(
         details: {
           fields,
           ...redirectDetails,
+          ...jwksDetails,
           ...(disabledChanged ? { disabled: nextDisabled } : {}),
           ...(via ? { via } : {}),
         },
@@ -779,9 +820,9 @@ export async function rotateSecret(
       );
     }
     const authMethod = existing.metadata?.token_endpoint_auth_method ?? 'client_secret_basic';
-    if (authMethod === 'none') {
-      throw new ClientError('invalid_request', 'Public clients do not have a client_secret', [
-        { path: '/client_id', message: 'token_endpoint_auth_method is none' },
+    if (!usesClientSecret(authMethod)) {
+      throw new ClientError('invalid_request', noSecretMessage(authMethod), [
+        { path: '/client_id', message: `token_endpoint_auth_method is ${authMethod}` },
       ]);
     }
 
@@ -966,7 +1007,20 @@ export async function syncFromFile(pool, fileClients, keyEncryptionSecret, logge
       raw.client_secret !== undefined && raw.client_secret !== null
         ? String(raw.client_secret)
         : undefined;
-    const ruleDetails = serviceClientRuleDetails(metadata);
+    if (metadata.jwks !== undefined) {
+      try {
+        metadata.jwks = validateJwks(metadata.jwks);
+      } catch (err) {
+        throw new Error(
+          `Invalid client ${clientId} in CLIENTS_FILE: ${/** @type {Error} */ (err).message}`,
+          { cause: err },
+        );
+      }
+    }
+    const ruleDetails = serviceClientRuleDetails({
+      ...metadata,
+      ...(secret !== undefined ? { client_secret: secret } : {}),
+    });
     if (ruleDetails.length > 0) {
       throw new Error(`Invalid client ${clientId} in CLIENTS_FILE: ${ruleDetails[0].message}`);
     }
@@ -1073,7 +1127,11 @@ export async function syncFromFile(pool, fileClients, keyEncryptionSecret, logge
         action: 'client.synced_from_file',
         targetType: 'client',
         targetId: entry.clientId,
-        details: { action: 'updated', disabled: entry.disabled },
+        details: {
+          action: 'updated',
+          disabled: entry.disabled,
+          ...jwksKidDetails(existing.metadata ?? {}, entry.metadata),
+        },
       });
       synced++;
       changed = true;

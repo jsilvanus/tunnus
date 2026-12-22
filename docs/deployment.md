@@ -134,7 +134,8 @@ grant. It is a separate kind of client, with strict rules (enforced when the cli
 updated or loaded from the file):
 
 - `grant_types` is exactly `["client_credentials"]`. It cannot be combined with sign-in grants.
-- `token_endpoint_auth_method` is `client_secret_basic` or `client_secret_post` (never `none`).
+- `token_endpoint_auth_method` is `client_secret_basic`, `client_secret_post` (a secret) or
+  `private_key_jwt` (a key pair, recommended for new apps; see "Key pair" below). Never `none`.
 - `scope` lists the service scopes it may ask for (see "Service scopes" below). Nothing else is
   accepted (no `openid`, `groups`, `mcp`).
 - `allowed_resources` lists the resource URIs it may get tokens for. A token request for another
@@ -147,6 +148,93 @@ expiry (`createServiceTokenSource` in `src/client/serviceToken.js` caches and re
 the short lifetime plus disabling or rotating the client. Service scopes are never put into a
 person's token: they are stripped from `GET /auth`, and the resource server only offers them to a
 `client_credentials` request.
+
+#### Secret or key pair
+
+A service client authenticates with a client secret (`client_secret_basic` or `client_secret_post`)
+or with a key pair (`private_key_jwt`). **A key pair is recommended for new apps.** The secret
+keeps working for existing clients, and no migration or new environment setting is needed.
+
+With a key pair the app keeps the private key, and Tunnus stores only the public key in the client
+record (`jwks`). To get a token the app signs a short JWT assertion (RFC 7523) with the private key
+and sends it to `/token`. Tunnus checks the signature and issues the same token as before, so
+receivers need no change. Only `createServiceTokenSource` does this for you (`privateKey` option);
+any other client can build the assertion itself as described in RFC 7523.
+
+Rules for a key-pair client:
+
+- Only for service clients: `grant_types` is exactly `["client_credentials"]`.
+- `jwks` is `{ "keys": [...] }` with 1 to 4 public keys. Key types: EC P-256 (`ES256`), OKP
+  Ed25519 (`EdDSA`), and RSA of at least 2048 bits (`RS256` or `PS256`). Each key has a unique
+  `kid` (up to 100 characters, no spaces or control characters). Optional `use` must be `sig`, and
+  optional `alg` must fit the key. A key with any private member (`d`, `p`, `q`, `dp`, `dq`,
+  `qi`, `oth`, `k`) is refused, and the error never repeats key values. Only the public members
+  are stored.
+- `jwks_uri` is refused. Tunnus never fetches a key set from an address the client gives.
+- No `client_secret` is stored, generated or accepted. `rotate-secret` is refused for such a client.
+  Switching a client to a key deletes its stored secret. Switching back needs a `PUT` with a
+  `client_secret` (a `PATCH` is refused).
+- An assertion must expire within 5 minutes (plus 15 seconds of clock tolerance), carry a unique
+  `jti` (it works once), `iss` and `sub` equal to the client id, and `aud` equal to the issuer.
+  `createServiceTokenSource` signs a new one per request, valid for 60 seconds.
+
+**Create a key pair** (writes the private key to a new file with mode 0600 and prints the public
+`jwks`; run it where the app's environment is set up, and keep the file out of git):
+
+```bash
+node -e "const c=require('node:crypto'),fs=require('node:fs');const{privateKey:p,publicKey:u}=c.generateKeyPairSync('ec',{namedCurve:'P-256'});const kid=c.randomUUID();fs.writeFileSync('service-key.jwk',JSON.stringify({...p.export({format:'jwk'}),kid,alg:'ES256',use:'sig'})+'\n',{mode:0o600,flag:'wx'});console.log(JSON.stringify({keys:[{...u.export({format:'jwk'}),kid,alg:'ES256',use:'sig'}]},null,2))"
+```
+
+The app reads `service-key.jwk` (or the same JSON from a variable) as its private key and passes it
+to `createServiceTokenSource({ tunnusUrl, clientId, privateKey })`. In code, `generateServiceKeyPair()`
+(exported by the client helpers in `src/client/serviceToken.js`) makes the same pair: `privateKey` for
+the app, `publicJwks` for the client record.
+
+**Register the client** with the public `jwks` (the `put` takes no secret option):
+
+```json
+{
+  "token_endpoint_auth_method": "private_key_jwt",
+  "grant_types": ["client_credentials"],
+  "scope": "stt:use",
+  "allowed_resources": ["https://relay.example.org/api/v1/stt"],
+  "jwks": {
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "...",
+        "y": "...",
+        "kid": "2026-12-22-a",
+        "alg": "ES256",
+        "use": "sig"
+      }
+    ]
+  }
+}
+```
+
+```bash
+tunnus-admin clients put example-service --metadata-file example-service.json
+```
+
+**Rotate without a break** (two keys are listed for a short time):
+
+1. Create a new key pair in the app's environment.
+2. `PATCH` the client's `jwks` to the old key and the new key together.
+3. Switch the app to the new private key.
+4. `PATCH` `jwks` to only the new public key. A removed key stops working within about a second.
+   Tokens issued with it last at most 10 minutes.
+
+**If a private key leaks**, do step 4 first (publish only the new key), then create and switch to
+a new pair. Once the old key is removed, assertions signed with it are refused. Tokens already
+issued last at most 10 minutes. To stop new tokens at once, disable the client
+(`PATCH` with `"disabled": true`); deleting it also revokes its grants and tokens.
+
+**Limits.** Self-registration in the discovery catalogue (`PUT /api/v1/discovery/services/...`)
+authenticates with the client secret, so a key-only client cannot register there yet. The private
+key is still a secret file or variable in the app's environment. What is gained is that the key
+never travels to Tunnus and Tunnus holds nothing it could use to sign in as the client.
 
 A resource server verifies the token with `createTokenVerifier` (`src/client/verifyToken.js`: JWKS from
 `<issuer>/jwks`, issuer, audience, expiry with skew, required scope). `clients.example.json` has an

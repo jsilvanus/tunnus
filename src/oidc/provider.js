@@ -20,6 +20,7 @@ import { logoutDonePage, logoutPage, oidcErrorPage } from '../web/pages.js';
 import {
   EXTRA_CLIENT_METADATA_PROPERTIES,
   OPERATOR_CLIENT_METADATA_PROPERTIES,
+  PROVIDER_CLIENT_AUTH_METHODS,
   normalizeClientForProvider,
 } from '../clients/validate.js';
 
@@ -52,6 +53,31 @@ export function restrictOperatorMetadata(_ctx, key, value, metadata) {
 }
 
 export { isHttpUrl };
+
+/** Longest lifetime (exp - now) a registered client's private_key_jwt assertion may have. */
+export const CLIENT_ASSERTION_MAX_SECONDS = 300;
+/** oidc-provider's clock tolerance for JWT checks (its own default, set explicitly here). */
+export const CLIENT_ASSERTION_CLOCK_TOLERANCE_SECONDS = 15;
+
+/**
+ * Config hook for private_key_jwt assertions (runs after the library's own checks). A registered
+ * client (client_id not an http(s) URL) must sign an assertion that expires within 5 minutes plus
+ * the clock tolerance, so a leaked assertion is short-lived. Metadata-document clients are unchanged.
+ * @param {unknown} _ctx
+ * @param {Record<string, any>} claims
+ * @param {unknown} _header
+ * @param {{ clientId?: string }} client
+ */
+export async function assertClientAssertionClaims(_ctx, claims, _header, client) {
+  if (isHttpUrl(client?.clientId)) return;
+  const limit =
+    Math.floor(Date.now() / 1000) +
+    CLIENT_ASSERTION_MAX_SECONDS +
+    CLIENT_ASSERTION_CLOCK_TOLERANCE_SECONDS;
+  if (typeof claims?.exp === 'number' && claims.exp > limit) {
+    throw new oidcErrors.InvalidClientAuth('client assertion exp is too far in the future');
+  }
+}
 
 /**
  * @param {any} client
@@ -329,6 +355,10 @@ export function createProvider({ config, pool, clients, jwks }) {
   const provider = new Provider(config.issuer, {
     adapter: createAdapterClass(pool),
     clients: clients.map(normalizeClientForProvider),
+    // client_secret_jwt is deliberately absent: Tunnus never allowed it for registered clients.
+    clientAuthMethods: [...PROVIDER_CLIENT_AUTH_METHODS],
+    clockTolerance: CLIENT_ASSERTION_CLOCK_TOLERANCE_SECONDS,
+    assertJwtClientAuthClaimsAndHeader: assertClientAssertionClaims,
     extraClientMetadata: {
       properties: EXTRA_CLIENT_METADATA_PROPERTIES,
       validator: restrictOperatorMetadata,
