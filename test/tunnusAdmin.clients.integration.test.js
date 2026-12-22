@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startTunnus } from './helpers/harness.js';
+import { generateServiceKeyPair } from '../src/client/serviceToken.js';
 
 const SCHEMA = 'tunnus_admin_cli_clients_test';
 const BIN = fileURLToPath(new URL('../bin/tunnus-admin.js', import.meta.url));
@@ -286,5 +287,33 @@ describe('tunnus-admin clients', () => {
     const byId = Object.fromEntries(items.map((/** @type {any} */ c) => [c.client_id, c]));
     expect(byId['agent-cli-app'].allow_agents).toBe(true);
     expect(byId['plain-cli-app'].allow_agents).toBe(false);
+  });
+
+  it('puts a key-pair service client with no secret option, and lists only its public keys', async () => {
+    const pair = await generateServiceKeyPair({ kid: 'cli-key' });
+    const meta = JSON.stringify({
+      token_endpoint_auth_method: 'private_key_jwt',
+      grant_types: ['client_credentials'],
+      scope: 'stt:use',
+      allowed_resources: ['https://relay.example.org/api/v1/stt'],
+      jwks: pair.publicJwks,
+    });
+    const put = await runBin(['clients', 'put', 'cli-key-svc', '--metadata-file', '-'], {
+      stdin: meta,
+    });
+    expect(put.status, put.stderr).toBe(0);
+    expect(put.stdout + put.stderr).not.toContain(pair.privateKey.d);
+
+    const list = await runBin(['clients', 'list', '--json']);
+    expect(list.status, list.stderr).toBe(0);
+    const item = JSON.parse(list.stdout).items.find(
+      (/** @type {any} */ c) => c.client_id === 'cli-key-svc',
+    );
+    expect(item).toMatchObject({
+      token_endpoint_auth_method: 'private_key_jwt',
+      secret_set_at: null,
+    });
+    expect(item.jwks).toEqual(pair.publicJwks);
+    expect(list.stdout).not.toContain(pair.privateKey.d);
   });
 });

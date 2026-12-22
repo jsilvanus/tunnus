@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createPublicKey, randomBytes } from 'node:crypto';
 import Provider, { errors as oidcErrors } from 'oidc-provider';
 import { generateKey } from '../oidc/keys.js';
 import {
@@ -27,6 +27,7 @@ export const ALLOWED_METADATA_KEYS = new Set([
   'id_token_signed_response_alg',
   'client_name',
   'directory_groups',
+  'jwks',
 ]);
 
 /**
@@ -50,7 +51,42 @@ export const EXTRA_CLIENT_METADATA_PROPERTIES = Object.freeze([
   'backchannel_logout_session_required',
 ]);
 
-export const ALLOWED_AUTH_METHODS = new Set(['client_secret_basic', 'client_secret_post', 'none']);
+/**
+ * Token endpoint auth methods the provider accepts for registered clients. client_secret_jwt is
+ * never offered (Tunnus never allowed it), so oidc-provider drops it from its own defaults.
+ */
+export const PROVIDER_CLIENT_AUTH_METHODS = Object.freeze(
+  /** @type {const} */ (['client_secret_basic', 'client_secret_post', 'private_key_jwt', 'none']),
+);
+
+export const ALLOWED_AUTH_METHODS = new Set(
+  /** @type {readonly string[]} */ (PROVIDER_CLIENT_AUTH_METHODS),
+);
+
+/**
+ * True when the auth method authenticates with a client_secret. `none` (public clients) and
+ * `private_key_jwt` (key pairs) hold no secret.
+ * @param {string} method
+ * @returns {boolean}
+ */
+export function usesClientSecret(method) {
+  return method !== 'none' && method !== 'private_key_jwt';
+}
+
+/** Public JWK members Tunnus stores (everything else in a key is dropped). */
+const JWK_PUBLIC_MEMBERS = ['kty', 'crv', 'x', 'y', 'n', 'e', 'kid', 'use', 'alg'];
+/** Private or symmetric key members: a jwks entry carrying any of these is refused outright. */
+const JWK_PRIVATE_MEMBERS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k'];
+/** Algorithms that may be named on a key, per key type. */
+const JWK_ALGS_BY_KIND = /** @type {Record<string, readonly string[]>} */ (
+  Object.freeze({
+    EC: ['ES256'],
+    Ed25519: ['EdDSA', 'Ed25519'],
+    RSA: ['RS256', 'PS256'],
+  })
+);
+export const JWKS_MAX_KEYS = 4;
+const RSA_MIN_MODULUS_BITS = 2048;
 
 const URL_ARRAY_KEYS = new Set(['redirect_uris', 'post_logout_redirect_uris']);
 const STRING_ARRAY_KEYS = new Set(['grant_types', 'response_types']);
@@ -149,7 +185,94 @@ export function validateSuppliedSecret(secret) {
 }
 
 /**
- * Validate client metadata against the 12 allowlisted keys and Tunnus rules.
+ * Validate a `jwks` value (a set of public keys for a private_key_jwt client) and return the
+ * stored form: `{ keys: [...] }` with public members only. Error text never includes key values.
+ * @param {unknown} value
+ * @returns {{ keys: Record<string, any>[] }}
+ */
+export function validateJwks(value) {
+  /** @param {string} path @param {string} message @returns {ClientError} */
+  const fail = (path, message) => new ClientError('invalid_request', message, [{ path, message }]);
+  if (!isPlainObject(value)) throw fail('/jwks', 'jwks must be an object with a keys array');
+  const extra = Object.keys(value).find((k) => k !== 'keys');
+  if (extra !== undefined) throw fail(`/jwks/${extra}`, 'jwks may only contain keys');
+  const keys = value.keys;
+  if (!Array.isArray(keys) || keys.length < 1 || keys.length > JWKS_MAX_KEYS) {
+    throw fail('/jwks/keys', `jwks.keys must hold 1 to ${JWKS_MAX_KEYS} public keys`);
+  }
+  /** @type {Set<string>} */
+  const kids = new Set();
+  const stored = keys.map((/** @type {unknown} */ key, /** @type {number} */ i) => {
+    const at = `/jwks/keys/${i}`;
+    if (!isPlainObject(key)) throw fail(at, 'each key must be a JWK object');
+    if (Object.keys(key).some((m) => JWK_PRIVATE_MEMBERS.includes(m))) {
+      throw fail(at, 'jwks must contain public keys only');
+    }
+    /** @type {'EC' | 'Ed25519' | 'RSA' | null} */
+    const kind =
+      key.kty === 'EC' && key.crv === 'P-256'
+        ? 'EC'
+        : key.kty === 'OKP' && key.crv === 'Ed25519'
+          ? 'Ed25519'
+          : key.kty === 'RSA'
+            ? 'RSA'
+            : null;
+    if (kind === null) throw fail(`${at}/kty`, 'key must be EC P-256, OKP Ed25519 or RSA');
+    /** @type {import('node:crypto').KeyObject} */
+    let keyObject;
+    try {
+      const material = Object.fromEntries(
+        ['kty', 'crv', 'x', 'y', 'n', 'e']
+          .filter((m) => key[m] !== undefined)
+          .map((m) => [m, key[m]]),
+      );
+      keyObject = createPublicKey({ key: material, format: 'jwk' });
+    } catch {
+      throw fail(at, 'key is not a valid public key');
+    }
+    if (
+      kind === 'RSA' &&
+      (keyObject.asymmetricKeyDetails?.modulusLength ?? 0) < RSA_MIN_MODULUS_BITS
+    ) {
+      throw fail(at, `RSA keys must be at least ${RSA_MIN_MODULUS_BITS} bits`);
+    }
+    if (
+      typeof key.kid !== 'string' ||
+      key.kid.length === 0 ||
+      key.kid.length > 100 ||
+      /[\s\p{Cc}]/u.test(key.kid)
+    ) {
+      throw fail(
+        `${at}/kid`,
+        'kid must be a non-empty string of up to 100 characters without whitespace or control characters',
+      );
+    }
+    if (kids.has(key.kid)) throw fail(`${at}/kid`, 'kid must be unique within jwks');
+    kids.add(key.kid);
+    if (key.use !== undefined && key.use !== 'sig')
+      throw fail(`${at}/use`, 'use must be "sig" when present');
+    const algs = JWK_ALGS_BY_KIND[kind];
+    if (key.alg !== undefined && !algs.includes(/** @type {string} */ (key.alg))) {
+      throw fail(`${at}/alg`, `alg must fit the key (${algs.join(' or ')})`);
+    }
+    if (
+      key.key_ops !== undefined &&
+      !(Array.isArray(key.key_ops) && key.key_ops.length === 1 && key.key_ops[0] === 'verify')
+    ) {
+      throw fail(`${at}/key_ops`, 'key_ops must be ["verify"] when present');
+    }
+    /** @type {Record<string, any>} */
+    const publicKey = {};
+    for (const m of JWK_PUBLIC_MEMBERS) {
+      if (key[m] !== undefined) publicKey[m] = key[m];
+    }
+    return publicKey;
+  });
+  return { keys: stored };
+}
+
+/**
+ * Validate client metadata against the allowlisted keys and Tunnus rules.
  * Rejects any unknown key (including `client_secret` inside metadata).
  * @param {unknown} metadata
  * @param {{ allowNullClear?: boolean }} [options]
@@ -290,11 +413,25 @@ export function validateMetadata(metadata, { allowNullClear = false } = {}) {
       continue;
     }
 
+    if (key === 'jwks') {
+      if (value === null && allowNullClear) {
+        cleaned[key] = null;
+      } else {
+        try {
+          cleaned[key] = validateJwks(value);
+        } catch (err) {
+          if (!(err instanceof ClientError)) throw err;
+          details.push(...(err.details ?? []));
+        }
+      }
+      continue;
+    }
+
     if (key === 'token_endpoint_auth_method') {
       if (typeof value !== 'string' || !ALLOWED_AUTH_METHODS.has(value)) {
         details.push({
           path: '/token_endpoint_auth_method',
-          message: 'must be one of client_secret_basic, client_secret_post, none',
+          message: 'must be one of client_secret_basic, client_secret_post, private_key_jwt, none',
         });
       } else {
         cleaned[key] = value;
@@ -366,6 +503,31 @@ export function validateMetadata(metadata, { allowNullClear = false } = {}) {
 export function serviceClientRuleDetails(meta) {
   /** @type {{ path: string, message: string }[]} */
   const details = [];
+  const authMethod = meta.token_endpoint_auth_method ?? 'client_secret_basic';
+  const hasJwks = meta.jwks !== undefined && meta.jwks !== null;
+  if (authMethod === 'private_key_jwt') {
+    if (!isServiceOnlyClient(meta)) {
+      details.push({
+        path: '/token_endpoint_auth_method',
+        message:
+          'private_key_jwt is only for service clients whose only grant is client_credentials',
+      });
+    }
+    if (!hasJwks) {
+      details.push({ path: '/jwks', message: 'private_key_jwt needs jwks (the public keys)' });
+    }
+    if (meta.client_secret !== undefined && meta.client_secret !== null) {
+      details.push({
+        path: '/client_secret',
+        message: 'a client with private_key_jwt has no client_secret',
+      });
+    }
+  } else if (hasJwks) {
+    details.push({
+      path: '/jwks',
+      message: 'jwks is only allowed with token_endpoint_auth_method private_key_jwt',
+    });
+  }
   const grants = Array.isArray(meta.grant_types) ? meta.grant_types : [];
   if (!grants.includes('client_credentials')) {
     if (splitScope(meta.scope).some((sc) => isServiceScope(sc))) {
@@ -394,10 +556,11 @@ export function serviceClientRuleDetails(meta) {
       message: 'allow_agents is not supported for client_credentials service clients',
     });
   }
-  if ((meta.token_endpoint_auth_method ?? 'client_secret_basic') === 'none') {
+  if (authMethod === 'none') {
     details.push({
       path: '/token_endpoint_auth_method',
-      message: 'client_credentials needs client_secret_basic or client_secret_post',
+      message:
+        'client_credentials needs client_secret_basic, client_secret_post or private_key_jwt',
     });
   }
   const scopes = splitScope(meta.scope);
@@ -496,6 +659,7 @@ function getFallbackProvider() {
     fallbackProvider = new Provider('https://tunnus.invalid', {
       adapter: DummyAdapter,
       jwks: { keys: [priv] },
+      clientAuthMethods: [...PROVIDER_CLIENT_AUTH_METHODS],
       cookies: { keys: ['tunnus-client-validation-cookie-key'] },
       extraClientMetadata: { properties: EXTRA_CLIENT_METADATA_PROPERTIES },
       scopes: ['openid', 'offline_access', 'email', 'profile', 'groups', ...serviceScopeList()],

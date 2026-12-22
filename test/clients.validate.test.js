@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_METADATA_KEYS,
@@ -65,9 +66,19 @@ describe('isAllowedUrl', () => {
 });
 
 describe('validateMetadata', () => {
-  it('allows exact 16 metadata keys', () => {
-    expect(ALLOWED_METADATA_KEYS.size).toBe(16);
+  it('allows exact 17 metadata keys', () => {
+    expect(ALLOWED_METADATA_KEYS.size).toBe(17);
     const input = {
+      jwks: {
+        keys: [
+          {
+            ...generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({
+              format: 'jwk',
+            }),
+            kid: 'k1',
+          },
+        ],
+      },
       redirect_uris: ['https://app.example.org/cb'],
       post_logout_redirect_uris: ['https://app.example.org/bye'],
       token_endpoint_auth_method: 'client_secret_post',
@@ -88,7 +99,7 @@ describe('validateMetadata', () => {
   });
 
   it('rejects unknown keys including client_secret with path and unknown property message', () => {
-    for (const key of ['client_secret', 'jwks', 'sector_identifier_uri', 'bogus']) {
+    for (const key of ['client_secret', 'jwt_uri', 'sector_identifier_uri', 'bogus']) {
       try {
         validateMetadata({ redirect_uris: ['https://app.example.org/cb'], [key]: 'x' });
         expect.unreachable();

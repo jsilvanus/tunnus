@@ -4,7 +4,11 @@ export {
   fetchDiscoveryCatalog,
 } from './discovery.js';
 
-export { createServiceTokenSource, authRequirementOf } from './serviceToken.js';
+export {
+  createServiceTokenSource,
+  authRequirementOf,
+  generateServiceKeyPair,
+} from './serviceToken.js';
 
 export { createTokenVerifier, verifyAccessToken } from './verifyToken.js';
 
