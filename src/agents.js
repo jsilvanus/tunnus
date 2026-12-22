@@ -6,7 +6,7 @@ import {
   loadAgentGroups,
   revokeUserSessions,
 } from './accounts.js';
-import { AGENT_EMAIL_SUFFIX, isGroupAllowedForAgents } from './agentRules.js';
+import { AGENT_EMAIL_SUFFIX, agentAddressOf, isGroupAllowedForAgents } from './agentRules.js';
 import { dispatchAllBackchannelLogouts } from './oidc/backchannel.js';
 import { enqueueSubjectEvent } from './subjects/events.js';
 
@@ -85,11 +85,11 @@ function cleanName(name) {
  * @param {string} agentId
  * @param {{ lock?: boolean }} [options]
  */
-async function findOwnAgent(db, ownerId, agentId, { lock = false } = {}) {
+export async function findOwnAgent(db, ownerId, agentId, { lock = false } = {}) {
   const found = UUID.test(String(agentId));
   const { rows } = found
     ? await db.query(
-        `SELECT id, display_name, status, disables_at, disabled_at, created_at, admin_locked
+        `SELECT id, display_name, email, status, disables_at, disabled_at, created_at, admin_locked
            FROM users
           WHERE id = $1 AND owner_user_id = $2 AND account_type = 'agent'
           ${lock ? 'FOR UPDATE' : ''}`,
@@ -465,7 +465,7 @@ export function agentStateOf(agent, now = new Date()) {
  */
 export async function listAgents(pool, ownerId, { now = new Date() } = {}) {
   const { rows } = await pool.query(
-    `SELECT id, display_name, status, activates_at, disables_at, disabled_at, created_at, admin_locked
+    `SELECT id, display_name, email, status, activates_at, disables_at, disabled_at, created_at, admin_locked
        FROM users
       WHERE owner_user_id = $1 AND account_type = 'agent'
       ORDER BY display_name, id`,
@@ -476,6 +476,8 @@ export async function listAgents(pool, ownerId, { now = new Date() } = {}) {
     items.push({
       id: row.id,
       name: row.display_name,
+      // The query only returns agents, so the row is an agent's.
+      address: agentAddressOf({ account_type: 'agent', email: row.email }),
       status: row.status,
       state: agentStateOf(row, now),
       admin_locked: row.admin_locked,

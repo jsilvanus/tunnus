@@ -37,3 +37,16 @@ export function isGroupAllowedForAgents(name, agentsAllowed) {
 export function isReservedAgentEmail(email) {
   return typeof email === 'string' && email.trim().toLowerCase().endsWith(AGENT_EMAIL_SUFFIX);
 }
+
+/**
+ * The address an agent may show and sign in with never: only the confirmed address of an agent
+ * counts. Returns the address, or null for a person, for an agent with no confirmed address, and
+ * for the placeholder (docs/agent-accounts-plan.md, "Optional email address").
+ * @param {{ account_type?: string, email?: unknown } | null | undefined} user
+ * @returns {string | null}
+ */
+export function agentAddressOf(user) {
+  if (user?.account_type !== 'agent') return null;
+  if (typeof user.email !== 'string' || user.email.length === 0) return null;
+  return isReservedAgentEmail(user.email) ? null : user.email;
+}

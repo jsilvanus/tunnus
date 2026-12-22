@@ -264,8 +264,14 @@ the groups its owner picked, and never with the owner's identity. The feature is
 `AGENT_MAX_PER_OWNER` (default 10) caps the number per owner, `AGENT_DEFAULT_DAYS` (default 90)
 sets the expiry of a new or renewed agent, and `AGENT_RESOURCE_URLS` lists the https resources
 that agents may reach through metadata-document clients. A client accepts agents only when its
-metadata says `allow_agents: true` (see the client fields above). Agents have no address and no
-sign-in code; their tokens never carry the owner's address. The owner's pages and the browser
+metadata says `allow_agents: true` (see the client fields above). Agents have no sign-in code, and
+an agent never signs in with its address. `AGENT_EMAIL_DOMAINS` (comma-separated, exact match, empty
+for any domain) limits the domains an agent's own address may use; a leading `@` is ignored, and
+addresses in the internal `agents.invalid` domain are always refused. The owner gives an agent an
+address on its page; it counts only after the owner types the code mailed to it, and it is then
+shared in the ID token and userinfo under the `email` scope (`email_verified` is `true`). Agent
+confirmation mails always use the built-in text, so no mail-provider template is needed. Their tokens
+never carry the owner's address. The owner's pages and the browser
 approval are built in later phases; see [`agent-accounts-plan.md`](agent-accounts-plan.md).
 
 ## Passkeys

@@ -24,6 +24,7 @@ import { logger as defaultLogger } from './logger.js';
  *   sendCode(to: string, code: string, link: string, locale: import('./i18n.js').Locale): Promise<void>,
  *   sendInactiveWarning(to: string, deleteOn: Date, locale: import('./i18n.js').Locale): Promise<void>,
  *   sendPasskeyNotice(to: string, kind: 'added' | 'removed', locale: import('./i18n.js').Locale): Promise<void>,
+ *   sendAgentEmailCode?(to: string, code: string, agentName: string, locale: import('./i18n.js').Locale): Promise<void>,
  *   send?(message: Message): Promise<void>,
  * }} Mailer
  */
@@ -75,6 +76,54 @@ export function buildCodeMail(config, code, link, locale) {
     subject: t(locale, 'mail_subject', { code }),
     text: t(locale, 'mail_body', { code, link }) + mailFooter(config, locale),
   };
+}
+
+/** Longest agent name shown in a mail. Names are user-supplied: see agentNameForMail. */
+const MAIL_AGENT_NAME_MAX = 60;
+
+/**
+ * An agent's name as it may appear in a mail: line breaks and tabs become spaces, runs of spaces
+ * collapse, and the result is cut short. The text is then escaped for HTML by buildAgentEmailMail.
+ * @param {unknown} name
+ */
+export function agentNameForMail(name) {
+  const flat = String(name ?? '')
+    .replace(/[\r\n\t\u2028\u2029]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return flat.length > MAIL_AGENT_NAME_MAX ? `${flat.slice(0, MAIL_AGENT_NAME_MAX - 1)}…` : flat;
+}
+
+/**
+ * Escape text for an HTML body (the same five characters as the pages).
+ * @param {string} s
+ */
+function escapeHtml(s) {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Build the mail that confirms an agent's own address (docs/agent-accounts-plan.md, "Optional
+ * email address"): subject, plain text and HTML. The HTML is the text split into paragraphs and
+ * escaped, so the agent's name cannot inject markup. There is no provider template for this mail,
+ * so every provider sends this built-in text.
+ * @param {import('./config.js').Config} config
+ * @param {{ code: string, agentName: string, locale: import('./i18n.js').Locale }} p
+ * @returns {{ subject: string, text: string, html: string }}
+ */
+export function buildAgentEmailMail(config, { code, agentName, locale }) {
+  const agent = agentNameForMail(agentName);
+  const text = t(locale, 'mail_agent_body', { agent, code }) + mailFooter(config, locale);
+  const html = text
+    .split(/\n\n+/)
+    .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
+    .join('\n');
+  return { subject: t(locale, 'mail_agent_subject'), text, html };
 }
 
 /**
@@ -212,6 +261,11 @@ export function createMailer(config, transport) {
     async sendPasskeyNotice(to, kind, locale) {
       /** @type {Message} */
       const message = { to, ...buildPasskeyNoticeMail(config, kind, locale) };
+      await transport.send(message);
+    },
+    async sendAgentEmailCode(to, code, agentName, locale) {
+      /** @type {Message} */
+      const message = { to, ...buildAgentEmailMail(config, { code, agentName, locale }) };
       await transport.send(message);
     },
     async send(message) {
