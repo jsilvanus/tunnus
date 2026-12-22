@@ -93,6 +93,7 @@ export function clientJson(row) {
     first_party: Boolean(m.first_party),
     always_include_groups: Boolean(m.always_include_groups),
     allow_anonymous: Boolean(m.allow_anonymous),
+    allow_agents: Boolean(m.allow_agents),
     allowed_resources: [...(m.allowed_resources ?? [])],
     ...(m.scope ? { scope: String(m.scope) } : {}),
     backchannel_logout_uri: m.backchannel_logout_uri ?? null,

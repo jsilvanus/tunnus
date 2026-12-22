@@ -253,4 +253,38 @@ describe('tunnus-admin clients', () => {
     expect(serialized).not.toContain(generated);
     expect(serialized).not.toContain(newSecret);
   }, 20_000);
+  it('puts allow_agents from the metadata file and lists it, false by default', async () => {
+    const secret = 'cli-agents-secret-0123456789abcdef0123';
+    const withAgents = JSON.stringify({
+      redirect_uris: ['https://agent-app.example.org/cb'],
+      token_endpoint_auth_method: 'client_secret_post',
+      grant_types: ['authorization_code', 'refresh_token'],
+      allow_agents: true,
+    });
+    const put = await runBin(
+      ['clients', 'put', 'agent-cli-app', '--metadata-file', '-', '--secret-env', 'CLIENT_SECRET'],
+      { env: { CLIENT_SECRET: secret }, stdin: withAgents },
+    );
+    expect(put.status, put.stderr).toBe(0);
+    const plainSecret = 'cli-plain-secret-0123456789abcdef0123456';
+    const plain = await runBin(
+      ['clients', 'put', 'plain-cli-app', '--metadata-file', '-', '--secret-env', 'CLIENT_SECRET'],
+      {
+        env: { CLIENT_SECRET: plainSecret },
+        stdin: JSON.stringify({
+          redirect_uris: ['https://plain-app.example.org/cb'],
+          token_endpoint_auth_method: 'client_secret_post',
+          grant_types: ['authorization_code'],
+        }),
+      },
+    );
+    expect(plain.status, plain.stderr).toBe(0);
+
+    const list = await runBin(['clients', 'list', '--json']);
+    expect(list.status, list.stderr).toBe(0);
+    const items = JSON.parse(list.stdout).items;
+    const byId = Object.fromEntries(items.map((/** @type {any} */ c) => [c.client_id, c]));
+    expect(byId['agent-cli-app'].allow_agents).toBe(true);
+    expect(byId['plain-cli-app'].allow_agents).toBe(false);
+  });
 });

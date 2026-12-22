@@ -85,6 +85,14 @@ Each entry supports the allowlisted OpenID Connect metadata fields plus Tunnus f
   for the `groups` scope. It works on `GET /auth`, the only authorization method
   served. Pushed requests and request objects are not enabled; a client that uses
   them must request `groups` itself.
+- `allow_agents`: the client may sign in agent accounts (see "Agent accounts" below). The
+  default is `false`, so a client refuses agents: a code, a refresh token, a userinfo call or a
+  `prompt=none` request for an agent fails with `access_denied` or `invalid_grant`, and the
+  sign-in page says the application does not accept agent accounts. A metadata-document client
+  (an https `client_id`) cannot set it; it accepts agents only for the resources listed in
+  `AGENT_RESOURCE_URLS`, and only when every resource it asks for is listed. Service clients
+  (`client_credentials`) cannot set it. Set it with `tunnus-admin clients put --metadata-file`
+  or the admin API; flipping it off stops the existing refresh tokens of agents at that client.
 
 `grant_types` is the list of grant types the client may use. The default is
 `authorization_code` only. A refresh token needs `refresh_token` in that list:
@@ -166,7 +174,8 @@ the groups its owner picked, and never with the owner's identity. The feature is
 `AGENTS_ENABLED=true`. `AGENT_OWNER_GROUPS` limits who may create agents (empty: every person),
 `AGENT_MAX_PER_OWNER` (default 10) caps the number per owner, `AGENT_DEFAULT_DAYS` (default 90)
 sets the expiry of a new or renewed agent, and `AGENT_RESOURCE_URLS` lists the https resources
-that agents may reach through metadata-document clients. Agents have no address and no
+that agents may reach through metadata-document clients. A client accepts agents only when its
+metadata says `allow_agents: true` (see the client fields above). Agents have no address and no
 sign-in code; their tokens never carry the owner's address. The owner's pages and the browser
 approval are built in later phases; see [`agent-accounts-plan.md`](agent-accounts-plan.md).
 

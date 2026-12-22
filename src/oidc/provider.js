@@ -1,7 +1,8 @@
 import Provider, { errors as oidcErrors, interactionPolicy } from 'oidc-provider';
 import { createRequire } from 'node:module';
 import { createAdapterClass } from './adapter.js';
-import { createFindAccount, isAnonymousAccountId } from '../accounts.js';
+import { createFindAccount, isAnonymousAccountId, loadUser } from '../accounts.js';
+import { clientAcceptsAgents, isHttpUrl, requestedResources } from './agentAccess.js';
 import { errorFields, logger } from '../logger.js';
 import { accountIdOf, touchLastLogin } from './loginActivity.js';
 import { pickLocale } from '../i18n.js';
@@ -50,19 +51,7 @@ export function restrictOperatorMetadata(_ctx, key, value, metadata) {
   }
 }
 
-/**
- * @param {unknown} value
- * @returns {boolean} True when value parses as an http(s) URL.
- */
-function isHttpUrl(value) {
-  if (typeof value !== 'string') return false;
-  try {
-    const { protocol } = new URL(value);
-    return protocol === 'https:' || protocol === 'http:';
-  } catch {
-    return false;
-  }
-}
+export { isHttpUrl };
 
 /**
  * @param {any} client
@@ -269,8 +258,8 @@ export function createProvider({ config, pool, clients, jwks }) {
   /** @param {any} ctx */
   const pageCtx = (ctx) => ({ config, locale: pickLocale(ctx.req, config.defaultLocale) });
 
-  // With an existing session, ask the user to confirm the account unless the client passed prompt=none.
   const policy = interactionPolicy.base();
+  // With an existing session, ask the user to confirm the account unless the client passed prompt=none.
   policy.get('login')?.checks.add(
     new interactionPolicy.Check('continue_as', 'Confirm the signed-in account', (ctx) => {
       const oidc = /** @type {any} */ (ctx.oidc);
@@ -292,6 +281,34 @@ export function createProvider({ config, pool, clients, jwks }) {
     0,
   );
 
+  // An agent session at a client that does not accept agents. Added after continue_as at index 0,
+  // so this check comes first: prompt=none then gets access_denied, not interaction_required.
+  // The interaction page then shows a refusal (see interactions.js, reason agent_client_refused).
+  policy.get('login')?.checks.add(
+    new interactionPolicy.Check(
+      'agent_client_refused',
+      'This application does not accept agent accounts',
+      'access_denied',
+      async (ctx) => {
+        const oidc = /** @type {any} */ (ctx.oidc);
+        const accountId = oidc.session?.accountId;
+        if (!accountId || isAnonymousAccountId(accountId))
+          return interactionPolicy.Check.NO_NEED_TO_PROMPT;
+        const user = await loadUser(pool, String(accountId));
+        if (user?.account_type !== 'agent') return interactionPolicy.Check.NO_NEED_TO_PROMPT;
+        const accepts = clientAcceptsAgents({
+          client: oidc.client,
+          resources: requestedResources({ params: oidc.params }),
+          agents: config.agents,
+        });
+        return accepts
+          ? interactionPolicy.Check.NO_NEED_TO_PROMPT
+          : interactionPolicy.Check.REQUEST_PROMPT;
+      },
+    ),
+    0,
+  );
+
   const mcpOauth = Boolean(config.mcp?.oauthEnabled);
   const scopes = [
     'openid',
@@ -306,6 +323,7 @@ export function createProvider({ config, pool, clients, jwks }) {
 
   const findAccount = createFindAccount(pool, config.issuer, {
     agentsEnabled: config.agents?.enabled === true,
+    agentResourceUrls: config.agents?.resourceUrls ?? [],
   });
 
   const provider = new Provider(config.issuer, {
@@ -431,8 +449,9 @@ export function createProvider({ config, pool, clients, jwks }) {
             return;
           }
           if (accountId) {
+            // The token is the source: its stored resource decides for an agent (see createFindAccount).
             const account =
-              ctx?.oidc?.entities?.Account || (await findAccount(ctx, String(accountId)));
+              ctx?.oidc?.entities?.Account || (await findAccount(ctx, String(accountId), token));
             const claims = account
               ? await account.claims('access_token', token.scope ?? '', {}, [])
               : null;

@@ -194,6 +194,22 @@ export function continuePage(ctx, p) {
 }
 
 /**
+ * Shown when a signed-in agent reaches a client that does not accept agent accounts. The only
+ * way on is to sign in with another account (a form, no script).
+ * @param {Ctx} ctx
+ * @param {{ otherAction: string }} p
+ */
+export function agentRefusedPage(ctx, p) {
+  const { locale } = ctx;
+  return layout(
+    ctx,
+    t(locale, 'signin'),
+    `<div class="error-box"><h2 style="margin-top:0">${esc(t(locale, 'agent_refused_title'))}</h2><p style="margin-bottom:0">${esc(t(locale, 'agent_refused_body'))}</p></div>
+<div class="actions" style="margin-top:.8rem"><form method="post" action="${esc(p.otherAction)}"><button class="alt">${esc(t(locale, 'other_account'))}</button></form></div>`,
+  );
+}
+
+/**
  * @param {Ctx} ctx
  * @param {string} action
  * @param {string} name prefilled display name

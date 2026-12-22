@@ -19,6 +19,7 @@ export const ALLOWED_METADATA_KEYS = new Set([
   'first_party',
   'always_include_groups',
   'allow_anonymous',
+  'allow_agents',
   'allowed_resources',
   'scope',
   'backchannel_logout_uri',
@@ -36,6 +37,7 @@ export const OPERATOR_CLIENT_METADATA_PROPERTIES = Object.freeze([
   'first_party',
   'always_include_groups',
   'allow_anonymous',
+  'allow_agents',
   'disabled',
   'allowed_resources',
   'directory_groups',
@@ -58,6 +60,7 @@ const BOOLEAN_KEYS = new Set([
   'first_party',
   'always_include_groups',
   'allow_anonymous',
+  'allow_agents',
   'backchannel_logout_session_required',
 ]);
 
@@ -385,6 +388,12 @@ export function serviceClientRuleDetails(meta) {
       message: 'allow_anonymous is not supported for client_credentials service clients',
     });
   }
+  if (meta.allow_agents) {
+    details.push({
+      path: '/allow_agents',
+      message: 'allow_agents is not supported for client_credentials service clients',
+    });
+  }
   if ((meta.token_endpoint_auth_method ?? 'client_secret_basic') === 'none') {
     details.push({
       path: '/token_endpoint_auth_method',
@@ -424,8 +433,15 @@ export function serviceClientRuleDetails(meta) {
  * @returns {import('oidc-provider').ClientMetadata}
  */
 export function normalizeClientForProvider(client) {
-  const { client_id, always_include_groups, allow_anonymous, first_party, disabled, ...rest } =
-    client;
+  const {
+    client_id,
+    always_include_groups,
+    allow_anonymous,
+    allow_agents,
+    first_party,
+    disabled,
+    ...rest
+  } = client;
   /** @type {Record<string, any>} */
   const cleaned = {};
   for (const [k, v] of Object.entries(rest)) {
@@ -440,6 +456,7 @@ export function normalizeClientForProvider(client) {
     client_id: String(client_id),
     always_include_groups: Boolean(always_include_groups),
     allow_anonymous: Boolean(allow_anonymous),
+    allow_agents: Boolean(allow_agents),
     first_party: Boolean(first_party),
     disabled: Boolean(disabled),
   };
