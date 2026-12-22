@@ -10,6 +10,7 @@ import { displayNameFromEmail } from '../displayName.js';
 import { isValidEmail } from '../emailAddress.js';
 import { createSignupRule } from '../emailRules.js';
 import { pickLocale } from '../i18n.js';
+import { needsEmailReverify, signinOptions, verifySignin } from '../passkeys.js';
 import {
   deleteLoginChallenge,
   getLoginChallenge,
@@ -31,6 +32,7 @@ import {
   namePage,
 } from './pages.js';
 import { rateLimit } from './rateLimit.js';
+import { passkeyPageCsp, refusedAsCrossSite } from './security.js';
 
 /**
  * Send a mail without waiting for it. A failure is audited with the error name only: provider
@@ -67,6 +69,23 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     retentionMs: (config.limits?.anonymousIpRetentionSeconds ?? 60) * 1000,
     key: (req) => req.ip,
   });
+  // Own bucket for the passkey routes (docs/passkeys-plan.md).
+  const passkeyLimiter = rateLimit({
+    capacity: 60,
+    windowMs: 60_000,
+    retentionMs: 60_000,
+    key: (req) => req.ip,
+  });
+  const passkeysOn = () => config.passkeys?.enabled === true;
+  /** The passkey routes are answered 404 while PASSKEYS_ENABLED is off. */
+  const passkeysEnabledOnly = (
+    /** @type {any} */ _req,
+    /** @type {any} */ res,
+    /** @type {any} */ next,
+  ) => {
+    if (passkeysOn()) return next();
+    res.sendStatus(404);
+  };
   router.use((_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
@@ -117,6 +136,40 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
    * @param {any} req
    */
   const expired = (req, res) => res.status(400).send(linkInvalidPage(ctxOf(req)));
+
+  /**
+   * The sign-in email page, for every place it is shown: the anonymous action, the passkey block
+   * (with its content security policy) when passkeys are on.
+   * @param {any} req
+   * @param {any} res
+   * @param {any} d the interaction details
+   * @param {{ error?: string, passkeyError?: string, anonymous?: boolean, status?: number }} [opts]
+   */
+  async function sendEmailPage(
+    req,
+    res,
+    d,
+    { error, passkeyError, anonymous = true, status = 200 } = {},
+  ) {
+    const anonymousAction =
+      anonymous && (await allowAnonymousFor(d.params.client_id))
+        ? `${base(d.uid)}/anonymous`
+        : undefined;
+    /** @type {import('./pages.js').PasskeySigninOptions | undefined} */
+    let passkey;
+    if (passkeysOn()) {
+      const optionsUrl = `${config.issuer}/interaction/${d.uid}/passkey/options`;
+      passkey = {
+        optionsUrl,
+        action: `${config.issuer}/interaction/${d.uid}/passkey`,
+        error: passkeyError,
+      };
+      res.set('Content-Security-Policy', passkeyPageCsp(config, [optionsUrl]));
+    }
+    res
+      .status(status)
+      .send(emailPage(ctxOf(req), `${base(d.uid)}/email`, error, { anonymousAction, passkey }));
+  }
 
   /**
    * Finish the login step for an existing user.
@@ -259,7 +312,7 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
           );
         }
       }
-      return void res.send(emailPage(ctx, `${base(d.uid)}/email`, undefined, { anonymousAction }));
+      return void (await sendEmailPage(req, res, d));
     }
     const client = await getProvider().Client.find(d.params.client_id);
     const scopes = String(d.params.scope ?? '')
@@ -269,6 +322,66 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       consentPage(ctx, `${base(d.uid)}/confirm`, client?.clientName ?? d.params.client_id, scopes),
     );
   });
+
+  router.post(
+    '/interaction/:uid/passkey/options',
+    passkeysEnabledOnly,
+    passkeyLimiter,
+    async (req, res) => {
+      if (refusedAsCrossSite(req, new URL(config.issuer).origin)) {
+        return void res.status(403).json({ error: 'forbidden' });
+      }
+      const d = await details(req, res);
+      if (!d || d.prompt?.name !== 'login') return void res.status(400).json({ error: 'expired' });
+      res.json(await signinOptions(pool, config, { binding: `signin:${d.uid}` }));
+    },
+  );
+
+  router.post(
+    '/interaction/:uid/passkey',
+    passkeysEnabledOnly,
+    passkeyLimiter,
+    form,
+    async (req, res) => {
+      if (refusedAsCrossSite(req, new URL(config.issuer).origin)) {
+        return void res.status(403).send(errorPage(ctxOf(req)));
+      }
+      const d = await details(req, res);
+      if (!d || d.prompt?.name !== 'login') return expired(req, res);
+      const result = await verifySignin(pool, config, {
+        binding: `signin:${d.uid}`,
+        purpose: 'signin',
+        response: req.body?.response,
+      });
+      /** @param {string} reason */
+      const failed = async (reason) => {
+        await audit(pool, { action: 'passkey_failed', ip: req.ip ?? null, details: { reason } });
+        return sendEmailPage(req, res, d, { passkeyError: 'passkey_failed', status: 400 });
+      };
+      if (!result.ok) return void (await failed(result.reason));
+      // The same answer for a disabled account as for an unknown passkey.
+      const user = await loadUser(pool, result.userId);
+      if (!user || !isAccountUsable(user)) return void (await failed('inactive'));
+
+      const { rows } = await pool.query('SELECT last_email_verified_at FROM users WHERE id = $1', [
+        user.id,
+      ]);
+      const ctx = ctxOf(req);
+      if (needsEmailReverify({ last_email_verified_at: rows[0]?.last_email_verified_at }, config)) {
+        // One emailed code first; the /code route finishes the sign-in.
+        await saveLoginChallenge(pool, d.uid, user.email);
+        await issueAndSendEmailCode(req, d.uid, user.email, 'login', ctx.locale);
+        return void res.send(
+          codePage(ctx, `${base(d.uid)}/code`, undefined, {
+            resendAction: `${base(d.uid)}/resend`,
+            messageKey: 'passkey_reverify_prompt',
+          }),
+        );
+      }
+      await deleteLoginChallenge(pool, d.uid);
+      await finishLogin(req, res, user.id, 'signin_passkey');
+    },
+  );
 
   router.post('/interaction/:uid/continue', form, async (req, res) => {
     const d = await details(req, res);
@@ -309,10 +422,7 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     const d = await details(req, res);
     if (!d) return expired(req, res);
     await clearBrowserSession(d);
-    const anonymousAction = (await allowAnonymousFor(d.params.client_id))
-      ? `${base(d.uid)}/anonymous`
-      : undefined;
-    res.send(emailPage(ctxOf(req), `${base(d.uid)}/email`, undefined, { anonymousAction }));
+    await sendEmailPage(req, res, d);
   });
 
   router.post('/interaction/:uid/anonymous', anonLimiter, form, async (req, res) => {
@@ -366,7 +476,7 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       .trim()
       .toLowerCase();
     if (!isValidEmail(email))
-      return void res.send(emailPage(ctx, `${base(d.uid)}/email`, 'invalid_email'));
+      return void (await sendEmailPage(req, res, d, { error: 'invalid_email', anonymous: false }));
 
     await saveLoginChallenge(pool, d.uid, email);
     const user = await findUserByEmail(pool, email);

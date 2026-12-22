@@ -23,6 +23,7 @@ import { logger as defaultLogger } from './logger.js';
  * @typedef {{
  *   sendCode(to: string, code: string, link: string, locale: import('./i18n.js').Locale): Promise<void>,
  *   sendInactiveWarning(to: string, deleteOn: Date, locale: import('./i18n.js').Locale): Promise<void>,
+ *   sendPasskeyNotice(to: string, kind: 'added' | 'removed', locale: import('./i18n.js').Locale): Promise<void>,
  *   send?(message: Message): Promise<void>,
  * }} Mailer
  */
@@ -88,6 +89,23 @@ export function buildInactiveWarningMail(config, locale, deleteOn) {
   return {
     subject: t(locale, 'mail_inactive_subject', { brand }),
     text: t(locale, 'mail_inactive_body', { brand, date }) + mailFooter(config, locale),
+  };
+}
+
+/**
+ * Build the passkey notice (subject, text) for a person's account: a passkey was added or removed.
+ * Plain text, no passkey name, no template. The link goes to the passkey page.
+ * @param {import('./config.js').Config} config
+ * @param {'added' | 'removed'} kind
+ * @param {import('./i18n.js').Locale} locale
+ */
+export function buildPasskeyNoticeMail(config, kind, locale) {
+  const brand = config.brand.name;
+  const url = `${config.issuer}/account/passkeys`;
+  const key = kind === 'added' ? 'added' : 'removed';
+  return {
+    subject: t(locale, `mail_passkey_${key}_subject`, { brand }),
+    text: t(locale, `mail_passkey_${key}_body`, { brand, url }) + mailFooter(config, locale),
   };
 }
 
@@ -189,6 +207,11 @@ export function createMailer(config, transport) {
         buildInactiveTemplateParams(config, locale, deleteOn),
       );
       if (template !== undefined) message.template = template;
+      await transport.send(message);
+    },
+    async sendPasskeyNotice(to, kind, locale) {
+      /** @type {Message} */
+      const message = { to, ...buildPasskeyNoticeMail(config, kind, locale) };
       await transport.send(message);
     },
     async send(message) {

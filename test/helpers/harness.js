@@ -133,6 +133,11 @@ export async function startTunnus({
       mails.push({ to, code: '', link: '', locale, text: `deleted on ${deleteOn.toISOString()}` });
       await mailer.sendInactiveWarning(to, deleteOn, locale);
     },
+    /** @param {string} to @param {'added' | 'removed'} kind @param {any} locale */
+    async sendPasskeyNotice(to, kind, locale) {
+      mails.push({ to, code: '', link: '', locale, text: `passkey ${kind}` });
+      await mailer.sendPasskeyNotice(to, kind, locale);
+    },
     /** @param {import('../../src/mail.js').Message} message */
     async send(message) {
       await mailer.send?.(message);

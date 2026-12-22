@@ -32,9 +32,16 @@ import {
   verifyUserTotp,
 } from '../totp.js';
 import { sendInBackground } from './interactions.js';
+import { listPasskeys } from '../passkeys.js';
+import {
+  COOKIE_FRESH,
+  COOKIE_PASSKEY,
+  markFresh,
+  registerPasskeyRoutes,
+  sendAccountLogin,
+} from './passkeys.js';
 import {
   accountCodePage,
-  accountLoginPage,
   accountPage,
   accountTotpSetupPage,
   agentEditPage,
@@ -381,11 +388,49 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     );
   });
 
+  // Passkeys (docs/passkeys-plan.md). After the agent guard above, so an agent's session never
+  // reaches them. Every route answers 404 (or the account page) while passkeys are off.
+  registerPasskeyRoutes(router, {
+    config,
+    pool,
+    mailer,
+    form,
+    resolveAccount,
+    ctxOf,
+    setCookie,
+    clearCookie,
+    seal: (purpose, value) => seal(config.keyEncryptionSecret, purpose, value),
+    unseal: (purpose, raw) => unseal(config.keyEncryptionSecret, purpose, raw),
+    parseCookies,
+    csrfOk: (sid, sent) => validCsrf(config.keyEncryptionSecret, sid, sent),
+    names: { session: COOKIE_SESSION, challenge: COOKIE_CHALLENGE },
+    sessionMs: ACCOUNT_SESSION_MS,
+    challengeMs: FRESH_EMAIL_MS,
+  });
+  const passkeysOn = config.passkeys?.enabled === true;
+  /**
+   * Mark this browser fresh for passkey changes after an emailed code. Only when passkeys are on.
+   * @param {any} res
+   * @param {string} userId
+   */
+  const setFresh = (res, userId) => {
+    if (!passkeysOn) return;
+    markFresh(
+      {
+        config,
+        setCookie,
+        seal: (purpose, value) => seal(config.keyEncryptionSecret, purpose, value),
+      },
+      res,
+      userId,
+    );
+  };
+
   router.get('/account', async (req, res) => {
     const ctx = ctxOf(req);
     const acct = await resolveAccount(req, res);
     if (!acct) {
-      return void res.send(accountLoginPage(ctx, `${config.basePath}/account/login`));
+      return void sendAccountLogin(res, config, ctx);
     }
     let mcp = null;
     let mcpIdentities = null;
@@ -600,6 +645,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       mcpIdentities,
       adminUsers,
       agents: agentsEnabled ? await accountAgentsView(acct.user.id) : null,
+      passkeys: passkeysOn ? { count: (await listPasskeys(pool, acct.user.id)).length } : undefined,
     };
     res.send(accountPage(ctx, pageOptions));
   });
@@ -1721,9 +1767,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       .trim()
       .toLowerCase();
     if (!isValidEmail(email)) {
-      return void res
-        .status(400)
-        .send(accountLoginPage(ctx, `${config.basePath}/account/login`, 'invalid_email'));
+      return void sendAccountLogin(res, config, ctx, { status: 400, error: 'invalid_email' });
     }
     const uid = `acct_${randomBytes(16).toString('base64url')}`;
     const { rows } = await pool.query(
@@ -1865,6 +1909,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         }),
         3600,
       );
+      setFresh(res, user.id);
       await audit(pool, {
         actorUserId: user.id,
         action: 'account_login',
@@ -1941,6 +1986,8 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     }
     const ctx = ctxOf(req);
     const uid = `acct_${randomBytes(16).toString('base64url')}`;
+    // After the code, go back to the passkey page: only this exact value is accepted.
+    const next = passkeysOn && req.body.next === 'passkeys' ? 'passkeys' : undefined;
     const issued = await issueCode(pool, {
       secret: config.keyEncryptionSecret,
       limits: config.limits,
@@ -1964,6 +2011,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         uid,
         email: acct.user.email,
         exp: Date.now() + FRESH_EMAIL_MS,
+        ...(next ? { next } : {}),
       }),
       600,
     );
@@ -2010,7 +2058,11 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       [acct.user.id],
     );
     clearCookie(res, COOKIE_CHALLENGE);
-    res.redirect(303, `${config.basePath}/account`);
+    setFresh(res, acct.user.id);
+    res.redirect(
+      303,
+      `${config.basePath}/account${chal.next === 'passkeys' && passkeysOn ? '/passkeys' : ''}`,
+    );
   });
 
   router.post('/account/totp/start', form, async (req, res) => {
@@ -2160,6 +2212,10 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     clearCookie(res, COOKIE_SESSION);
     clearCookie(res, COOKIE_CHALLENGE);
     clearCookie(res, COOKIE_SETUP);
+    if (passkeysOn) {
+      clearCookie(res, COOKIE_FRESH);
+      clearCookie(res, COOKIE_PASSKEY);
+    }
     res.redirect(303, `${config.basePath}/account`);
   });
 

@@ -59,7 +59,7 @@ export function privacyPage(ctx) {
   const body = `<h2>${tr('privacy_title')}</h2>
 <h3>${tr('privacy_controller')}</h3>${controllerLines}
 ${dpo}
-<h3>${tr('privacy_stored')}</h3><p>${tr('privacy_stored_body')}</p>
+<h3>${tr('privacy_stored')}</h3><p>${tr('privacy_stored_body')}</p>${config.passkeys?.enabled === true ? `<p>${tr('privacy_passkeys')}</p>` : ''}
 <h3>${tr('privacy_why')}</h3><p>${tr('privacy_why_body', { brand: brand.name })}</p>
 <h3>${tr('privacy_retention')}</h3><ul>${retentionItems.join('')}</ul>
 <h3>${tr('privacy_processors')}</h3>${processors}
