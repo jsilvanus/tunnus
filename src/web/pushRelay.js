@@ -110,6 +110,18 @@ export function createPushRouter({
       const userAgent = req.headers['user-agent'] || '';
       // If user is authenticated in Tunnus session or client provided an identified userId
       const userId = req.body.userId || null;
+      // A push subscription belongs to a person's device. An agent has no device of its own.
+      if (userId) {
+        const { rows } = await pool.query('SELECT account_type FROM users WHERE id = $1', [userId]);
+        if (rows[0]?.account_type === 'agent') {
+          return void sendError(
+            res,
+            400,
+            'invalid_request',
+            'Agent accounts cannot subscribe to push',
+          );
+        }
+      }
       const sub = await savePushSubscription(pool, {
         userId,
         endpoint: req.body.endpoint,

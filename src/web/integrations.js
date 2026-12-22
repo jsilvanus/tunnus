@@ -164,6 +164,14 @@ export function createIntegrationsRouter({ pool, issuer, keyEncryptionSecret, fe
       });
     }
 
+    // Client integrations are a person's own settings; an agent's token gets nothing here.
+    if (jwtRes.claims?.account_type === 'agent') {
+      return res.status(403).json({
+        error: 'forbidden',
+        message: 'Agent accounts cannot hold client integrations',
+      });
+    }
+
     const tokenClient = jwtRes.claims?.azp || jwtRes.claims?.client_id;
     if (tokenClient && tokenClient !== clientAuth.client.clientId) {
       return res.status(403).json({

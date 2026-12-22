@@ -65,7 +65,18 @@ export function browser(lang = 'en') {
   /** @param {string} url @param {Record<string, string>} data */
   const post = (url, data) =>
     go(url, { method: 'POST', headers: FORM, body: new URLSearchParams(data) });
-  return { go, post };
+  /**
+   * The cookies this browser would send to `url`, as one Cookie header value.
+   * @param {string} url
+   */
+  const cookieHeader = (url) => {
+    const path = new URL(url).pathname;
+    return [...jar.values()]
+      .filter((c) => path.startsWith(c.path))
+      .map((c) => c.value)
+      .join('; ');
+  };
+  return { go, post, cookieHeader };
 }
 
 /**

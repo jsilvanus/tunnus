@@ -5,6 +5,21 @@ import { audit } from '../audit.js';
 import { consume, getVerified, issueCode, verifyCode } from '../codes.js';
 import { isValidEmail } from '../emailAddress.js';
 import { pickLocale, t } from '../i18n.js';
+import { refusedAsCrossSite } from './security.js';
+import {
+  AgentError,
+  createAgent,
+  deleteAgent,
+  listAgents,
+  listAssignableGroups,
+  mayOwnAgents,
+  pauseAgent,
+  readOwnAgent,
+  renameAgent,
+  renewAgent,
+  resumeAgent,
+  setAgentGroups,
+} from '../agents.js';
 import { decryptWithKey, deriveSubkey, encryptWithKey } from '../oidc/keys.js';
 import { qrDataUrl } from '../qr.js';
 import {
@@ -22,6 +37,10 @@ import {
   accountLoginPage,
   accountPage,
   accountTotpSetupPage,
+  agentEditPage,
+  agentManagedPage,
+  agentMessagePage,
+  agentsListPage,
   mcpIdentityPage,
 } from './pages.js';
 import {
@@ -228,6 +247,8 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
   const form = express.urlencoded({ extended: false });
   const cookiePath = `${config.basePath}/account`;
   const secure = config.issuer.startsWith('https:');
+  // Agent accounts are off unless AGENTS_ENABLED=true; a config without the section counts as off.
+  const agentsEnabled = config.agents?.enabled === true;
 
   router.use('/account', (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -263,11 +284,12 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
   };
 
   /**
-   * Resolve the signed-in user from the account cookie or an active OIDC provider session.
+   * The session behind the account cookie or an active OIDC provider session, whoever it belongs
+   * to: a person or an agent. Only the agent guard below uses it directly.
    * @param {any} req
    * @param {any} res
    */
-  async function resolveAccount(req, res) {
+  async function sessionAccount(req, res) {
     const cookies = parseCookies(String(req.headers.cookie ?? ''));
     const acct = unseal(config.keyEncryptionSecret, 'account-session', cookies[COOKIE_SESSION]);
     let userId = acct?.userId;
@@ -316,6 +338,48 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       cookies,
     };
   }
+
+  /**
+   * The signed-in person, for every account page and form. An agent's session is not a person's
+   * session, so it resolves to null here (the guard below answers it first).
+   * @param {any} req
+   * @param {any} res
+   */
+  async function resolveAccount(req, res) {
+    const acct = await sessionAccount(req, res);
+    return acct?.user.account_type === 'agent' ? null : acct;
+  }
+
+  /** @param {any} req */
+  const notFoundAgents = (req) =>
+    agentMessagePage(ctxOf(req), {
+      title: t(pickLocale(req, config.defaultLocale), 'agents_not_found_title'),
+      body: t(pickLocale(req, config.defaultLocale), 'agents_not_found_body'),
+      backHref: `${config.basePath}/account`,
+      backLabel: t(pickLocale(req, config.defaultLocale), 'agents_back_account'),
+    });
+
+  // Agent accounts (docs/agent-accounts-plan.md, phase 3). Everything under /account/agents is
+  // answered 404 while AGENTS_ENABLED is off. Then, for every method and every /account path, an
+  // agent's own session gets the "managed by its owner" page. This guard runs before any route, so
+  // a route added later cannot forget it.
+  router.use('/account/agents', (req, res, next) => {
+    if (agentsEnabled) return next();
+    res.status(404).send(notFoundAgents(req));
+  });
+  router.use('/account', async (req, res, next) => {
+    const acct = await sessionAccount(req, res);
+    if (acct?.user.account_type !== 'agent') return next();
+    // The one exception: an agent may sign out, through the same form and CSRF as a person.
+    if (req.method === 'POST' && req.path === '/logout') return next();
+    res.status(403).send(
+      agentManagedPage(ctxOf(req), {
+        ownerName: acct.user.owner?.name ?? null,
+        csrf: acct.csrf,
+        basePath: config.basePath,
+      }),
+    );
+  });
 
   router.get('/account', async (req, res) => {
     const ctx = ctxOf(req);
@@ -535,9 +599,344 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       mcp,
       mcpIdentities,
       adminUsers,
+      agents: agentsEnabled ? await accountAgentsView(acct.user.id) : null,
     };
     res.send(accountPage(ctx, pageOptions));
   });
+
+  /**
+   * The owner's "Agents" section: shown when the person may own agents or already has some.
+   * @param {string} ownerId
+   */
+  async function accountAgentsView(ownerId) {
+    const items = await listAgents(pool, ownerId);
+    const mayCreate = (await mayOwnAgents(pool, ownerId, { config })) === null;
+    if (!mayCreate && items.length === 0) return null;
+    return {
+      mayCreate,
+      items: items.map((a) => ({ name: a.name, state: a.state, disables_at: a.disables_at })),
+    };
+  }
+
+  /** Notice keys a redirect may carry. They are translated on the page, never echoed raw. */
+  const AGENT_NOTICE_KEYS = new Set([
+    'agents_notice_created',
+    'agents_notice_renamed',
+    'agents_notice_groups',
+    'agents_notice_renewed',
+    'agents_notice_paused',
+    'agents_notice_resumed',
+    'agents_notice_deleted',
+  ]);
+  /** Error keys a redirect may carry. */
+  const AGENT_ERROR_KEYS = new Set([
+    'agents_err_invalid',
+    'agents_err_group_not_held',
+    'agents_err_group_not_allowed',
+    'agents_err_limit',
+    'agents_err_owner_inactive',
+    'agents_err_admin_locked',
+    'agents_err_expired',
+    'agents_err_confirm',
+    'agents_err_generic',
+    'agents_verify_first',
+    'agents_cannot_create',
+  ]);
+
+  /** @param {any} req @param {'notice' | 'error'} name */
+  const queryKey = (req, name) => {
+    const value = typeof req.query[name] === 'string' ? req.query[name] : '';
+    const allowed = name === 'notice' ? AGENT_NOTICE_KEYS : AGENT_ERROR_KEYS;
+    return allowed.has(value) ? value : undefined;
+  };
+
+  /**
+   * An AgentError as a translation key for the owner's page.
+   * @param {unknown} err
+   */
+  const agentErrorKey = (err) => {
+    if (!(err instanceof AgentError)) return 'agents_err_generic';
+    /** @type {Record<string, string>} */
+    const byCode = {
+      invalid_request: 'agents_err_invalid',
+      group_not_held: 'agents_err_group_not_held',
+      group_not_allowed: 'agents_err_group_not_allowed',
+      limit_reached: 'agents_err_limit',
+      forbidden: 'agents_cannot_create',
+      owner_inactive: 'agents_err_owner_inactive',
+      admin_locked: 'agents_err_admin_locked',
+      expired: 'agents_err_expired',
+      confirm: 'agents_err_confirm',
+    };
+    return byCode[err.code] ?? 'agents_err_generic';
+  };
+
+  /**
+   * Group checkboxes send group ids. An id the owner may not give (or that does not exist) is
+   * refused, so a forged form cannot reach a group the owner does not hold.
+   * @param {Array<{ id: number, name: string }>} assignable
+   * @param {unknown} raw
+   * @returns {string[]}
+   */
+  const groupNamesFromIds = (assignable, raw) => {
+    const ids = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
+    const byId = new Map(assignable.map((g) => [String(g.id), g.name]));
+    const names = [];
+    for (const id of ids) {
+      const name = byId.get(String(id));
+      if (!name) throw new AgentError(400, 'group_not_held', 'The owner does not hold this group');
+      names.push(name);
+    }
+    return [...new Set(names)];
+  };
+
+  /**
+   * A short error page in the account pages' layout.
+   * @param {any} req
+   * @param {string} key a translation key
+   */
+  const agentErrorPage = (req, key) => {
+    const ctx = ctxOf(req);
+    return agentMessagePage(ctx, {
+      title: t(ctx.locale, 'error_title'),
+      body: t(ctx.locale, key),
+      backHref: `${config.basePath}/account/agents`,
+      backLabel: t(ctx.locale, 'agents_back_agents'),
+    });
+  };
+
+  /**
+   * The rows of the owner's list, as the list page takes them.
+   * @param {string} ownerId
+   */
+  async function agentListRows(ownerId) {
+    const agents = await listAgents(pool, ownerId);
+    return agents.map((a) => ({
+      id: a.id,
+      name: a.name,
+      state: a.state,
+      disables_at: a.disables_at,
+      groups: a.groups,
+    }));
+  }
+
+  /**
+   * GET handler for an agent page. A bad or foreign id gives the 404 page.
+   * @param {(req: any, res: any, acct: any) => Promise<void>} fn
+   */
+  const agentGet = (fn) => /** @param {any} req @param {any} res */ async (req, res) => {
+    const acct = await resolveAccount(req, res);
+    if (!acct) return void res.redirect(302, `${config.basePath}/account`);
+    try {
+      await fn(req, res, acct);
+    } catch (err) {
+      if (err instanceof AgentError && err.status === 404) {
+        return void res.status(404).send(notFoundAgents(req));
+      }
+      throw err;
+    }
+  };
+
+  /**
+   * POST handler for the agent pages. Order: the person's session, same origin, CSRF token, a
+   * fresh email where the action needs one, then the action. `fn` returns the URL to redirect to.
+   * AgentError becomes a redirect back to `errorTo` with a translated message; a bad id gives the
+   * 404 page; anything else goes to the error handler.
+   * @param {string} path
+   * @param {{ fresh?: boolean, errorTo: (req: any) => string }} options
+   * @param {(req: any, res: any, acct: any) => Promise<string | null>} fn
+   */
+  const agentPost = (path, { fresh = false, errorTo }, fn) =>
+    router.post(path, form, async (req, res) => {
+      const acct = await resolveAccount(req, res);
+      if (!acct) return void res.redirect(303, `${config.basePath}/account`);
+      if (refusedAsCrossSite(req, new URL(config.issuer).origin)) {
+        return void res.status(403).send(agentErrorPage(req, 'agents_origin_refused'));
+      }
+      if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body?.csrf)) {
+        return void res.status(403).send(agentErrorPage(req, 'agents_csrf_refused'));
+      }
+      if (fresh && !acct.freshEmail) {
+        return void res.redirect(303, `${errorTo(req)}?error=agents_verify_first`);
+      }
+      try {
+        // `fn` returns null when it has already answered (a refused request).
+        const to = await fn(req, res, acct);
+        if (to !== null) res.redirect(303, to);
+      } catch (err) {
+        if (err instanceof AgentError && err.status === 404) {
+          return void res.status(404).send(notFoundAgents(req));
+        }
+        if (err instanceof AgentError) {
+          return void res.redirect(
+            303,
+            `${errorTo(req)}?error=${encodeURIComponent(agentErrorKey(err))}`,
+          );
+        }
+        throw err;
+      }
+    });
+
+  /** @param {any} req */
+  const agentIdOf = (req) => String(req.params.id ?? '');
+  const listPath = () => `${config.basePath}/account/agents`;
+  /** @param {any} req */
+  const agentPath = (req) =>
+    `${config.basePath}/account/agents/${encodeURIComponent(agentIdOf(req))}`;
+
+  /**
+   * Records one agent action. The owner is the actor.
+   * @param {any} req
+   * @param {any} acct
+   * @param {string} action
+   * @param {string} agentId
+   * @param {Record<string, unknown>} [details]
+   */
+  const auditAgent = (req, acct, action, agentId, details = {}) =>
+    audit(pool, {
+      actorUserId: acct.user.id,
+      action,
+      targetType: 'user',
+      targetId: agentId,
+      ip: req.ip ?? null,
+      details,
+    });
+
+  router.get(
+    '/account/agents',
+    agentGet(async (req, res, acct) => {
+      const ctx = ctxOf(req);
+      const owner = acct.user.id;
+      const agents = await listAgents(pool, owner);
+      const notice = queryKey(req, 'notice');
+      const error = queryKey(req, 'error');
+      res.send(
+        agentsListPage(ctx, {
+          basePath: config.basePath,
+          csrf: acct.csrf,
+          agents: await agentListRows(owner),
+          assignable: await listAssignableGroups(pool, owner),
+          mayCreate: (await mayOwnAgents(pool, owner, { config })) === null,
+          limitReached: agents.length >= config.agents.maxPerOwner,
+          maxPerOwner: config.agents.maxPerOwner,
+          freshEmail: acct.freshEmail,
+          notice: notice ? t(ctx.locale, notice) : undefined,
+          error: error ? t(ctx.locale, error) : undefined,
+        }),
+      );
+    }),
+  );
+
+  router.get(
+    '/account/agents/:id',
+    agentGet(async (req, res, acct) => {
+      const ctx = ctxOf(req);
+      const owner = acct.user.id;
+      const agent = await readOwnAgent(pool, owner, agentIdOf(req));
+      const notice = queryKey(req, 'notice');
+      const error = queryKey(req, 'error');
+      res.send(
+        agentEditPage(ctx, {
+          basePath: config.basePath,
+          csrf: acct.csrf,
+          agent,
+          assignable: await listAssignableGroups(pool, owner),
+          freshEmail: acct.freshEmail,
+          defaultDays: config.agents.defaultDays,
+          notice: notice ? t(ctx.locale, notice) : undefined,
+          error: error ? t(ctx.locale, error) : undefined,
+        }),
+      );
+    }),
+  );
+
+  agentPost('/account/agents', { fresh: true, errorTo: listPath }, async (req, res, acct) => {
+    const owner = acct.user.id;
+    const refusal = await mayOwnAgents(pool, owner, { config });
+    if (refusal) {
+      // No create form is shown, and the POST is refused outright.
+      const ctx = ctxOf(req);
+      res.status(403).send(
+        agentsListPage(ctx, {
+          basePath: config.basePath,
+          csrf: acct.csrf,
+          agents: await agentListRows(owner),
+          assignable: await listAssignableGroups(pool, owner),
+          mayCreate: false,
+          limitReached: false,
+          maxPerOwner: config.agents.maxPerOwner,
+          freshEmail: acct.freshEmail,
+          error: t(ctx.locale, 'agents_cannot_create'),
+        }),
+      );
+      return null;
+    }
+    const groups = groupNamesFromIds(await listAssignableGroups(pool, owner), req.body.groups);
+    const made = await createAgent({ pool, config }, owner, req.body.name, { groups });
+    await auditAgent(req, acct, 'user.agent_created', made.id, { groups: made.groups });
+    return `${config.basePath}/account/agents/${made.id}?notice=agents_notice_created`;
+  });
+
+  agentPost('/account/agents/:id/rename', { errorTo: agentPath }, async (req, res, acct) => {
+    const agentId = agentIdOf(req);
+    await renameAgent({ pool }, acct.user.id, agentId, req.body.name);
+    await auditAgent(req, acct, 'user.agent_renamed', agentId);
+    return `${agentPath(req)}?notice=agents_notice_renamed`;
+  });
+
+  agentPost(
+    '/account/agents/:id/groups',
+    { fresh: true, errorTo: agentPath },
+    async (req, res, acct) => {
+      const owner = acct.user.id;
+      const agentId = agentIdOf(req);
+      const before = await readOwnAgent(pool, owner, agentId);
+      const names = groupNamesFromIds(await listAssignableGroups(pool, owner), req.body.groups);
+      await setAgentGroups({ pool, config, getProvider }, owner, agentId, names);
+      await auditAgent(req, acct, 'user.agent_groups_changed', agentId, {
+        added: names.filter((n) => !before.picks.includes(n)),
+        removed: before.picks.filter((n) => !names.includes(n)),
+      });
+      return `${agentPath(req)}?notice=agents_notice_groups`;
+    },
+  );
+
+  agentPost(
+    '/account/agents/:id/renew',
+    { fresh: true, errorTo: agentPath },
+    async (req, res, acct) => {
+      const agentId = agentIdOf(req);
+      await renewAgent({ pool, config }, acct.user.id, agentId);
+      await auditAgent(req, acct, 'user.agent_renewed', agentId);
+      return `${agentPath(req)}?notice=agents_notice_renewed`;
+    },
+  );
+
+  agentPost('/account/agents/:id/pause', { errorTo: agentPath }, async (req, res, acct) => {
+    const agentId = agentIdOf(req);
+    await pauseAgent({ pool, config, getProvider }, acct.user.id, agentId);
+    await auditAgent(req, acct, 'user.agent_paused', agentId);
+    return `${agentPath(req)}?notice=agents_notice_paused`;
+  });
+
+  agentPost('/account/agents/:id/resume', { errorTo: agentPath }, async (req, res, acct) => {
+    const agentId = agentIdOf(req);
+    await resumeAgent({ pool }, acct.user.id, agentId);
+    await auditAgent(req, acct, 'user.agent_resumed', agentId);
+    return `${agentPath(req)}?notice=agents_notice_resumed`;
+  });
+
+  agentPost(
+    '/account/agents/:id/delete',
+    { fresh: true, errorTo: agentPath },
+    async (req, res, acct) => {
+      const agentId = agentIdOf(req);
+      if (req.body.confirm !== 'yes') throw new AgentError(400, 'confirm', 'Confirmation required');
+      await deleteAgent({ pool, config, getProvider }, acct.user.id, agentId);
+      await auditAgent(req, acct, 'user.agent_deleted', agentId);
+      return `${listPath()}?notice=agents_notice_deleted`;
+    },
+  );
 
   router.get('/profile-photo/:id', async (req, res) => {
     const id = String(req.params.id ?? '');
@@ -1330,7 +1729,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     const { rows } = await pool.query(
       `SELECT id, status, totp_secret_enc, totp_enabled_at, totp_locked_until, last_email_verified_at
          FROM users
-        WHERE email = $1`,
+        WHERE email = $1 AND account_type = 'person'`,
       [email],
     );
     const user = rows[0];
@@ -1390,9 +1789,10 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!chal) {
       return void res.redirect(303, `${config.basePath}/account`);
     }
-    const { rows } = await pool.query('SELECT id, status FROM users WHERE email = $1', [
-      chal.email,
-    ]);
+    const { rows } = await pool.query(
+      "SELECT id, status FROM users WHERE email = $1 AND account_type = 'person'",
+      [chal.email],
+    );
     const user = rows[0];
     if (user) {
       const issued = await issueCode(pool, {
@@ -1436,7 +1836,10 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     const code = String(req.body.code ?? '');
     const result = await verifyCode(pool, config.keyEncryptionSecret, chal.uid, code);
     if (result.ok) {
-      const { rows } = await pool.query('SELECT id FROM users WHERE email = $1', [result.email]);
+      const { rows } = await pool.query(
+        "SELECT id FROM users WHERE email = $1 AND account_type = 'person'",
+        [result.email],
+      );
       const user = rows[0];
       if (!user) return void res.redirect(303, `${config.basePath}/account`);
 
@@ -1731,7 +2134,8 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
   });
 
   router.post('/account/logout', form, async (req, res) => {
-    const acct = await resolveAccount(req, res);
+    // sessionAccount, not resolveAccount: an agent's session signs out the same way.
+    const acct = await sessionAccount(req, res);
     if (acct && !validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)) {
       return void res.redirect(303, `${config.basePath}/account`);
     }

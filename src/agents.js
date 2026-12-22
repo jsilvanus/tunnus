@@ -126,40 +126,105 @@ function refuseIfAdminLocked(agent) {
 }
 
 /**
+ * May this account own agents? The one rule used by the owner's pages and by createAgent: the
+ * account is a person, that person is active, and (when AGENT_OWNER_GROUPS is set) holds one of
+ * those groups. Returns null when the owner may, otherwise the AgentError to show.
+ * @param {import('pg').Pool | import('pg').PoolClient} db
+ * @param {string} ownerId
+ * @param {{ config: any, now?: Date }} options
+ * @returns {Promise<AgentError | null>}
+ */
+export async function mayOwnAgents(db, ownerId, { config, now = new Date() }) {
+  const { rows } = await db.query(
+    'SELECT id, account_type, status, activates_at, disables_at FROM users WHERE id = $1',
+    [ownerId],
+  );
+  const owner = rows[0];
+  if (!owner) return new AgentError(404, 'not_found', 'Owner not found');
+  if (owner.account_type !== 'person') {
+    return new AgentError(403, 'forbidden', 'Only a person can own an agent');
+  }
+  if (!isAccountActive(owner, now)) {
+    return new AgentError(403, 'owner_inactive', 'The owner account is not active');
+  }
+  const ownerGroups = config.agents.ownerGroups;
+  if (ownerGroups.length > 0) {
+    const held = (await effectiveGroupsOf(db, ownerId)).map((g) => g.name);
+    if (!held.some((name) => ownerGroups.includes(name))) {
+      return new AgentError(403, 'forbidden', 'The owner may not create agents');
+    }
+  }
+  return null;
+}
+
+/**
+ * The groups named by `names`, each checked against what the owner effectively holds (implications
+ * included) and what agents may hold. Throws AgentError on the first one that fails.
+ * @param {import('pg').Pool | import('pg').PoolClient} db
+ * @param {string} ownerId
+ * @param {string[]} names
+ * @returns {Promise<{ id: string, name: string, agents_allowed: boolean | null }[]>}
+ */
+async function heldAgentGroups(db, ownerId, names) {
+  const held = new Map((await effectiveGroupsOf(db, ownerId)).map((g) => [g.name, g]));
+  /** @type {{ id: string, name: string, agents_allowed: boolean | null }[]} */
+  const groups = [];
+  for (const name of names) {
+    const group = held.get(name);
+    if (!group) throw new AgentError(400, 'group_not_held', 'The owner does not hold this group');
+    if (!isGroupAllowedForAgents(name, group.agents_allowed)) {
+      throw new AgentError(400, 'group_not_allowed', 'Agents may not hold this group');
+    }
+    groups.push(group);
+  }
+  return groups;
+}
+
+/**
+ * Checks the shape of a list of group names from a request.
+ * @param {unknown} groupNames
+ * @returns {string[]}
+ */
+function cleanGroupNames(groupNames) {
+  if (
+    !Array.isArray(groupNames) ||
+    groupNames.length > MAX_GROUPS_PER_REQUEST ||
+    !groupNames.every((g) => typeof g === 'string' && g.length > 0)
+  ) {
+    throw new AgentError(400, 'invalid_request', 'groups must be a list of group names');
+  }
+  return [...new Set(groupNames)];
+}
+
+/**
  * Create an agent for a person. The owner row is locked, so the per-owner limit and the owner's
- * status are checked against a consistent state. The agent starts with no groups, is active, and
- * expires after AGENT_DEFAULT_DAYS. Its id and placeholder address are generated together.
+ * status are checked against a consistent state. The agent starts active and expires after
+ * AGENT_DEFAULT_DAYS. Its id and placeholder address are generated together. `groups` (names, none
+ * by default) are picked in the same transaction, with the same checks as setAgentGroups.
  * @param {{ pool: import('pg').Pool, config: any }} deps
  * @param {string} ownerId
  * @param {string} name
- * @param {{ now?: Date }} [options]
+ * @param {{ now?: Date, groups?: unknown }} [options]
  */
-export async function createAgent({ pool, config }, ownerId, name, { now = new Date() } = {}) {
+export async function createAgent(
+  { pool, config },
+  ownerId,
+  name,
+  { now = new Date(), groups = [] } = {},
+) {
   if (!config.agents.enabled)
     throw new AgentError(404, 'feature_disabled', 'Agent accounts are not enabled');
   const agentName = cleanName(name);
+  const wanted = cleanGroupNames(groups);
   const id = randomUUID();
   const disablesAt = new Date(now.getTime() + config.agents.defaultDays * DAY_MS);
+  /** @type {string[]} */
+  let pickedNames = [];
   await inTransaction(pool, async (client) => {
-    const { rows } = await client.query(
-      'SELECT id, account_type, status, activates_at, disables_at FROM users WHERE id = $1 FOR UPDATE',
-      [ownerId],
-    );
-    const owner = rows[0];
-    if (!owner) throw new AgentError(404, 'not_found', 'Owner not found');
-    if (owner.account_type !== 'person') {
-      throw new AgentError(403, 'forbidden', 'Only a person can own an agent');
-    }
-    if (!isAccountActive(owner, now)) {
-      throw new AgentError(403, 'owner_inactive', 'The owner account is not active');
-    }
-    const ownerGroups = config.agents.ownerGroups;
-    if (ownerGroups.length > 0) {
-      const held = (await effectiveGroupsOf(client, ownerId)).map((g) => g.name);
-      if (!held.some((name) => ownerGroups.includes(name))) {
-        throw new AgentError(403, 'forbidden', 'The owner may not create agents');
-      }
-    }
+    const { rows } = await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [ownerId]);
+    if (!rows[0]) throw new AgentError(404, 'not_found', 'Owner not found');
+    const refusal = await mayOwnAgents(client, ownerId, { config, now });
+    if (refusal) throw refusal;
     const { rows: counted } = await client.query(
       `SELECT count(*)::int AS n FROM users WHERE owner_user_id = $1 AND account_type = 'agent'`,
       [ownerId],
@@ -167,18 +232,26 @@ export async function createAgent({ pool, config }, ownerId, name, { now = new D
     if (counted[0].n >= config.agents.maxPerOwner) {
       throw new AgentError(409, 'limit_reached', 'The owner has reached the agent limit');
     }
+    const picked = await heldAgentGroups(client, ownerId, wanted);
     await client.query(
       `INSERT INTO users (id, email, display_name, account_type, owner_user_id, disables_at)
        VALUES ($1, $2, $3, 'agent', $4, $5)`,
       [id, `agent-${id}${AGENT_EMAIL_SUFFIX}`, agentName, ownerId, disablesAt],
     );
+    for (const group of picked) {
+      await client.query('INSERT INTO agent_groups (agent_id, group_id) VALUES ($1, $2)', [
+        id,
+        group.id,
+      ]);
+    }
+    pickedNames = picked.map((g) => g.name).sort();
   });
   return {
     id,
     name: agentName,
     status: 'active',
     disables_at: disablesAt.toISOString(),
-    groups: [],
+    groups: pickedNames,
   };
 }
 
@@ -211,27 +284,9 @@ export async function renameAgent({ pool }, ownerId, agentId, name) {
  */
 export async function setAgentGroups(deps, ownerId, agentId, groupNames) {
   const { pool } = deps;
-  if (
-    !Array.isArray(groupNames) ||
-    groupNames.length > MAX_GROUPS_PER_REQUEST ||
-    !groupNames.every((g) => typeof g === 'string' && g.length > 0)
-  ) {
-    throw new AgentError(400, 'invalid_request', 'groups must be a list of group names');
-  }
-  const wanted = [...new Set(groupNames)];
+  const wanted = cleanGroupNames(groupNames);
   await findOwnAgent(pool, ownerId, agentId);
-
-  const held = new Map((await effectiveGroupsOf(pool, ownerId)).map((g) => [g.name, g]));
-  /** @type {{ id: string }[]} */
-  const toKeep = [];
-  for (const name of wanted) {
-    const group = held.get(name);
-    if (!group) throw new AgentError(400, 'group_not_held', 'The owner does not hold this group');
-    if (!isGroupAllowedForAgents(name, group.agents_allowed)) {
-      throw new AgentError(400, 'group_not_allowed', 'Agents may not hold this group');
-    }
-    toKeep.push(group);
-  }
+  const toKeep = await heldAgentGroups(pool, ownerId, wanted);
 
   const { rows: current } = await pool.query(
     `SELECT g.name FROM agent_groups ag JOIN groups g ON g.id = ag.group_id WHERE ag.agent_id = $1`,
@@ -360,6 +415,49 @@ export async function deleteAgent(deps, ownerId, agentId) {
 }
 
 /**
+ * What the owner sees for one agent: the state word, the groups in effect, and every group the
+ * owner picked (the picks that are not in effect are shown as a note).
+ * @param {import('pg').Pool} pool
+ * @param {string} ownerId
+ * @param {string} agentId
+ * @param {{ now?: Date }} [options]
+ */
+export async function readOwnAgent(pool, ownerId, agentId, { now = new Date() } = {}) {
+  const agent = await findOwnAgent(pool, ownerId, agentId);
+  const groups = await loadAgentGroups(pool, agentId, ownerId);
+  const { rows } = await pool.query(
+    `SELECT g.name FROM agent_groups ag JOIN groups g ON g.id = ag.group_id
+      WHERE ag.agent_id = $1 ORDER BY g.name`,
+    [agentId],
+  );
+  return {
+    id: agent.id,
+    name: agent.display_name,
+    status: agent.status,
+    admin_locked: agent.admin_locked,
+    disables_at: agent.disables_at,
+    state: agentStateOf(agent, now),
+    groups,
+    picks: rows.map((r) => r.name),
+  };
+}
+
+/**
+ * The state word for an agent: `admin_disabled` (an administrator locked it), `paused` (the owner
+ * paused it), `expired` (past its expiry date) or `active`.
+ * @param {{ status: string, admin_locked?: boolean, disables_at?: Date | string | null }} agent
+ * @param {Date} [now]
+ * @returns {'active' | 'paused' | 'expired' | 'admin_disabled'}
+ */
+export function agentStateOf(agent, now = new Date()) {
+  if (agent.admin_locked) return 'admin_disabled';
+  const expired =
+    Boolean(agent.disables_at) && new Date(agent.disables_at ?? 0).getTime() <= now.getTime();
+  if (agent.status === 'disabled') return expired ? 'expired' : 'paused';
+  return expired ? 'expired' : 'active';
+}
+
+/**
  * The owner's agents with their effective groups.
  * @param {import('pg').Pool} pool
  * @param {string} ownerId
@@ -379,6 +477,7 @@ export async function listAgents(pool, ownerId, { now = new Date() } = {}) {
       id: row.id,
       name: row.display_name,
       status: row.status,
+      state: agentStateOf(row, now),
       admin_locked: row.admin_locked,
       active: isAccountActive(row, now),
       created_at: row.created_at,
