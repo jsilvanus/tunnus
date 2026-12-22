@@ -373,6 +373,7 @@ describe('formatting', () => {
           last_login_at: null,
           last_email_verified_at: null,
           totp_enabled: false,
+          passkey_count: 0,
           groups: ['all', 'staff'],
         },
       ],
@@ -394,6 +395,7 @@ describe('formatting', () => {
       'disables_at',
       'disabled_at',
       'totp_enabled',
+      'passkey_count',
       'groups',
     ]);
     expect(row).toContain('all,staff');

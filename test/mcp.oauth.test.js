@@ -296,6 +296,7 @@ describe('createAdminAuth with OAuth JWT', () => {
         disables_at: null,
         disabled_at: null,
         totp_enabled: false,
+        passkey_count: 0,
         groups: ['admin'],
       },
     });

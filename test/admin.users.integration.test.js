@@ -409,6 +409,88 @@ describe('sessions', () => {
   });
 });
 
+describe('remove passkeys', () => {
+  /**
+   * Insert a passkey row directly. The row is enough for the admin operation, which does not check keys.
+   * @param {string} userId
+   */
+  async function addPasskey(userId) {
+    await t.pool.query(
+      `INSERT INTO passkeys (user_id, credential_id, public_key, device_type, rp_id, name)
+       VALUES ($1, $2, $3, 'singleDevice', 'localhost', 'Test')`,
+      [userId, `cred-${Math.random().toString(36).slice(2)}`, Buffer.from([1])],
+    );
+  }
+
+  /** @param {string} userId */
+  async function addChallenge(userId) {
+    await t.pool.query(
+      `INSERT INTO passkey_challenges (binding, purpose, challenge, user_id, expires_at)
+       VALUES ($1, 'verify', 'challenge', $2, now() + interval '5 minutes')`,
+      [`bind-${Math.random().toString(36).slice(2)}`, userId],
+    );
+  }
+
+  /** @param {string} userId */
+  async function countRows(userId) {
+    const passkeys = await t.pool.query('SELECT 1 FROM passkeys WHERE user_id = $1', [userId]);
+    const challenges = await t.pool.query('SELECT 1 FROM passkey_challenges WHERE user_id = $1', [
+      userId,
+    ]);
+    return { passkeys: passkeys.rowCount, challenges: challenges.rowCount };
+  }
+
+  it('removes all passkeys and pending challenges of one user and leaves another user alone', async () => {
+    const a = await makeUser('passkey.a@example.org');
+    const b = await makeUser('passkey.b@example.org');
+    await addPasskey(a.id);
+    await addPasskey(a.id);
+    await addChallenge(a.id);
+    await addPasskey(b.id);
+    await addChallenge(b.id);
+
+    expect((await api('GET', `/users/${a.id}`)).body.passkey_count).toBe(2);
+    const res = await api('DELETE', `/users/${a.id}/passkeys`);
+    expect(res.status).toBe(204);
+    expect(await countRows(a.id)).toEqual({ passkeys: 0, challenges: 0 });
+    expect(await countRows(b.id)).toEqual({ passkeys: 1, challenges: 1 });
+    expect((await api('GET', `/users/${a.id}`)).body.passkey_count).toBe(0);
+    expect((await api('GET', `/users/${b.id}`)).body.passkey_count).toBe(1);
+  });
+
+  it('answers 204 when the user has no passkeys, every time', async () => {
+    const user = await makeUser('passkey.none@example.org');
+    expect((await api('DELETE', `/users/${user.id}/passkeys`)).status).toBe(204);
+    expect((await api('DELETE', `/users/${user.id}/passkeys`)).status).toBe(204);
+  });
+
+  it('answers 404 for an unknown user', async () => {
+    const res = await api('DELETE', '/users/00000000-0000-4000-8000-000000000000/passkeys');
+    expect(res.status).toBe(404);
+  });
+
+  it('needs the same admin token as disableUserTotp', async () => {
+    const user = await makeUser('passkey.auth@example.org');
+    const totp = await api('DELETE', `/users/${user.id}/totp`, { token: null });
+    const passkeys = await api('DELETE', `/users/${user.id}/passkeys`, { token: null });
+    expect(totp.status).toBe(401);
+    expect(passkeys.status).toBe(totp.status);
+  });
+
+  it('audits the removal with the number of passkeys removed', async () => {
+    const user = await makeUser('passkey.audit@example.org');
+    await addPasskey(user.id);
+    await addPasskey(user.id);
+    expect((await api('DELETE', `/users/${user.id}/passkeys`)).status).toBe(204);
+    const { rows } = await t.pool.query(
+      "SELECT details FROM audit_events WHERE action = 'admin.removeUserPasskeys' AND target_id = $1",
+      [user.id],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].details).toMatchObject({ removed: 2 });
+  });
+});
+
 describe('last admin', () => {
   it('refuses to demote, disable or delete the only active admin', async () => {
     const demote = await api('PATCH', `/users/${t.adminId}`, { body: { is_admin: false } });
