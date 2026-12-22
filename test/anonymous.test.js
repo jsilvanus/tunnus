@@ -138,7 +138,11 @@ function createInMemoryPool() {
         return { rows: [], rowCount: 1 };
       }
 
-      if (s.startsWith('DELETE FROM login_challenges') || s.startsWith('UPDATE email_codes')) {
+      if (
+        s.startsWith('DELETE FROM login_challenges') ||
+        s.startsWith('DELETE FROM passkey_challenges') ||
+        s.startsWith('UPDATE email_codes')
+      ) {
         return { rows: [], rowCount: 0 };
       }
 
