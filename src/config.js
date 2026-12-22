@@ -366,6 +366,8 @@ export function loadConfig(env = process.env, io = {}) {
       mailPerDay: int(env, 'MAIL_DAILY_CAP', 500),
       anonymousPerIpPerMinute: int(env, 'RATE_LIMIT_ANON_PER_IP_PER_MINUTE', 30),
       anonymousIpRetentionSeconds: int(env, 'RATE_LIMIT_ANON_IP_RETENTION_SECONDS', 60),
+      // Choices of an agent to continue as, per IP and minute (docs/agent-accounts-plan.md, phase 5).
+      continueAsPerIpPerMinute: int(env, 'RATE_LIMIT_CONTINUE_AS_PER_IP_PER_MINUTE', 20),
     },
     controller: {
       name: env.CONTROLLER_NAME ?? '',

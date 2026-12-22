@@ -18,6 +18,12 @@ const messages = {
     agent_login_unusable_body:
       'The owner has paused or removed this agent, or the owner account is not active. Ask the owner to resume the agent, then get a new code.',
     agents_approve_link: "Approve an agent's sign-in",
+    continue_as_agents_title: 'Continue as an agent',
+    continue_as_agents_help: "The application then uses the agent's account, not yours.",
+    continue_as_consent_title: "Allow use of the agent's account",
+    continue_as_consent_body:
+      'The application may use the account of the agent {agent}, not your own account.',
+    continue_as_refused: 'This agent cannot be used here. Check the agent on your account page.',
     agents_approve_title: "Approve an agent's sign-in",
     agents_approve_help: 'Type the code the agent shows.',
     agents_approve_code: 'Code',
@@ -340,6 +346,11 @@ const messages = {
     agent_login_unusable_body:
       'Omistaja on keskeyttänyt tai poistanut tämän agentin, tai omistajan tili ei ole aktiivinen. Pyydä omistajaa ottamaan agentti takaisin käyttöön ja luo sitten uusi koodi.',
     agents_approve_link: 'Hyväksy agentin kirjautuminen',
+    continue_as_agents_title: 'Jatka agenttina',
+    continue_as_agents_help: 'Sovellus käyttää silloin agentin tiliä, ei sinun tiliäsi.',
+    continue_as_consent_title: 'Salli agentin tilin käyttö',
+    continue_as_consent_body: 'Sovellus saa käyttää agentin {agent} tiliä, ei sinun omaa tiliäsi.',
+    continue_as_refused: 'Tätä agenttia ei voi käyttää tässä. Tarkista agentin tila tilisivultasi.',
     agents_approve_title: 'Hyväksy agentin kirjautuminen',
     agents_approve_help: 'Kirjoita agentin näyttämä koodi.',
     agents_approve_code: 'Koodi',
@@ -664,6 +675,12 @@ const messages = {
     agent_login_unusable_body:
       'Ägaren har pausat eller tagit bort den här agenten, eller så är ägarens konto inte aktivt. Be ägaren återaktivera agenten och skapa sedan en ny kod.',
     agents_approve_link: 'Godkänn agentens inloggning',
+    continue_as_agents_title: 'Fortsätt som agent',
+    continue_as_agents_help: 'Appen använder då agentens konto, inte ditt eget.',
+    continue_as_consent_title: 'Tillåt att agentens konto används',
+    continue_as_consent_body: 'Appen får använda kontot för agenten {agent}, inte ditt eget konto.',
+    continue_as_refused:
+      'Den här agenten kan inte användas här. Kontrollera agentens status på din kontosida.',
     agents_approve_title: 'Godkänn agentens inloggning',
     agents_approve_help: 'Skriv in koden som agenten visar.',
     agents_approve_code: 'Kod',

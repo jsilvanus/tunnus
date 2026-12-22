@@ -39,9 +39,9 @@ export function isReservedAgentEmail(email) {
 }
 
 /**
- * The address an agent may show and sign in with never: only the confirmed address of an agent
- * counts. Returns the address, or null for a person, for an agent with no confirmed address, and
- * for the placeholder (docs/agent-accounts-plan.md, "Optional email address").
+ * The agent's own confirmed address, for display and claims. It is never a sign-in address.
+ * Returns the address, or null for a person, for an agent with no confirmed address, and for the
+ * placeholder (docs/agent-accounts-plan.md, "Optional email address").
  * @param {{ account_type?: string, email?: unknown } | null | undefined} user
  * @returns {string | null}
  */

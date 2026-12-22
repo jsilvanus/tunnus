@@ -220,9 +220,33 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
 }
 
 /**
- * "Continue as" page shown when a Tunnus session already exists.
+ * The owner's agents to continue as (docs/agent-accounts-plan.md, phase 5): one button per agent.
+ * The name is escaped and wraps. The buttons are plain forms with a hidden agent id, no script.
  * @param {Ctx} ctx
- * @param {{ continueAction: string, otherAction: string, logoutAction?: string, anonymousAction?: string, agentAction?: string, name: string, email: string }} p
+ * @param {string} action
+ * @param {Array<{ id: string, name: string }>} agents
+ */
+function continueAsBox(ctx, action, agents) {
+  const { locale } = ctx;
+  const forms = agents
+    .map(
+      (a) =>
+        `<form method="post" action="${esc(action)}" style="margin:.4rem 0"><input type="hidden" name="agent" value="${esc(a.id)}"><button class="alt" style="white-space:normal;overflow-wrap:anywhere;text-align:left;width:100%">${esc(a.name)}</button></form>`,
+    )
+    .join('\n');
+  return `\n<div style="margin-top:1.2rem;border-top:1px solid #ccc;padding-top:1rem">
+<h3 style="margin:0 0 .3rem">${esc(t(locale, 'continue_as_agents_title'))}</h3>
+<p style="margin:.2rem 0 .6rem;color:#64748b;font-size:.9rem">${esc(t(locale, 'continue_as_agents_help'))}</p>
+${forms}
+</div>`;
+}
+
+/**
+ * "Continue as" page shown when a Tunnus session already exists. When the owner may continue as
+ * one of their agents (`asAgents`), that box is shown and the "Sign in as an agent" code button is
+ * not, so the two choices do not compete.
+ * @param {Ctx} ctx
+ * @param {{ continueAction: string, otherAction: string, logoutAction?: string, anonymousAction?: string, agentAction?: string, asAgentAction?: string, asAgents?: Array<{ id: string, name: string }>, name: string, email: string }} p
  */
 export function continuePage(ctx, p) {
   const { locale } = ctx;
@@ -233,14 +257,36 @@ export function continuePage(ctx, p) {
   const logoutForm = p.logoutAction
     ? `\n<form method="post" action="${esc(p.logoutAction)}"><button class="secondary">${esc(t(locale, 'logout_title'))}</button></form>`
     : '';
+  const withAgents = Boolean(p.asAgents?.length && p.asAgentAction);
+  const agentBox = withAgents ? continueAsBox(ctx, p.asAgentAction ?? '', p.asAgents ?? []) : '';
   return layout(
     ctx,
     t(locale, 'signin'),
     `<p>${esc(p.email)}</p>
 <div class="actions">
 <form method="post" action="${esc(p.continueAction)}"><button>${esc(t(locale, 'continue_as', { name: displayName }))}</button></form>
-<form method="post" action="${esc(p.otherAction)}"><button class="alt">${esc(t(locale, 'other_account'))}</button></form>${anonForm}${agentSignInForm(ctx, p.agentAction)}${logoutForm}
-</div>`,
+<form method="post" action="${esc(p.otherAction)}"><button class="alt">${esc(t(locale, 'other_account'))}</button></form>${anonForm}${withAgents ? '' : agentSignInForm(ctx, p.agentAction)}${logoutForm}
+</div>${agentBox}`,
+  );
+}
+
+/**
+ * The consent step for an agent continuation at a client that is not first party. It says that the
+ * access goes to the agent by name, not to the owner's own account. Allow posts the same route with
+ * confirm=1; Deny uses the interaction's abort route.
+ * @param {Ctx} ctx
+ * @param {{ confirmAction: string, cancelAction: string, agentId: string, agentName: string, clientName: string, scopes: string[] }} p
+ */
+export function continueAsConsentPage(ctx, p) {
+  const { locale } = ctx;
+  return layout(
+    ctx,
+    t(locale, 'continue_as_consent_title'),
+    `<h2>${esc(t(locale, 'continue_as_consent_title'))}</h2>
+<p>${esc(t(locale, 'consent', { client: p.clientName, scopes: p.scopes.join(', ') }))}</p>
+<p>${esc(t(locale, 'continue_as_consent_body', { agent: p.agentName }))}</p>
+<form method="post" action="${esc(p.confirmAction)}"><input type="hidden" name="agent" value="${esc(p.agentId)}"><input type="hidden" name="confirm" value="1"><button>${esc(t(locale, 'allow'))}</button></form>
+<form method="post" action="${esc(p.cancelAction)}"><button class="secondary">${esc(t(locale, 'deny'))}</button></form>`,
   );
 }
 

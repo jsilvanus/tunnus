@@ -256,6 +256,11 @@ last hour, across all its sign-in pages. The checks and inserts run under
 advisory locks, so concurrent requests cannot exceed a limit. See
 [`security.md`](security.md) for the threat model.
 
+Two limits are per IP per minute, not per hour: `RATE_LIMIT_ANON_PER_IP_PER_MINUTE`
+(default 30) for anonymous sign-ins, and `RATE_LIMIT_CONTINUE_AS_PER_IP_PER_MINUTE`
+(default 20) for choices of an agent to continue as in the owner's browser. Both
+forget an IP after `RATE_LIMIT_ANON_IP_RETENTION_SECONDS` (default 60).
+
 ## Agent accounts
 
 A person can create accounts for their software agents. An agent signs in as itself, with
