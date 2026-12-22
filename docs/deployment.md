@@ -226,10 +226,11 @@ tunnus-admin clients put example-service --metadata-file example-service.json
 4. `PATCH` `jwks` to only the new public key. A removed key stops working within about a second.
    Tokens issued with it last at most 10 minutes.
 
-**If a private key leaks**, do step 4 first (publish only the new key), then create and switch to
-a new pair. Once the old key is removed, assertions signed with it are refused. Tokens already
-issued last at most 10 minutes. To stop new tokens at once, disable the client
-(`PATCH` with `"disabled": true`); deleting it also revokes its grants and tokens.
+**If a private key leaks**, create a new pair, then `PATCH` `jwks` to only the new public key
+straight away. The leaked key stops working within about a second. Then switch the app to the new
+private key; until that switch the app cannot get new tokens. If no new pair is ready, disable the
+client first (`PATCH` with `"disabled": true`) and enable it again once the new key is in place.
+Tokens already issued last at most 10 minutes. Deleting the client also revokes its grants and tokens.
 
 **Limits.** Self-registration in the discovery catalogue (`PUT /api/v1/discovery/services/...`)
 authenticates with the client secret, so a key-only client cannot register there yet. The private
