@@ -101,12 +101,18 @@ export function loadAgentsConfig(env = process.env) {
   }
   const defaultDays = int(env, 'AGENT_DEFAULT_DAYS', 90);
   if (defaultDays < 1) throw new Error('AGENT_DEFAULT_DAYS must be at least 1');
+  // Domains an agent's own address may use (docs/agent-accounts-plan.md, "Optional email address").
+  // Lowercased, without a leading @; matched exactly. Empty means any domain.
+  const emailDomains = [
+    ...new Set(parseList(env.AGENT_EMAIL_DOMAINS).map((d) => d.toLowerCase().replace(/^@+/, ''))),
+  ];
   return {
     enabled: env.AGENTS_ENABLED === 'true',
     ownerGroups: parseList(env.AGENT_OWNER_GROUPS),
     maxPerOwner: int(env, 'AGENT_MAX_PER_OWNER', 10),
     defaultDays,
     resourceUrls: [...new Set(resourceUrls)],
+    emailDomains,
   };
 }
 

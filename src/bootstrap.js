@@ -53,9 +53,13 @@ export function validateBootstrapInput(input) {
  */
 export async function bootstrapAdmin(pool, input) {
   const { email, name, label, expiresDays, defaultGroups } = validateBootstrapInput(input);
-  const { rows } = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+  const { rows } = await pool.query('SELECT id, account_type FROM users WHERE email = $1', [email]);
   let userId;
   let created;
+  // An agent's address is never an administrator's sign-in address (docs/agent-accounts-plan.md).
+  if (rows[0]?.account_type === 'agent') {
+    throw new BootstrapInputError('--email is the address of an agent account');
+  }
   if (rows[0]) {
     userId = /** @type {string} */ (rows[0].id);
     created = false;

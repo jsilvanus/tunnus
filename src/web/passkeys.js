@@ -232,7 +232,8 @@ export function registerPasskeyRoutes(router, deps) {
     if (!result.ok) return void (await failed(result.reason));
     // Like the emailed code, this lets an inactive account reach its own page; it does not refuse.
     const user = await loadUser(pool, result.userId);
-    if (!user) return void (await failed('unknown'));
+    // Only a person gets a sign-in code here; an agent is refused as an unknown passkey.
+    if (!user || user.account_type !== 'person') return void (await failed('unknown'));
 
     const { rows } = await pool.query('SELECT last_email_verified_at FROM users WHERE id = $1', [
       user.id,

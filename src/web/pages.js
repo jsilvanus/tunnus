@@ -673,6 +673,60 @@ function agentVerifyBlock(ctx, p) {
 }
 
 /**
+ * The agent's own email address: what is set, a request, the code field while one is pending, and
+ * removal. Every form carries the owner's CSRF token; request, confirm and remove need a fresh
+ * email of the owner (`verify`), so they show the verify block instead.
+ * @param {Ctx} ctx
+ * @param {{ basePath: string, csrf: string, agent: { id: string }, email?: { address: string | null, pending: string | null }, freshEmail: boolean }} p
+ * @param {boolean} verify
+ */
+function agentEmailBox(ctx, p, verify) {
+  const { locale } = ctx;
+  const base = `${esc(p.basePath)}/account/agents/${esc(p.agent.id)}`;
+  const csrf = `<input type="hidden" name="csrf" value="${esc(p.csrf)}">`;
+  const address = p.email?.address ?? null;
+  const pending = p.email?.pending ?? null;
+  // "No address" is hidden while a request is pending: the pending block says what is going on.
+  let current = '';
+  if (address) current = `<strong style="overflow-wrap:anywhere">${esc(address)}</strong>`;
+  else if (!pending)
+    current = `<span class="agent-muted">${esc(t(locale, 'agents_email_none'))}</span>`;
+  const cancel = `<form method="post" action="${base}/email/cancel" style="display:inline">${csrf}
+<button class="alt">${esc(t(locale, 'agents_email_cancel'))}</button></form>`;
+
+  let body;
+  if (pending) {
+    const confirm = verify
+      ? agentVerifyBlock(ctx, p)
+      : `<form method="post" action="${base}/email/confirm">${csrf}
+<label>${esc(t(locale, 'agents_email_code'))}<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+<button>${esc(t(locale, 'agents_email_confirm'))}</button></form>`;
+    body = `<p>${esc(t(locale, 'agents_email_pending'))}</p>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'agents_email_pending_for', { email: pending }))}</p>
+${confirm}
+<p>${cancel}</p>`;
+  } else {
+    const request = verify
+      ? agentVerifyBlock(ctx, p)
+      : `<form method="post" action="${base}/email">${csrf}
+<label>${esc(t(locale, address ? 'agents_email_field_new' : 'agents_email_field'))}<input type="email" name="email" maxlength="254" autocomplete="off" required></label>
+<button>${esc(t(locale, 'agents_email_request'))}</button></form>`;
+    const remove =
+      address && !verify
+        ? `<form method="post" action="${base}/email/remove" style="margin-top:.8rem">${csrf}
+<button class="agent-danger">${esc(t(locale, 'agents_email_remove'))}</button></form>`
+        : '';
+    body = `${request}${remove}`;
+  }
+  return `<div class="agent-box">
+<h3>${esc(t(locale, 'agents_email_title'))}</h3>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'agents_email_help'))}</p>
+${current ? `<p>${current}</p>` : ''}
+${body}
+</div>`;
+}
+
+/**
  * Checkboxes for the groups an agent may get. Values are group ids; names are shown.
  * @param {Ctx} ctx
  * @param {Array<{ id: number, name: string }>} assignable
@@ -693,7 +747,7 @@ function agentGroupCheckboxes(ctx, assignable, ticked) {
  * @param {{
  *   basePath: string,
  *   csrf: string,
- *   agents: Array<{ id: string, name: string, state: string, disables_at: string | null, groups: string[] }>,
+ *   agents: Array<{ id: string, name: string, address?: string | null, state: string, disables_at: string | null, groups: string[] }>,
  *   assignable: Array<{ id: number, name: string }>,
  *   mayCreate: boolean,
  *   limitReached: boolean,
@@ -712,7 +766,7 @@ export function agentsListPage(ctx, p) {
 <tbody>${p.agents
         .map(
           (a) => `<tr>
-<td><strong>${esc(a.name)}</strong></td>
+<td><strong>${esc(a.name)}</strong>${a.address ? `<br><span class="agent-muted">${esc(a.address)}</span>` : ''}</td>
 <td>${agentStateBadge(ctx, a.state)}</td>
 <td>${esc(agentDate(ctx, a.disables_at))}</td>
 <td>${a.groups.length ? a.groups.map((g) => esc(g)).join(', ') : '<span class="agent-muted">—</span>'}</td>
@@ -740,6 +794,8 @@ ${agentGroupCheckboxes(ctx, p.assignable, [])}
 <form method="post" action="${base}/account/agents">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
 <label>${esc(t(locale, 'agents_name'))}<input name="name" maxlength="100" required></label>
+<label>${esc(t(locale, 'agents_email_field_optional'))}<input type="email" name="email" maxlength="254" autocomplete="off"></label>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'agents_email_help'))}</p>
 ${groupsBlock}
 <button>${esc(t(locale, 'agents_create'))}</button>
 </form>`;
@@ -771,6 +827,7 @@ ${createBox}
  *   basePath: string,
  *   csrf: string,
  *   agent: { id: string, name: string, state: string, admin_locked: boolean, disables_at: string | null, groups: string[], picks: string[] },
+ *   email?: { address: string | null, pending: string | null },
  *   assignable: Array<{ id: number, name: string }>,
  *   freshEmail: boolean,
  *   defaultDays: number,
@@ -810,6 +867,8 @@ ${notInEffectNote}
 <button>${esc(t(locale, 'agents_save_groups'))}</button>
 </form>`;
   }
+
+  const emailBox = agentEmailBox(ctx, p, verify);
 
   let expiryBox = '';
   if (!locked) {
@@ -863,6 +922,7 @@ ${p.notice ? agentNotice(p.notice) : ''}${p.error ? agentError(p.error) : ''}
 <h3>${esc(t(locale, 'agents_groups_title'))}</h3>
 ${groupsBox}
 </div>
+${emailBox}
 ${expiryBox}
 ${deleteBox}`,
   );

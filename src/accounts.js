@@ -1,6 +1,6 @@
 import { displayNameFromEmail } from './displayName.js';
 import { enqueueUserDeleted } from './subjects/events.js';
-import { isGroupAllowedForAgents, isReservedAgentEmail } from './agentRules.js';
+import { agentAddressOf, isGroupAllowedForAgents, isReservedAgentEmail } from './agentRules.js';
 import { clientAcceptsAgents, requestedResources } from './oidc/agentAccess.js';
 
 /**
@@ -169,6 +169,35 @@ export async function findUserByEmail(pool, email) {
 }
 
 /**
+ * True when an agent holds this address (its confirmed one). Sign-in, sign-up and resend treat
+ * such an address as unavailable: findUserByEmail ignores agents, so without this check the
+ * sign-up branch would send a code and then fail on the unique constraint.
+ * @param {Queryable} db
+ * @param {string} email
+ */
+export async function isAgentAddress(db, email) {
+  const { rows } = await db.query(
+    `SELECT 1 FROM users WHERE email = $1 AND account_type = 'agent' LIMIT 1`,
+    [email.trim().toLowerCase()],
+  );
+  return rows.length > 0;
+}
+
+/**
+ * True when any account, person or agent, holds this address. Used before an agent's address is
+ * requested, so that a taken address gets the same answer as a free one. The unique constraint on
+ * users.email still decides at the moment of the change.
+ * @param {Queryable} db
+ * @param {string} email
+ */
+export async function isAddressTaken(db, email) {
+  const { rows } = await db.query('SELECT 1 FROM users WHERE email = $1 LIMIT 1', [
+    email.trim().toLowerCase(),
+  ]);
+  return rows.length > 0;
+}
+
+/**
  * Create a user, prefilling the display name from the email, and add them to the default groups.
  * Pass a client to run it inside the caller's transaction. The agent placeholder domain is refused.
  * @param {Queryable} db
@@ -260,8 +289,9 @@ export function isAnonymousAccountId(id) {
 }
 
 /**
- * The claims of an agent. No email, phone or picture: an application that links accounts by
- * email must not take an agent for its owner. `name` and the owner's name appear only with the
+ * The claims of an agent. No phone or picture, and no email unless the agent has confirmed its own
+ * address (agentAddressOf) and the scope asks for it: an application that links accounts by email
+ * must not take an agent for its owner. `name` and the owner's name appear only with the
  * profile scope. `groups` is added by the caller like for people.
  * @param {Record<string, any>} user a loadUser result for an agent
  * @param {unknown} scope
@@ -269,11 +299,14 @@ export function isAnonymousAccountId(id) {
 function agentClaims(user, scope) {
   const scopes = new Set(String(scope ?? '').split(' '));
   const profile = scopes.has('profile');
+  // Only the agent's own confirmed address, and only with the email scope. Never the owner's.
+  const address = scopes.has('email') ? agentAddressOf(user) : null;
   return {
     sub: user.id,
     account_type: 'agent',
     agent_owner: profile ? { sub: user.owner.id, name: user.owner.name } : { sub: user.owner.id },
     name: profile ? `${user.display_name} (agent)` : undefined,
+    ...(address ? { email: address, email_verified: true } : {}),
     groups: user.groups,
   };
 }

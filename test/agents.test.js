@@ -72,6 +72,7 @@ describe('loadAgentsConfig', () => {
       maxPerOwner: 10,
       defaultDays: 90,
       resourceUrls: [],
+      emailDomains: [],
     });
   });
 
@@ -82,6 +83,7 @@ describe('loadAgentsConfig', () => {
       AGENT_MAX_PER_OWNER: '3',
       AGENT_DEFAULT_DAYS: '30',
       AGENT_RESOURCE_URLS: 'https://api.example.org/a/, https://api.example.org/b',
+      AGENT_EMAIL_DOMAINS: ' Example.org, @mail.example.net ',
     });
     expect(cfg).toEqual({
       enabled: true,
@@ -89,6 +91,7 @@ describe('loadAgentsConfig', () => {
       maxPerOwner: 3,
       defaultDays: 30,
       resourceUrls: ['https://api.example.org/a', 'https://api.example.org/b'],
+      emailDomains: ['example.org', 'mail.example.net'],
     });
   });
 

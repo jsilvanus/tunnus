@@ -4,6 +4,14 @@ import { isAccountUsable, loadUser } from '../accounts.js';
 import { audit } from '../audit.js';
 import { consume, getVerified, issueCode, verifyCode } from '../codes.js';
 import { isValidEmail } from '../emailAddress.js';
+import {
+  checkAgentEmailShape,
+  confirmAgentEmail,
+  cancelAgentEmailRequest,
+  readAgentEmail,
+  removeAgentEmail,
+  requestAgentEmail,
+} from '../agentEmail.js';
 import { pickLocale, t } from '../i18n.js';
 import { refusedAsCrossSite } from './security.js';
 import {
@@ -677,12 +685,17 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
   /** Notice keys a redirect may carry. They are translated on the page, never echoed raw. */
   const AGENT_NOTICE_KEYS = new Set([
     'agents_notice_created',
+    'agents_notice_created_email',
     'agents_notice_renamed',
     'agents_notice_groups',
     'agents_notice_renewed',
     'agents_notice_paused',
     'agents_notice_resumed',
     'agents_notice_deleted',
+    'agents_email_requested_notice',
+    'agents_notice_email_confirmed',
+    'agents_notice_email_removed',
+    'agents_notice_email_cancelled',
   ]);
   /** Error keys a redirect may carry. */
   const AGENT_ERROR_KEYS = new Set([
@@ -697,6 +710,10 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     'agents_err_generic',
     'agents_verify_first',
     'agents_cannot_create',
+    'agents_email_invalid',
+    'agents_email_domain',
+    'agents_email_limited',
+    'agents_email_wrong',
   ]);
 
   /** @param {any} req @param {'notice' | 'error'} name */
@@ -723,6 +740,9 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       admin_locked: 'agents_err_admin_locked',
       expired: 'agents_err_expired',
       confirm: 'agents_err_confirm',
+      invalid_email: 'agents_email_invalid',
+      email_domain: 'agents_email_domain',
+      email_wrong: 'agents_email_wrong',
     };
     return byCode[err.code] ?? 'agents_err_generic';
   };
@@ -770,6 +790,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     return agents.map((a) => ({
       id: a.id,
       name: a.name,
+      address: a.address,
       state: a.state,
       disables_at: a.disables_at,
       groups: a.groups,
@@ -839,6 +860,38 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
   /** @param {any} req */
   const agentPath = (req) =>
     `${config.basePath}/account/agents/${encodeURIComponent(agentIdOf(req))}`;
+
+  /**
+   * Asks for a confirmation code for an agent's address and says what to show next. The mail is
+   * sent in the background and never awaited, so the answer does not depend on whether one went
+   * out. A taken address gets the same answer as a free one (src/agentEmail.js). The address is
+   * never written to the audit log.
+   * @param {any} req
+   * @param {any} acct
+   * @param {string} agentId
+   * @param {unknown} rawEmail
+   * @returns {Promise<{ notice?: string, error?: string }>}
+   */
+  async function requestEmailFor(req, acct, agentId, rawEmail) {
+    const ctx = ctxOf(req);
+    const result = await requestAgentEmail({ pool, config }, acct.user.id, agentId, rawEmail, {
+      ip: req.ip ?? null,
+    });
+    await auditAgent(req, acct, 'user.agent_email_requested', agentId);
+    if (result.outcome === 'limited') return { error: 'agents_email_limited' };
+    if (result.send) {
+      const { email, code, agentName } = result.send;
+      sendInBackground(pool, {
+        ip: req.ip ?? null,
+        kind: 'agent_email_code',
+        send: () => {
+          if (!mailer.sendAgentEmailCode) throw new Error('mailer cannot send agent codes');
+          return mailer.sendAgentEmailCode(email, code, agentName, ctx.locale);
+        },
+      });
+    }
+    return { notice: 'agents_email_requested_notice' };
+  }
 
   /**
    * Records one agent action. The owner is the actor.
@@ -1005,6 +1058,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           basePath: config.basePath,
           csrf: acct.csrf,
           agent,
+          email: await readAgentEmail(pool, owner, agentIdOf(req)),
           assignable: await listAssignableGroups(pool, owner),
           freshEmail: acct.freshEmail,
           defaultDays: config.agents.defaultDays,
@@ -1037,9 +1091,17 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       return null;
     }
     const groups = groupNamesFromIds(await listAssignableGroups(pool, owner), req.body.groups);
+    // An optional address is checked before anything is created, so a bad one changes nothing.
+    const rawEmail = String(req.body.email ?? '').trim();
+    if (rawEmail) checkAgentEmailShape(config, rawEmail);
     const made = await createAgent({ pool, config }, owner, req.body.name, { groups });
     await auditAgent(req, acct, 'user.agent_created', made.id, { groups: made.groups });
-    return `${config.basePath}/account/agents/${made.id}?notice=agents_notice_created`;
+    const home = `${config.basePath}/account/agents/${made.id}`;
+    if (!rawEmail) return `${home}?notice=agents_notice_created`;
+    const asked = await requestEmailFor(req, acct, made.id, rawEmail);
+    if (asked.error) return `${home}?notice=agents_notice_created&error=${asked.error}`;
+    // Created and asked in one step: the notice says both, and the request's own notice is not shown.
+    return `${home}?notice=agents_notice_created_email`;
   });
 
   agentPost('/account/agents/:id/rename', { errorTo: agentPath }, async (req, res, acct) => {
@@ -1090,6 +1152,57 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     await auditAgent(req, acct, 'user.agent_resumed', agentId);
     return `${agentPath(req)}?notice=agents_notice_resumed`;
   });
+
+  // The agent's own address (docs/agent-accounts-plan.md, "Optional email address"). The address
+  // becomes the agent's only once the owner types the code that was mailed to it.
+  agentPost(
+    '/account/agents/:id/email',
+    { fresh: true, errorTo: agentPath },
+    async (req, res, acct) => {
+      const outcome = await requestEmailFor(req, acct, agentIdOf(req), req.body.email);
+      return outcome.error
+        ? `${agentPath(req)}?error=${outcome.error}`
+        : `${agentPath(req)}?notice=${outcome.notice}`;
+    },
+  );
+
+  agentPost(
+    '/account/agents/:id/email/confirm',
+    { fresh: true, errorTo: agentPath },
+    async (req, res, acct) => {
+      const agentId = agentIdOf(req);
+      const result = await confirmAgentEmail(
+        { pool, config, getProvider },
+        acct.user.id,
+        agentId,
+        req.body.code,
+      );
+      // Every failure is the same answer, so the page reveals nothing about the address.
+      if (result.outcome !== 'ok') throw new AgentError(400, 'email_wrong', 'The code is wrong');
+      await auditAgent(req, acct, 'user.agent_email_confirmed', agentId);
+      return `${agentPath(req)}?notice=agents_notice_email_confirmed`;
+    },
+  );
+
+  agentPost('/account/agents/:id/email/cancel', { errorTo: agentPath }, async (req, res, acct) => {
+    await cancelAgentEmailRequest(pool, acct.user.id, agentIdOf(req));
+    return `${agentPath(req)}?notice=agents_notice_email_cancelled`;
+  });
+
+  agentPost(
+    '/account/agents/:id/email/remove',
+    { fresh: true, errorTo: agentPath },
+    async (req, res, acct) => {
+      const agentId = agentIdOf(req);
+      const { removed } = await removeAgentEmail(
+        { pool, config, getProvider },
+        acct.user.id,
+        agentId,
+      );
+      if (removed) await auditAgent(req, acct, 'user.agent_email_removed', agentId);
+      return `${agentPath(req)}?notice=agents_notice_email_removed`;
+    },
+  );
 
   agentPost(
     '/account/agents/:id/delete',

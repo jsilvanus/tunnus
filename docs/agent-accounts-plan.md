@@ -9,7 +9,7 @@ A person can create accounts for their software agents. An agent signs in as its
 ## Rules
 
 1. An agent is a row in `users` with its own id (`sub`) and exactly one owner, who is a person. Agents cannot own agents.
-2. An agent has no mailbox, sign-in code, TOTP, phone or admin token, and `is_admin` is always false.
+2. An agent has no sign-in code, TOTP, phone or admin token, and `is_admin` is always false. It may have an email address (see "Optional email address"), but never signs in with it.
 3. The owner picks its groups one by one. None are picked by default, and default groups are not added.
 4. Effective groups = picked groups that the owner still has and that agents may hold. This is worked out every time claims are issued.
 5. An agent works only while its owner's account is active. Deleting the owner deletes the agents.
@@ -32,7 +32,7 @@ A person can create accounts for their software agents. An agent signs in as its
 
 `agent_logins`: approval requests. Interaction uid, HMAC of the code, client id, created and expiry times, `approved_agent_id`, `approved_by`, `consumed_at`.
 
-`users.email` is `NOT NULL UNIQUE`, and the admin API orders and pages by it. Agents therefore store the internal placeholder `agent-<id>@agents.invalid`. It is never sent in a claim, never mailed, and never accepted at sign-in.
+`users.email` is `NOT NULL UNIQUE`, and the admin API orders and pages by it. Agents therefore store the internal placeholder `agent-<id>@agents.invalid`. The placeholder is never sent in a claim, never mailed, and never accepted at sign-in. A confirmed address replaces it.
 
 ## Groups: no expansion through group rules
 
@@ -40,18 +40,32 @@ Group rules can make one group imply others. The owner's list on the page is the
 
 ## Claims
 
-| Claim                                     | Value for an agent                                              | When                                               |
-| ----------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------- |
-| `sub`                                     | the agent's own id                                              | always                                             |
-| `account_type`                            | `"agent"` (absent for people)                                   | always, in ID token, userinfo and JWT access token |
-| `agent_owner`                             | `{ "sub": "<owner id>" }`, plus `name` with the `profile` scope | always                                             |
-| `name`                                    | `<agent name> (agent)`                                          | `profile` scope                                    |
-| `groups`                                  | effective groups as above                                       | as for people                                      |
-| `email`, `email_verified`, `phone_number` | absent                                                          |                                                    |
+| Claim                     | Value for an agent                                              | When                                               |
+| ------------------------- | --------------------------------------------------------------- | -------------------------------------------------- |
+| `sub`                     | the agent's own id                                              | always                                             |
+| `account_type`            | `"agent"` (absent for people)                                   | always, in ID token, userinfo and JWT access token |
+| `agent_owner`             | `{ "sub": "<owner id>" }`, plus `name` with the `profile` scope | always                                             |
+| `name`                    | `<agent name> (agent)`                                          | `profile` scope                                    |
+| `groups`                  | effective groups as above                                       | as for people                                      |
+| `email`, `email_verified` | absent, or the agent's own confirmed address and `true`         | `email` scope                                      |
+| `phone_number`            | absent                                                          |                                                    |
 
 - The suffix in `name` is deliberate: an application that knows nothing about agents still shows that the user is one.
 - Never put the owner's email in an agent's token. Applications that link accounts by email would sign the agent in as the owner.
 - `act` (RFC 8693) is not used. It describes someone acting inside another person's identity; here the agent is the subject.
+
+## Optional email address
+
+Some applications refuse a sign-in without an email. The owner can therefore give an agent its own address, for example a plus-address of a mailbox they can read.
+
+- The address is stored in `users.email` in place of the placeholder. The existing unique constraint then guarantees that no person and no other agent has the same address, also when two requests race. Addresses are compared after trimming and lowercasing, as everywhere else.
+- It must be confirmed first. The owner asks for it on the agent's page, a code goes to the address, and the owner types the code on the same page. Until then the agent keeps its old address, or none. Changing it works the same way. Removing it takes effect at once.
+- A pending address is kept in `agent_email_requests` (migration 021): one per agent, an HMAC of the code, 10 minutes, a limited number of attempts. The normal limits on sent codes apply, per address and per sender, so the form cannot be used to flood a mailbox.
+- The page does not tell whether an address is already in use, because that would reveal who has an account. The answer is always the same: the notice "Confirm the address below.", and the pending block "If the address can be used, a code was sent to it. Type the code here.". No code is sent for a taken address. A code that is confirmed after the address was taken gives the same general error as a wrong code.
+- An agent can never sign in with it. Sign-in, sign-up, resending and TOTP treat the address as unavailable: no code is sent and no account is created, and the page looks the same as for any other address that may not sign in.
+- Administrators cannot set or change an agent's address, because that would skip the confirmation.
+- `AGENT_EMAIL_DOMAINS` (default empty, any domain) limits which domains a new address may use. It matches the domain exactly.
+- Deleting the agent removes the address, and it becomes free.
 
 ## Which clients accept agents
 
@@ -103,13 +117,14 @@ What "worked out again" does not cover: an application with its own session keep
 
 ## Settings
 
-| Variable              | Default | Meaning                                         |
-| --------------------- | ------- | ----------------------------------------------- |
-| `AGENTS_ENABLED`      | `false` | Turns the feature on                            |
-| `AGENT_OWNER_GROUPS`  | empty   | Who may create agents; empty = every person     |
-| `AGENT_MAX_PER_OWNER` | `10`    |                                                 |
-| `AGENT_DEFAULT_DAYS`  | `90`    | Expiry for a new or renewed agent               |
-| `AGENT_RESOURCE_URLS` | empty   | Resources agents may reach through CIMD clients |
+| Variable              | Default | Meaning                                          |
+| --------------------- | ------- | ------------------------------------------------ |
+| `AGENTS_ENABLED`      | `false` | Turns the feature on                             |
+| `AGENT_OWNER_GROUPS`  | empty   | Who may create agents; empty = every person      |
+| `AGENT_MAX_PER_OWNER` | `10`    |                                                  |
+| `AGENT_DEFAULT_DAYS`  | `90`    | Expiry for a new or renewed agent                |
+| `AGENT_RESOURCE_URLS` | empty   | Resources agents may reach through CIMD clients  |
+| `AGENT_EMAIL_DOMAINS` | empty   | Domains allowed for agent addresses; empty = any |
 
 ## Build phases
 
@@ -143,6 +158,12 @@ Tests: a person cannot see or change another person's agents; a forged group id 
 - `agent_logins`, the code page, the approval page, cleanup of expired rows, and a limit on wrong codes per owner.
 
 Tests: full flow with two cookie jars; wrong, expired and reused codes; approval used from another browser; approval of someone else's agent.
+
+### Phase 4b: optional email address
+
+- Everything under "Optional email address", with migration 021.
+
+Tests: the claim appears only after confirming; a taken address (person or agent, other letter case) is refused without saying so; sign-in, sign-up, resend and TOTP with an agent's address send nothing and create nothing; a race between two confirmations of one address; the old address stays until the new one is confirmed; the domain limit; deleting the agent frees the address.
 
 ### Phase 5: connect as an agent from the owner's browser
 
