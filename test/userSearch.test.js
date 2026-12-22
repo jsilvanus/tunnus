@@ -26,6 +26,7 @@ describe('user directory and autofill account search', () => {
               disables_at: null,
               disabled_at: null,
               totp_enabled_at: null,
+              passkey_count: 0,
               groups: ['staff'],
             },
           ],
@@ -57,6 +58,7 @@ describe('user directory and autofill account search', () => {
       disables_at: null,
       disabled_at: null,
       totp_enabled: false,
+      passkey_count: 0,
       groups: ['staff'],
     });
   });

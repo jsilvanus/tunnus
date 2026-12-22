@@ -96,6 +96,40 @@ for an hour. Sign-up floods can use up the daily cap, but login codes keep
 working up to 1.5 times the cap. There is no challenge (CAPTCHA) step; add one
 at the reverse proxy if the lockout is abused.
 
+## Passkeys
+
+The design and build phases are in [`passkeys-plan.md`](passkeys-plan.md).
+
+- A passkey is a complete sign-in. Tunnus always requires user verification
+  (fingerprint, face or PIN), so no TOTP code is asked after a passkey, also for
+  people who have TOTP on.
+- A passkey sign-in asks for one emailed code when the address was last confirmed
+  more than `PASSKEY_EMAIL_REVERIFY_DAYS` days ago (default 90), so a closed
+  mailbox still ends access. `0` turns that check off.
+- The page's origin is compared exactly with `PASSKEY_ORIGINS`. The RP ID only
+  says which domain a passkey belongs to. Answers made inside a frame are refused.
+- An origin has no path. Any application on the same host under another path
+  shares Tunnus's origin. Script there can act in the signed-in person's Tunnus
+  pages and could ask for a passkey, so such an application must be as trusted
+  as Tunnus. A host name of its own for Tunnus is the real fix. Never add an
+  application's origin to `PASSKEY_ORIGINS`.
+- With a parent-domain RP ID, a hostile subdomain cannot sign in. It could,
+  however, ask the browser to overwrite a person's passkey if it learns that
+  person's random passkey user id. The result is a passkey that stops working,
+  not access to the account.
+- Adding, naming and removing a passkey needs an emailed code, or a passkey used
+  in the same browser in the last 10 minutes. When the person adds or removes a
+  passkey, a notice goes to the account's email. An admin's removal (see below)
+  does not send one.
+- Removing a passkey does not sign out devices. For a lost device, an admin
+  removes the passkeys with `removeUserPasskeys` (CLI `users remove-passkeys`)
+  and ends the sessions with `revokeUserSessions` (CLI `users revoke-sessions`).
+- Agent accounts never have passkeys. The code refuses them, and a database
+  trigger enforces it.
+- A disabled person cannot sign in to any application, with a passkey or with an
+  emailed code. As with an emailed code, they can still open their own account
+  page.
+
 ## Other points
 
 - Responses for known and unknown addresses are the same. Mail sending runs in

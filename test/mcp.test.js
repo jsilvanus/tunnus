@@ -83,6 +83,7 @@ describe('tool list', () => {
       'revokeAdminToken',
       'enableUserTotp',
       'disableUserTotp',
+      'removeUserPasskeys',
     ]) {
       expect(
         tools.some((t) => t.name === name),

@@ -33,9 +33,9 @@ describe('createPool', () => {
     expect(() => make(undefined, { DB_POOL_MAX: 'many' })).toThrow('DB_POOL_MAX');
   });
 
-  it('keeps the optional schema as search_path', () => {
-    expect(make('tunnus_test').options.options).toBe('-c search_path=tunnus_test');
-    expect(make().options.options).toBeUndefined();
+  it('keeps the optional schema as search_path, with JIT off in both cases', () => {
+    expect(make('tunnus_test').options.options).toBe('-c jit=off -c search_path=tunnus_test');
+    expect(make().options.options).toBe('-c jit=off');
   });
 
   it('attaches an error handler that logs and does not throw', () => {
