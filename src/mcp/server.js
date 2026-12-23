@@ -17,6 +17,7 @@ import {
   stageAction,
 } from '../client/mcpState.js';
 import { clientOperations } from '../client/operations.js';
+import { checkEntries } from './checks.js';
 import {
   mapIdentitySchema,
   mapOperationInput,
@@ -636,12 +637,28 @@ export function createMcpServer({
         stagedBy: actor ?? null,
       };
 
+      // Checked before it is staged: against the API, and against the entries already listed.
+      const verdict = (
+        await checkEntries([...state.commitList, { id: 'new-entry', ...actionPayload }], {
+          spec,
+          callApi,
+        })
+      ).at(-1);
+      if (!verdict?.ok) {
+        return errorResult(
+          `The change was not staged: ${(verdict?.reasons ?? []).join('; ')}. ` +
+            `Review the commit list at ${resolvedAccountUrl}.`,
+        );
+      }
+
       let stagedId;
       if (stateStore?.stageAction) {
         const res = await stateStore.stageAction({ userId, action: actionPayload, actor });
         if (!res.ok) {
           return errorResult(
-            `The commit list is currently locked against new entries. Direct the user to ${resolvedAccountUrl} to unlock the list.`,
+            res.reason === 'busy'
+              ? 'A run of the commit list is in progress. Try again in a moment.'
+              : `The commit list is currently locked against new entries. Direct the user to ${resolvedAccountUrl} to unlock the list.`,
           );
         }
         stagedId = res.staged.id;

@@ -235,7 +235,8 @@ describe('MCP restricted identity modes', () => {
       mode: 'pseudo_ref',
       state,
       callApi: async (op, args) => {
-        executed.push({ op, args });
+        // Reads for the checks are not execution.
+        if (op.method !== 'get') executed.push({ op, args });
         return { status: 200, body: USER };
       },
     });
