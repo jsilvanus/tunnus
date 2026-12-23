@@ -45,7 +45,7 @@ describe('create and read', () => {
       name: 'staff',
       description: 'Staff',
       is_default: false,
-      agents_allowed: null,
+      agents_allowed: false,
       invitable: false,
       member_count: 0,
     });

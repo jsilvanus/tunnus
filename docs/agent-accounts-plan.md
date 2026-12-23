@@ -28,7 +28,7 @@ A person can create accounts for their software agents. An agent signs in as its
 
 `agent_groups (agent_id, group_id, granted_at)`, primary key on the pair, both cascading. Picks are kept out of `user_groups`, so the staff directory and group member lists do not start listing agents.
 
-`groups.agents_allowed boolean NULL`. True or false is an admin's explicit choice. NULL means the name rule decides: a group is refused when one of its name parts (split on `/ . _ @ -`) is `admin`, `admins`, `superuser` or `owner`. The group named exactly `admin` is refused even when the column says true, because the account pages treat it as Tunnus admin.
+`groups.agents_allowed boolean NULL`. True or false is an admin's explicit choice. A group created through the admin API (`POST /groups`) or the web stores `false` when the creator gives no flag, so agents are not allowed until someone says so; the same holds for a group created by a commit-list entry. An explicit `null` stores NULL, and the name rule decides: a group is refused when one of its name parts (split on `/ . _ @ -`) is `admin`, `admins`, `superuser` or `owner`. Existing groups were not changed by this default (no migration). The group named exactly `admin` is refused even when the column says true, because the account pages treat it as Tunnus admin.
 
 `agent_logins`: approval requests. Interaction uid, HMAC of the code, client id, created and expiry times, `approved_agent_id`, `approved_by`, `consumed_at`.
 

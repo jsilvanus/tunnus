@@ -312,7 +312,12 @@ describe('agents_allowed on groups', () => {
     expect(no.status).toBe(201);
     expect(no.body.agents_allowed).toBe(false);
 
-    const byRule = await api('POST', '/groups', { name: 'create-by-rule' });
+    // No flag: the new group refuses agents. Only an explicit null leaves it to the name rule.
+    const noFlag = await api('POST', '/groups', { name: 'create-no-flag' });
+    expect(noFlag.status).toBe(201);
+    expect(noFlag.body.agents_allowed).toBe(false);
+
+    const byRule = await api('POST', '/groups', { name: 'create-by-rule', agents_allowed: null });
     expect(byRule.body.agents_allowed).toBeNull();
 
     const admin = await api('POST', '/groups', { name: 'admin', agents_allowed: true });

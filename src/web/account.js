@@ -1366,7 +1366,7 @@ export function createAccountRouter({
     }
 
     const { rows: gRows } = await pool.query(
-      `INSERT INTO groups (name) VALUES ($1)
+      `INSERT INTO groups (name, agents_allowed) VALUES ($1, false)
        ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
        RETURNING id`,
       [groupName],

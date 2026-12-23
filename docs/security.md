@@ -178,8 +178,10 @@ own rights, never the owner's.
 ### Group rules
 
 - An agent holds only groups that agents may hold. A group is open to agents when
-  `agents_allowed` is `true`. When it is `null` (the default), the name rule decides: a name
-  part (split on `/ . _ @ -`) that is `admin`, `admins`, `superuser` or `owner` closes the group.
+  `agents_allowed` is `true`. A group created through the admin API or the web is `false` (agents
+  not allowed) unless its creator sets the flag; an existing group keeps what it has. When the flag
+  is `null`, the name rule decides: a name part (split on `/ . _ @ -`) that is `admin`, `admins`,
+  `superuser` or `owner` closes the group.
   The group `admin` is never open to agents, whatever the flag says.
 - Picks are not expanded through group rules. An agent gets exactly the groups picked, and only
   while the owner still holds them.

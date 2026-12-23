@@ -128,8 +128,9 @@ export const handlers = {
   async createGroup(ctx) {
     const { name, description, members } = ctx.body;
     const invitable = ctx.body.invitable === true;
-    // Same rule as updateGroup: `null` (the default) leaves agents to the name rule.
-    const agentsAllowed = ctx.body.agents_allowed ?? null;
+    // Agents are refused unless the creator says so: no flag stores false. An explicit `null` leaves
+    // agents to the name rule (as in updateGroup); `true` and `false` are stored as given.
+    const agentsAllowed = ctx.body.agents_allowed === undefined ? false : ctx.body.agents_allowed;
     if (invitable && hasPrivilegedPart(name)) throw notInvitableConflict(name);
     if (name === 'admin' && agentsAllowed === true) {
       throw new AdminError(400, 'invalid_request', 'The admin group never accepts agents', [

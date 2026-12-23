@@ -423,7 +423,10 @@ paths:
       x-tunnus-cli: groups create
       tags: [groups]
       summary: Create a group
-      description: An invitable group needs a name without a privileged part (`409 group_not_invitable`).
+      description: |
+        A new group refuses agents unless `agents_allowed` says otherwise: without the flag it is stored
+        as `false` ("agents not allowed"). `null` leaves agents to the name rule. Existing groups are not
+        changed. An invitable group needs a name without a privileged part (`409 group_not_invitable`).
       requestBody:
         required: true
         content:
@@ -1342,8 +1345,7 @@ components:
         invitable: { type: boolean, default: false }
         agents_allowed:
           type: [boolean, 'null']
-          default: null
-          description: Whether agent accounts may hold the group. `null` (the default) leaves it to the name rule. The group `admin` never accepts agents (`400`).
+          description: Whether agent accounts may hold the group. Without the flag the group refuses agents (`false`). `true` or `false` is the choice made; `null` leaves it to the name rule. The group `admin` never accepts agents (`400`). Existing groups are not changed.
         members:
           type: array
           description: Initial members (user UUIDs or email addresses) to add to the group. An agent is refused with `409 agent_account`.

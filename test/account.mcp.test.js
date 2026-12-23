@@ -489,7 +489,7 @@ describe('createAccountRouter MCP endpoints', () => {
           mailer: /** @type {any} */ ({}),
         }),
       );
-      return { app, groupsState };
+      return { app, groupsState, pool };
     }
 
     it('renders admin user search and datalist for admin on /account', async () => {
@@ -516,8 +516,16 @@ describe('createAccountRouter MCP endpoints', () => {
     });
 
     it('adds a group via POST /account/admin/groups/add and removes via /account/admin/groups/remove', async () => {
-      const { app } = createAdminApp(['papit']);
+      const { app, pool } = createAdminApp(['papit']);
       const csrf = makeCsrf();
+      // A group the grant creates is stored refusing agents (the default for a new group).
+      /** @type {string[]} */
+      const groupInserts = [];
+      const queryBefore = pool.query;
+      pool.query = async (/** @type {string} */ sql, params) => {
+        if (sql.includes('INSERT INTO groups')) groupInserts.push(sql);
+        return queryBefore(sql, params);
+      };
 
       const addRes = await request(app, '/account/admin/groups/add', {
         method: 'POST',
@@ -530,6 +538,10 @@ describe('createAccountRouter MCP endpoints', () => {
       expect(addRes.status).toBe(302);
       expect(addRes.headers.get('location')).toContain(
         'admin_notice=Added%20to%20group%20kanttorit',
+      );
+      expect(groupInserts).toHaveLength(1);
+      expect(groupInserts[0]).toContain(
+        'INSERT INTO groups (name, agents_allowed) VALUES ($1, false)',
       );
 
       const removeRes = await request(app, '/account/admin/groups/remove', {

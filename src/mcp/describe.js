@@ -358,14 +358,18 @@ export const SENTENCE_BUILDERS = {
     const name = str(c.body.name);
     c.seen.add('name');
     c.seen.add('agents_allowed');
-    const agents = agentsWording(
-      c,
-      c.body.agents_allowed === true || c.body.agents_allowed === false
-        ? c.body.agents_allowed
-        : null,
-      name,
-      c.body.agents_allowed !== undefined,
-    );
+    // No flag: the group is stored refusing agents (the default). An explicit null is the name rule.
+    const agents =
+      c.body.agents_allowed === undefined
+        ? c.tr('mcp_bool_agents_not_allowed')
+        : agentsWording(
+            c,
+            c.body.agents_allowed === true || c.body.agents_allowed === false
+              ? c.body.agents_allowed
+              : null,
+            name,
+            true,
+          );
     return c.tr('mcp_sentence_createGroup', {
       group: c.group(name),
       tail: tailOf([agents, ...phrasesOf(c, restOf(c, ['name', 'agents_allowed']))], COMMA),
@@ -711,8 +715,19 @@ export async function sentencesFor(items, options = {}) {
 }
 
 /**
+ * The flag a createGroup entry stores: its own value, or false when it gives none (the default).
+ * @param {any} body
+ * @returns {boolean | null}
+ */
+export function storedFlagOfCreate(body) {
+  return body?.agents_allowed === undefined ? false : body.agents_allowed;
+}
+
+/**
  * The agents flag each group rename's group has now, by entry index: only for an updateGroup that
  * renames without giving agents_allowed. A group that cannot be read has no entry (nothing is said).
+ * A group that an earlier entry of the same list creates is not live yet: its flag is the one that
+ * entry stores (false when it gives none), and a rename or a later entry carries it on.
  * @param {any[]} items
  * @param {{ callApi?: any, getGroupOp?: any }} options
  * @returns {Promise<Map<number, boolean | null>>}
@@ -720,12 +735,36 @@ export async function sentencesFor(items, options = {}) {
 async function storedAgentsFor(items, options) {
   /** @type {Map<number, boolean | null>} */
   const out = new Map();
-  if (!options.callApi || !options.getGroupOp) return out;
+  /** Groups created by an earlier entry (by name), with the flag that entry stores. */
+  /** @type {Map<string, boolean | null>} */
+  const made = new Map();
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const body = item.body ?? {};
-    if (item.operationId !== 'updateGroup' || body.name === undefined) continue;
-    if (body.agents_allowed !== undefined) continue;
+    const ref = String(item.params?.groupId ?? '');
+    if (item.operationId === 'createGroup' && typeof body.name === 'string') {
+      made.set(body.name, storedFlagOfCreate(body));
+      continue;
+    }
+    if (item.operationId === 'deleteGroup') {
+      made.delete(ref);
+      continue;
+    }
+    if (item.operationId !== 'updateGroup') continue;
+    const explicit = body.agents_allowed !== undefined;
+    const wasMade = made.has(ref);
+    const earlier = made.get(ref);
+    if (wasMade) {
+      const stored = explicit ? body.agents_allowed : earlier;
+      made.delete(ref);
+      made.set(body.name !== undefined ? String(body.name) : ref, stored ?? null);
+    }
+    if (body.name === undefined || explicit) continue;
+    if (wasMade) {
+      if (earlier === true || earlier === false || earlier === null) out.set(i, earlier);
+      continue;
+    }
+    if (!options.callApi || !options.getGroupOp) continue;
     try {
       const res = await options.callApi(options.getGroupOp, {
         params: { groupId: item.params?.groupId },

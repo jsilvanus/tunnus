@@ -100,13 +100,25 @@ describe('describeEntry', () => {
     expect(text).toBe('Update Anna Berg <anna@example.org>: change email to anna.new@example.org');
   });
 
-  it('says what the name rule gives when createGroup has no agents_allowed', () => {
+  it('says agents not allowed when createGroup has no agents_allowed (the default)', () => {
     expect(describeEntry({ operationId: 'createGroup', body: { name: 'staff' } })).toBe(
-      'Create group staff, agents allowed (name rule)',
+      'Create group staff, agents not allowed',
     );
-    expect(describeEntry({ operationId: 'createGroup', body: { name: 'admin/x' } })).toBe(
-      'Create group admin/x, agents not allowed (name rule)',
-    );
+    expect(
+      describeEntry({ operationId: 'createGroup', body: { name: 'staff', invitable: true } }),
+    ).toBe('Create group staff, agents not allowed, invitable');
+  });
+
+  it('says what the name rule gives only when createGroup gives agents_allowed null', () => {
+    expect(
+      describeEntry({ operationId: 'createGroup', body: { name: 'staff', agents_allowed: null } }),
+    ).toBe('Create group staff, agents allowed (name rule)');
+    expect(
+      describeEntry({
+        operationId: 'createGroup',
+        body: { name: 'admin/x', agents_allowed: null },
+      }),
+    ).toBe('Create group admin/x, agents not allowed (name rule)');
     expect(
       describeEntry({
         operationId: 'createGroup',
@@ -116,6 +128,25 @@ describe('describeEntry', () => {
     expect(
       describeEntry({ operationId: 'createGroup', body: { name: 'staff', agents_allowed: true } }),
     ).toBe('Create group staff, agents allowed');
+  });
+
+  it('predicts the flag of a group an earlier entry of the same list creates (no flag: refused)', async () => {
+    const callApi = async () => {
+      throw new Error('not live yet');
+    };
+    const texts = await sentencesFor(
+      [
+        { operationId: 'createGroup', body: { name: 'camp' } },
+        { operationId: 'updateGroup', params: { groupId: 'camp' }, body: { name: 'camp-2' } },
+        { operationId: 'createGroup', body: { name: 'open', agents_allowed: true } },
+        { operationId: 'updateGroup', params: { groupId: 'open' }, body: { name: 'open-2' } },
+      ],
+      { mode: 'open', callApi, getGroupOp: { operationId: 'getGroup' } },
+    );
+    expect(texts[1]).toBe(
+      'Update group camp: rename to camp-2, agents not allowed (stored setting)',
+    );
+    expect(texts[3]).toBe('Update group open: rename to open-2, agents allowed (stored setting)');
   });
 
   it('says when updateGroup hands the agents flag to the name rule', () => {
