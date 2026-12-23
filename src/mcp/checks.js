@@ -7,17 +7,24 @@ import { clientOperations } from '../client/operations.js';
  * Checks run before an entry is staged, and again before a web run (docs/cli-mcp.md, "Checks").
  *
  * An entry is checked against the live API (GET operations only) plus the effects of the entries
- * before it in the same list: a group created by entry 2 exists for entry 3, a group deleted by
- * entry 2 does not. An entry whose check fails has no effect on the entries after it.
+ * before it in the same list. Users and groups are tracked as records, not by their names: a group
+ * renamed by an earlier entry is still the same group for later entries (by its id, or by the record
+ * an earlier create made), and a group deleted and created again is a new group with no memberships.
+ * Where the answer depends on something the API decides at run time (a reference this module cannot
+ * resolve, a default group of a new user, a list cut short by the page limit), the check allows the
+ * entry: the API has the last word when the run happens.
  *
  * Reasons never contain a user id, an address or a name of a person. Group names, client and service
- * ids, key ids and entry numbers may appear.
+ * ids, key ids and entry numbers may appear. With `neutral` (the restricted identity modes), a
+ * reason never tells whether an address already has an account.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const REFERENCE = /^(pseudo|ref):/;
 const MAX_PAGES = 20;
+/** Staged entries per user: a list this long is refused, not silently cut. */
+export const MAX_STAGED = 200;
 
 /**
  * @typedef {{ operationId: string, command?: string, params?: any, body?: any, id: string }} Entry
@@ -27,6 +34,24 @@ const MAX_PAGES = 20;
  *   dependsOn: number[],
  * }} EntryCheck
  * @typedef {(op: any, args: { params: Record<string, unknown> }) => Promise<{ status: number, body: any }>} CallApi
+ * @typedef {{
+ *   uid: number,
+ *   id: string | null,
+ *   email: string | null,
+ *   emailBy: number | null,
+ *   agent: boolean,
+ *   created: boolean,
+ *   exists: boolean | 'unknown',
+ *   by: number | null,
+ * }} UserRec
+ * @typedef {{
+ *   uid: number,
+ *   id: number | null,
+ *   name: string,
+ *   liveName: string | null,
+ *   exists: boolean,
+ *   by: number | null,
+ * }} GroupRec
  */
 
 export class CheckUnavailable extends Error {
@@ -53,21 +78,29 @@ function compiled(spec) {
   return found;
 }
 
+/** @template T @param {T[]} list @param {(item: T) => boolean} test @returns {T | undefined} */
+function lastWhere(list, test) {
+  for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return list[i];
+  return undefined;
+}
+
 /**
  * Check a list of entries in order. `items` may be the whole list or a selection of it.
  * @param {Entry[]} items
  * @param {{
  *   spec: any,
  *   callApi: CallApi,
+ *   neutral?: boolean,
  * }} options
  * @returns {Promise<EntryCheck[]>}
  */
-export async function checkEntries(items, { spec, callApi }) {
+export async function checkEntries(items, { spec, callApi, neutral = false }) {
   const { validators, opsById } = compiled(spec);
   /** @type {Map<string, Promise<any>>} */
   const reads = new Map();
   /**
-   * A GET through the API, memoised for this run. A 404 is `null`; any other failure is unavailable.
+   * A GET through the API, memoised for this run. A 404 or 400 is `null`; any other failure is
+   * unavailable.
    * @param {string} operationId
    * @param {Record<string, unknown>} params
    * @returns {Promise<any>}
@@ -93,10 +126,9 @@ export async function checkEntries(items, { spec, callApi }) {
     return pending;
   };
 
-  /** Every item of a paged list GET. */
   /**
+   * Every item of a paged list GET. `complete` is false when the page limit cut the list short.
    * @param {string} operationId
-   * @param {Record<string, unknown>} [params]
    */
   const listAll = async (operationId, params = {}) => {
     /** @type {any[]} */
@@ -107,110 +139,190 @@ export async function checkEntries(items, { spec, callApi }) {
       const body = await read(operationId, cursor ? { ...params, cursor } : params);
       out.push(...(body?.items ?? []));
       cursor = body?.next_cursor;
-      if (!cursor) break;
+      if (!cursor) return { items: out, complete: true };
     }
-    return out;
+    return { items: out, complete: false };
   };
 
-  // The overlay: what the entries checked so far have done. `by` is the index of the entry.
-  /** @type {Map<string, { exists: boolean, by: number | null }>} */
-  const groups = new Map();
-  /** @type {Map<string, { exists: boolean, by: number | null }>} */
-  const users = new Map();
+  /** @type {UserRec[]} */
+  const userRecs = [];
+  /** @type {Map<string, UserRec>} */
+  const unknownUsers = new Map();
+  /** @type {GroupRec[]} */
+  const groupRecs = [];
+  let uidSeq = 0;
+  /** @type {Map<string, Promise<Set<string>>>} */
+  const liveGroupNames = new Map();
   /** @type {Map<string, { present: boolean, by: number | null }>} */
   const memberships = new Map();
   /** @type {Map<string, { exists: boolean, by: number | null }>} */
   const clients = new Map();
   /** @type {Map<string, { exists: boolean, by: number | null }>} */
   const services = new Map();
-  /** @type {Map<string, Promise<Set<string>>>} */
-  const groupsOfUser = new Map();
   /** @type {{ rotatedBy: number | null, ruleCreatedBy: number | null, deletedRules: Set<number> }} */
   const effects = { rotatedBy: null, ruleCreatedBy: null, deletedRules: new Set() };
 
+  /** @param {Omit<UserRec, 'uid'>} fields */
+  const pushUser = (fields) => {
+    const rec = { uid: ++uidSeq, ...fields };
+    userRecs.push(rec);
+    return rec;
+  };
+  /** @param {Omit<GroupRec, 'uid'>} fields */
+  const pushGroup = (fields) => {
+    const rec = { uid: ++uidSeq, ...fields };
+    groupRecs.push(rec);
+    return rec;
+  };
+
+  /** A user record from a live account. @param {any} body */
+  const liveUser = (body) => {
+    const id = String(body.id).toLowerCase();
+    const found = lastWhere(userRecs, (u) => u.id === id);
+    if (found) return found;
+    return pushUser({
+      id,
+      email: typeof body.email === 'string' ? body.email.toLowerCase() : null,
+      emailBy: null,
+      agent: body.account_type === 'agent',
+      created: false,
+      exists: true,
+      by: null,
+    });
+  };
+
   /**
-   * The key a user has in the overlay: the uuid when the account exists, else the address.
-   * @param {string} ref
-   * @returns {Promise<{ key: string, id: string | null, agent: boolean, missing: boolean }>}
+   * The user a reference names, after the entries checked so far. `by` is the entry the answer
+   * depends on, if any. `rec` is null when the user does not exist (and cannot be made to).
+   * @param {unknown} ref
+   * @returns {Promise<{ rec: UserRec | null, exists: boolean | 'unknown', by: number | null }>}
    */
-  const userOf = async (ref) => {
-    if (UUID.test(ref)) {
-      const body = await read('getUser', { userId: ref });
-      return {
-        key: `id:${ref.toLowerCase()}`,
-        id: body ? ref : null,
-        agent: body?.account_type === 'agent',
-        missing: !body,
-      };
+  const userFor = async (ref) => {
+    const text = String(ref ?? '');
+    if (UUID.test(text)) {
+      const id = text.toLowerCase();
+      const known = lastWhere(userRecs, (u) => u.id === id);
+      if (known) return { rec: known, exists: known.exists, by: known.by };
+      const body = await read('getUser', { userId: text });
+      if (!body) return { rec: null, exists: false, by: null };
+      const rec = liveUser(body);
+      return { rec, exists: rec.exists, by: rec.by };
     }
-    if (EMAIL.test(ref) && !REFERENCE.test(ref)) {
-      const body = await read('getUser', { userId: ref.toLowerCase() });
-      if (body) {
-        return {
-          key: `id:${String(body.id).toLowerCase()}`,
-          id: body.id,
-          agent: body.account_type === 'agent',
-          missing: false,
-        };
+    if (EMAIL.test(text) && !REFERENCE.test(text)) {
+      const mail = text.toLowerCase();
+      const candidate = lastWhere(userRecs, (u) => u.email === mail);
+      if (candidate) {
+        return candidate.exists
+          ? { rec: candidate, exists: true, by: candidate.emailBy ?? candidate.by }
+          : { rec: candidate, exists: false, by: candidate.by };
       }
-      return { key: `mail:${ref.toLowerCase()}`, id: null, agent: false, missing: true };
+      const body = await read('getUser', { userId: mail });
+      if (!body) return { rec: null, exists: false, by: null };
+      const rec = liveUser(body);
+      // The live account has changed its address in the overlay: this address no longer names it.
+      if (rec.email !== mail && rec.exists) return { rec: null, exists: false, by: null };
+      return { rec, exists: rec.exists, by: rec.exists ? (rec.emailBy ?? rec.by) : rec.by };
     }
-    return { key: `ref:${ref}`, id: null, agent: false, missing: true };
+    // A pseudo:/ref: reference this module may not resolve (no identity object locally): unknown.
+    const body = REFERENCE.test(text) ? await read('getUser', { userId: text }) : null;
+    if (body) {
+      const rec = liveUser(body);
+      return { rec, exists: rec.exists, by: rec.by };
+    }
+    let unknown = unknownUsers.get(text);
+    if (!unknown) {
+      unknown = pushUser({
+        id: null,
+        email: null,
+        emailBy: null,
+        agent: false,
+        created: false,
+        exists: 'unknown',
+        by: null,
+      });
+      unknownUsers.set(text, unknown);
+    }
+    return { rec: unknown, exists: 'unknown', by: null };
   };
 
   /**
-   * Whether a user exists, after the overlay. An overlay entry (created or deleted by an earlier
-   * entry) wins over the live API.
-   * @param {{ key: string, missing: boolean }} user
-   * @returns {{ exists: boolean, by: number | null }}
-   */
-  const userState = (user) => {
-    const overlay = users.get(user.key);
-    if (overlay) return overlay;
-    return { exists: !user.missing, by: null };
-  };
-
-  /**
-   * The group names a user holds live (cached per user).
-   * @param {{ key: string, id: string | null }} user
+   * The groups a live user holds, by name (cached per user).
+   * @param {string} userId
    * @returns {Promise<Set<string>>}
    */
-  const liveGroupsOf = (user) => {
-    if (!user.id) return Promise.resolve(new Set());
-    let pending = groupsOfUser.get(user.id);
+  const liveGroupsOf = (userId) => {
+    let pending = liveGroupNames.get(userId);
     if (!pending) {
       pending = (async () => {
-        const body = await read('listUserGroups', { userId: user.id });
+        const body = await read('listUserGroups', { userId });
         return new Set((body?.items ?? []).map((/** @type {any} */ m) => m.group_name));
       })();
-      groupsOfUser.set(user.id, pending);
+      liveGroupNames.set(userId, pending);
     }
     return pending;
   };
 
   /**
-   * A group reference (a name or a numeric id) resolved to its name, and its state after the overlay.
+   * A group reference, resolved to its record. A name is looked up by name; a numeric reference is
+   * an id, and the name lookup is tried too (a group may be named with digits).
    * @param {unknown} ref
-   * @returns {Promise<{ name: string, exists: boolean, by: number | null }>}
+   * @returns {Promise<{ rec: GroupRec | null, name: string, exists: boolean, by: number | null }>}
    */
-  const groupOf = async (ref) => {
+  const groupFor = async (ref) => {
     const text = String(ref ?? '');
-    let name = text;
-    /** @type {boolean} */
-    let live = false;
-    if (/^\d+$/.test(text)) {
-      const body = await read('getGroup', { groupId: Number(text) });
+    if (!/^\d+$/.test(text)) return groupByName(text);
+    const id = Number(text);
+    const byId = await groupById(id);
+    if (byId.exists) return byId;
+    const byName = await groupByName(text);
+    if (byName.exists) return byName;
+    return byId.rec ? byId : byName;
+  };
+
+  /** @param {number} id */
+  const groupById = async (id) => {
+    let rec = lastWhere(groupRecs, (g) => g.id === id);
+    if (!rec) {
+      const body = await read('getGroup', { groupId: id });
       if (body) {
-        name = body.name;
-        live = true;
+        rec = pushGroup({
+          id,
+          name: String(body.name),
+          liveName: String(body.name),
+          exists: true,
+          by: null,
+        });
       }
-    } else {
-      const body = await read('getGroup', { groupId: text });
-      live = Boolean(body);
     }
-    const overlay = groups.get(name);
-    if (overlay) return { name, exists: overlay.exists, by: overlay.by };
-    return { name, exists: live, by: null };
+    if (!rec) return { rec: null, name: `#${id}`, exists: false, by: null };
+    return { rec, name: rec.name, exists: rec.exists, by: rec.by };
+  };
+
+  /**
+   * A group by its name, after the overlay. A live group whose name the overlay changed is not the
+   * group that name names any more.
+   * @param {string} name
+   */
+  const groupByName = async (name) => {
+    const last = lastWhere(groupRecs, (g) => g.name === name);
+    if (last) {
+      return { rec: last, name, exists: last.exists, by: last.by };
+    }
+    const body = await read('getGroup', { groupId: name });
+    if (!body) return { rec: null, name, exists: false, by: null };
+    const id = Number(body.id);
+    let rec = lastWhere(groupRecs, (g) => g.id === id);
+    if (!rec) {
+      rec = pushGroup({
+        id,
+        name: String(body.name),
+        liveName: String(body.name),
+        exists: true,
+        by: null,
+      });
+    }
+    if (rec.name !== name) return { rec, name, exists: false, by: rec.by };
+    return { rec, name, exists: rec.exists, by: rec.by };
   };
 
   /** @type {EntryCheck[]} */
@@ -237,6 +349,12 @@ export async function checkEntries(items, { spec, callApi }) {
     const op = opsById.get(item.operationId);
     const params = item.params ?? {};
     const body = item.body;
+    const dependOn = (/** @type {number | null | undefined} */ by) => {
+      if (by !== null && by !== undefined) deps.add(by);
+    };
+    const absentUser = neutral
+      ? 'This address cannot be used for a new user'
+      : 'A user with this address already exists';
 
     try {
       if (!op) {
@@ -270,70 +388,100 @@ export async function checkEntries(items, { spec, callApi }) {
       }
       if (reasons.length > 0) return { ok: false, reasons, dependsOn: [] };
 
-      const dependOn = (/** @type {number | null} */ by) => {
-        if (by !== null && by !== undefined) deps.add(by);
-      };
-
       switch (item.operationId) {
         case 'createUser': {
-          const email = typeof body?.email === 'string' ? body.email : null;
+          const email = typeof body?.email === 'string' ? body.email.toLowerCase() : null;
+          const isAgent = body?.account_type === 'agent';
+          /** @type {Omit<UserRec, 'uid'> | null} */
+          let fresh = null;
+          /** @type {UserRec | null} */
+          let newRec = null;
           if (email && !REFERENCE.test(email)) {
-            const user = await userOf(email);
-            if (userState(user).exists) reasons.push('A user with this address already exists');
-            const key = user.key;
-            apply.push(() => users.set(key, { exists: true, by: index }));
+            const user = await userFor(email);
+            if (user.exists === true) reasons.push(absentUser);
+            dependOn(user.by);
+            fresh = {
+              id: null,
+              email,
+              emailBy: null,
+              agent: isAgent,
+              created: true,
+              exists: true,
+              by: index,
+            };
+            apply.push(() => {
+              newRec = pushUser(/** @type {Omit<UserRec, 'uid'>} */ (fresh));
+            });
           }
           for (const g of body?.groups ?? []) {
-            const group = await groupOf(g);
+            const group = await groupFor(g);
             if (!group.exists) reasons.push(`Group ${group.name} does not exist`);
-            else dependOn(group.by);
-            if (email) {
-              const mKey = `mail:${email.toLowerCase()}\u0000${group.name}`;
-              apply.push(() => memberships.set(mKey, { present: true, by: index }));
+            dependOn(group.by);
+            if (group.rec) {
+              const grec = group.rec;
+              apply.push(() => {
+                if (newRec)
+                  memberships.set(`${newRec.uid}|${grec.uid}`, { present: true, by: index });
+              });
             }
           }
           break;
         }
         case 'updateUser':
         case 'revokeUserSessions': {
-          const user = await userOf(String(params.userId));
-          const state = userState(user);
-          if (!state.exists) reasons.push('The user does not exist');
-          dependOn(state.by);
+          const user = await userFor(params.userId);
+          if (user.exists === false) reasons.push('The user does not exist');
+          dependOn(user.by);
+          if (item.operationId === 'updateUser' && typeof body?.email === 'string' && user.rec) {
+            const mail = body.email.toLowerCase();
+            const other = await userFor(mail);
+            if (other.exists === true && other.rec && other.rec.uid !== user.rec.uid) {
+              reasons.push(absentUser);
+            }
+            const rec = user.rec;
+            apply.push(() => {
+              rec.email = mail;
+              rec.emailBy = index;
+            });
+          }
           break;
         }
         case 'deleteUser': {
-          const user = await userOf(String(params.userId));
-          const state = userState(user);
-          if (!state.exists) reasons.push('The user does not exist');
-          dependOn(state.by);
-          apply.push(() => users.set(user.key, { exists: false, by: index }));
+          const user = await userFor(params.userId);
+          if (user.exists === false) reasons.push('The user does not exist');
+          dependOn(user.by);
+          if (user.rec) {
+            const rec = user.rec;
+            apply.push(() => {
+              rec.exists = false;
+              rec.by = index;
+            });
+          }
           break;
         }
         case 'grantMembership':
         case 'revokeMembership': {
-          const user = await userOf(String(params.userId));
-          const state = userState(user);
-          const group = await groupOf(params.groupId);
-          if (!state.exists) reasons.push('The user does not exist');
+          const user = await userFor(params.userId);
+          const group = await groupFor(params.groupId);
+          if (user.exists === false) reasons.push('The user does not exist');
           if (!group.exists) reasons.push(`Group ${group.name} does not exist`);
-          dependOn(state.by);
+          dependOn(user.by);
           dependOn(group.by);
-          if (reasons.length > 0) break;
-          if (item.operationId === 'grantMembership' && user.agent) {
+          if (reasons.length > 0 || !user.rec || !group.rec) break;
+          if (item.operationId === 'grantMembership' && user.rec.agent) {
             reasons.push('An agent account cannot be given a group membership');
             break;
           }
-          const mKey = `${user.key}\u0000${group.name}`;
-          const overlay = memberships.get(mKey);
-          const present = overlay ? overlay.present : (await liveGroupsOf(user)).has(group.name);
+          const key = `${user.rec.uid}|${group.rec.uid}`;
+          const overlay = memberships.get(key);
           if (overlay) dependOn(overlay.by);
+          const present = overlay ? overlay.present : await presentLive(user.rec, group.rec);
           if (item.operationId === 'grantMembership') {
-            if (present) reasons.push('The user is already a member of this group');
-            apply.push(() => memberships.set(mKey, { present: true, by: index }));
+            if (present === true) reasons.push('The user is already a member of this group');
+            apply.push(() => memberships.set(key, { present: true, by: index }));
           } else {
-            if (!present) reasons.push('The user is not a member of this group');
-            apply.push(() => memberships.set(mKey, { present: false, by: index }));
+            if (present === false) reasons.push('The user is not a member of this group');
+            apply.push(() => memberships.set(key, { present: false, by: index }));
           }
           break;
         }
@@ -345,29 +493,36 @@ export async function checkEntries(items, { spec, callApi }) {
           if (body?.invitable === true && hasPrivilegedPart(name)) {
             reasons.push('A group with a privileged name cannot be invitable');
           }
-          const group = await groupOf(name);
-          if (group.exists) reasons.push(`Group ${name} already exists`);
-          apply.push(() => groups.set(name, { exists: true, by: index }));
+          const existing = await groupByName(name);
+          if (existing.exists) reasons.push(`Group ${name} already exists`);
+          dependOn(existing.by);
+          /** @type {GroupRec} */
+          const fresh = { uid: 0, id: null, name, liveName: null, exists: true, by: index };
+          /** @type {UserRec[]} */
+          const memberRecs = [];
           for (const member of body?.members ?? []) {
-            const user = await userOf(String(member));
-            const state = userState(user);
-            if (!state.exists) reasons.push('A member does not exist');
-            dependOn(state.by);
-            apply.push(() =>
-              memberships.set(`${user.key}\u0000${name}`, { present: true, by: index }),
-            );
+            const user = await userFor(member);
+            if (user.exists === false) reasons.push('A member does not exist');
+            dependOn(user.by);
+            if (user.rec) memberRecs.push(user.rec);
           }
+          apply.push(() => {
+            const rec = pushGroup(fresh);
+            for (const urec of memberRecs) {
+              memberships.set(`${urec.uid}|${rec.uid}`, { present: true, by: index });
+            }
+          });
           break;
         }
         case 'updateGroup': {
-          const group = await groupOf(params.groupId);
+          const group = await groupFor(params.groupId);
           if (!group.exists) reasons.push(`Group ${group.name} does not exist`);
           dependOn(group.by);
           const newName = body?.name;
           if (newName !== undefined && newName !== group.name) {
-            const target = await groupOf(newName);
+            const target = await groupByName(newName);
             if (target.exists) reasons.push(`Group ${newName} already exists`);
-            apply.push(() => groups.set(newName, { exists: true, by: index }));
+            dependOn(target.by);
           }
           const finalName = newName ?? group.name;
           if (finalName === 'admin' && body?.agents_allowed === true) {
@@ -376,31 +531,50 @@ export async function checkEntries(items, { spec, callApi }) {
           if (body?.invitable === true && hasPrivilegedPart(finalName)) {
             reasons.push('A group with a privileged name cannot be invitable');
           }
-          if (reasons.length === 0 && newName !== undefined && newName !== group.name) {
-            apply.push(() => groups.set(group.name, { exists: false, by: index }));
+          if (group.rec && newName !== undefined && newName !== group.name) {
+            const rec = group.rec;
+            apply.push(() => {
+              rec.name = newName;
+              rec.by = index;
+            });
           }
           break;
         }
         case 'deleteGroup': {
-          const group = await groupOf(params.groupId);
+          const group = await groupFor(params.groupId);
           if (!group.exists) reasons.push(`Group ${group.name} does not exist`);
           dependOn(group.by);
-          apply.push(() => groups.set(group.name, { exists: false, by: index }));
+          if (group.rec) {
+            const rec = group.rec;
+            apply.push(() => {
+              rec.exists = false;
+              rec.by = index;
+            });
+          }
           break;
         }
         case 'createGroupRule': {
-          const sources = [
-            ...(Array.isArray(body?.source_groups) ? body.source_groups : []),
-            ...(body?.source_group !== undefined ? [body.source_group] : []),
-          ];
-          const implied = [
-            ...(Array.isArray(body?.implied_groups) ? body.implied_groups : []),
-            ...(body?.implied_group !== undefined ? [body.implied_group] : []),
-          ];
+          // The handler takes the plural list when it is a non-empty array, else the singular field.
+          const useList = (/** @type {unknown} */ list) => Array.isArray(list) && list.length > 0;
+          const sources = useList(body?.source_groups)
+            ? body.source_groups
+            : [body?.source_group].filter((v) => v !== undefined && v !== null);
+          const implied = useList(body?.implied_groups)
+            ? body.implied_groups
+            : [body?.implied_group].filter((v) => v !== undefined && v !== null);
+          if (sources.length === 0) reasons.push('The rule needs a source group');
+          if (implied.length === 0) reasons.push('The rule needs an implied group');
           for (const ref of [...sources, ...implied]) {
-            const group = await groupOf(ref);
+            const group = await groupFor(ref);
             if (!group.exists) reasons.push(`Group ${group.name} does not exist`);
             dependOn(group.by);
+          }
+          for (const src of sources) {
+            for (const imp of implied) {
+              if (String(src) === String(imp)) {
+                reasons.push('The source and implied groups cannot be the same');
+              }
+            }
           }
           apply.push(() => {
             effects.ruleCreatedBy = index;
@@ -412,19 +586,20 @@ export async function checkEntries(items, { spec, callApi }) {
           if (effects.deletedRules.has(ruleId)) {
             reasons.push('This group rule was already deleted by an earlier entry');
           } else {
-            const rules = await listAll('listGroupRules');
+            const { items: rules, complete } = await listAll('listGroupRules');
             const live = rules.some((/** @type {any} */ r) => r.id === ruleId);
-            if (!live && effects.ruleCreatedBy === null) reasons.push('Group rule not found');
+            if (!live && effects.ruleCreatedBy === null && complete) {
+              reasons.push('Group rule not found');
+            }
             if (!live && effects.ruleCreatedBy !== null) dependOn(effects.ruleCreatedBy);
           }
           apply.push(() => effects.deletedRules.add(ruleId));
           break;
         }
         case 'revokeInvitation': {
-          const invitations = await listAll('listInvitations');
-          if (!invitations.some((/** @type {any} */ i) => i.id === params.invitationId)) {
-            reasons.push('Invitation not found');
-          }
+          const { items: invitations, complete } = await listAll('listInvitations');
+          const live = invitations.some((/** @type {any} */ i) => i.id === params.invitationId);
+          if (!live && complete) reasons.push('Invitation not found');
           break;
         }
         case 'rotateKeys': {
@@ -434,11 +609,16 @@ export async function checkEntries(items, { spec, callApi }) {
           break;
         }
         case 'retireKey': {
-          const keys = await listAll('listKeys', { include_unpublished: true });
+          const { items: keys, complete } = await listAll('listKeys', {
+            include_unpublished: true,
+          });
           const live = keys.some((/** @type {any} */ k) => k.kid === params.kid);
           if (!live) {
-            if (effects.rotatedBy === null) reasons.push('Signing key not found');
-            else dependOn(effects.rotatedBy);
+            if (effects.rotatedBy === null) {
+              if (complete) reasons.push('Signing key not found');
+            } else {
+              dependOn(effects.rotatedBy);
+            }
           }
           break;
         }
@@ -463,12 +643,14 @@ export async function checkEntries(items, { spec, callApi }) {
           break;
         }
         case 'createService': {
-          const id = String(params.serviceId);
+          // The service id is in the body: there is no path parameter on this operation.
+          const id = String(body?.id ?? '');
           const overlay = services.get(id);
           const exists = overlay
             ? overlay.exists
             : Boolean(await read('getService', { serviceId: id }));
           if (exists) reasons.push('The discovery service already exists');
+          if (overlay) dependOn(overlay.by);
           apply.push(() => services.set(id, { exists: true, by: index }));
           break;
         }
@@ -508,6 +690,21 @@ export async function checkEntries(items, { spec, callApi }) {
       reasons,
       dependsOn: [...deps].filter((d) => d !== index).sort((a, b) => a - b),
     };
+  }
+
+  /**
+   * Whether a user holds a group, live, for a user and group records (not yet changed by an entry).
+   * 'unknown' when the answer is not the API's to give here: a user created by the list (its default
+   * groups are not exposed) or a reference this module could not resolve.
+   * @param {UserRec} user
+   * @param {GroupRec} group
+   * @returns {Promise<boolean | 'unknown'>}
+   */
+  async function presentLive(user, group) {
+    if (user.created || user.exists === 'unknown') return 'unknown';
+    if (group.liveName === null || user.id === null) return false;
+    const names = await liveGroupsOf(user.id);
+    return names.has(group.liveName);
   }
 }
 

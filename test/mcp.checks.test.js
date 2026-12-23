@@ -10,8 +10,9 @@ const BOB = '00000000-0000-4000-8000-00000000000b';
 const BOT = '00000000-0000-4000-8000-00000000000c';
 
 /**
- * A small in-memory stand-in for the read operations the checks use.
- * @param {{ users?: any[], groups?: string[], memberships?: Record<string, string[]>, clients?: string[], services?: string[], keys?: string[], rules?: number[] }} [seed]
+ * A small in-memory stand-in for the read operations the checks use. Groups get ids 1, 2, ... in the
+ * order of `seed.groups`; `getGroup` takes a name or an id.
+ * @param {{ users?: any[], groups?: string[], memberships?: Record<string, string[]>, clients?: string[], services?: string[], keys?: string[], rules?: number[], rulesEndless?: boolean }} [seed]
  */
 function fakeApi(seed = {}) {
   const users = seed.users ?? [
@@ -49,8 +50,10 @@ function fakeApi(seed = {}) {
       }
       case 'getGroup': {
         const ref = String(params.groupId);
-        const name = groupNames.find((g) => g === ref);
-        return name ? { status: 200, body: { id: 1, name } } : notFound();
+        const index = groupNames.findIndex((g) => g === ref);
+        const byId = groupNames.findIndex((_, i) => String(i + 1) === ref);
+        const at = index >= 0 ? index : byId;
+        return at >= 0 ? { status: 200, body: { id: at + 1, name: groupNames[at] } } : notFound();
       }
       case 'getClient': {
         return (seed.clients ?? []).includes(String(params.clientId))
@@ -65,6 +68,7 @@ function fakeApi(seed = {}) {
       case 'listKeys':
         return { status: 200, body: { items: (seed.keys ?? []).map((kid) => ({ kid })) } };
       case 'listGroupRules':
+        if (seed.rulesEndless) return { status: 200, body: { items: [], next_cursor: 'more' } };
         return {
           status: 200,
           body: { items: (seed.rules ?? []).map((id) => ({ id })) },
@@ -255,5 +259,152 @@ describe('checks over the live API and the entries before', () => {
       { spec, callApi },
     );
     expect(alone.ok).toBe(false);
+  });
+});
+
+describe('checks follow what the list does, not names', () => {
+  const GROUP_ALICE = { [ALICE]: ['choir'] };
+
+  it('takes createService ids from the body: two services, and create then update of one', async () => {
+    const { callApi } = fakeApi();
+    const base = { name: 'N', type: 'events', venue: 'v', endpoint_url: 'https://x.example/a' };
+    const checks = await checkEntries(
+      [
+        entry('createService', { params: {}, body: { ...base, id: 'svc-one' } }),
+        entry('createService', { params: {}, body: { ...base, id: 'svc-two' } }),
+        entry('updateService', { params: { serviceId: 'svc-one' }, body: { name: 'M' } }),
+        entry('createService', { params: {}, body: { ...base, id: 'svc-one' } }),
+      ],
+      { spec, callApi },
+    );
+    expect(checks[0].ok).toBe(true);
+    expect(checks[1].ok).toBe(true);
+    expect(checks[2].ok).toBe(true);
+    expect(checks[2].dependsOn).toEqual([0]);
+    expect(checks[3].ok).toBe(false);
+    expect(checks[3].reasons).toEqual(['The discovery service already exists']);
+  });
+
+  it('follows a group renamed by an earlier entry, by its new name and by its id', async () => {
+    const { callApi } = fakeApi({ memberships: GROUP_ALICE });
+    const checks = await checkEntries(
+      [
+        entry('updateGroup', { params: { groupId: 'choir' }, body: { name: 'chorus' } }),
+        entry('grantMembership', { params: { userId: BOB, groupId: 1 } }),
+        entry('revokeMembership', { params: { userId: ALICE, groupId: 'chorus' } }),
+      ],
+      { spec, callApi },
+    );
+    expect(checks[1].ok).toBe(true);
+    expect(checks[2].ok).toBe(true);
+  });
+
+  it('refuses a revoke of a group the list deleted and created again (its memberships went with it)', async () => {
+    const { callApi } = fakeApi({ memberships: GROUP_ALICE });
+    const checks = await checkEntries(
+      [
+        entry('deleteGroup', { params: { groupId: 'choir' } }),
+        entry('createGroup', { body: { name: 'choir' } }),
+        entry('revokeMembership', { params: { userId: ALICE, groupId: 'choir' } }),
+      ],
+      { spec, callApi },
+    );
+    expect(checks[1].ok).toBe(true);
+    expect(checks[2].ok).toBe(false);
+    expect(checks[2].reasons).toEqual(['The user is not a member of this group']);
+  });
+
+  it('reflects an address changed by an earlier updateUser, and no longer accepts the old one', async () => {
+    const { callApi } = fakeApi();
+    const checks = await checkEntries(
+      [
+        entry('updateUser', { params: { userId: ALICE }, body: { email: 'new@example.org' } }),
+        entry('grantMembership', { params: { userId: 'new@example.org', groupId: 'choir' } }),
+        entry('grantMembership', { params: { userId: 'alice@example.org', groupId: 'choir' } }),
+      ],
+      { spec, callApi },
+    );
+    expect(checks[1].ok).toBe(true);
+    expect(checks[1].dependsOn).toEqual([0]);
+    expect(checks[2].ok).toBe(false);
+    expect(checks[2].reasons).toEqual(['The user does not exist']);
+  });
+
+  it('allows a revoke for a user the list created: its default groups are not exposed', async () => {
+    const { callApi } = fakeApi();
+    const checks = await checkEntries(
+      [
+        entry('createUser', { body: { email: 'newbie@example.org', account_type: 'person' } }),
+        entry('revokeMembership', { params: { userId: 'newbie@example.org', groupId: 'choir' } }),
+      ],
+      { spec, callApi },
+    );
+    expect(checks[1].ok).toBe(true);
+  });
+
+  it('resolves a digit-only name as a name when no group has that id', async () => {
+    const { callApi } = fakeApi({ groups: ['choir', '2024'] });
+    const checks = await checkEntries(
+      [entry('grantMembership', { params: { userId: ALICE, groupId: '2024' } })],
+      { spec, callApi },
+    );
+    expect(checks[0].ok).toBe(true);
+  });
+
+  it('does not take a group name that is a digit string for an existing group id', async () => {
+    const { callApi } = fakeApi();
+    const checks = await checkEntries([entry('createGroup', { body: { name: '1' } })], {
+      spec,
+      callApi,
+    });
+    expect(checks[0].ok).toBe(true);
+  });
+
+  it('allows a pseudo: reference this module cannot resolve, because the API decides at run time', async () => {
+    const { callApi } = fakeApi();
+    const checks = await checkEntries(
+      [entry('grantMembership', { params: { userId: 'pseudo:Kalle', groupId: 'choir' } })],
+      { spec, callApi },
+    );
+    expect(checks[0]).toEqual({ ok: true, reasons: [], dependsOn: [] });
+  });
+
+  it('answers unknown, not missing, when the list of rules was cut short by the page limit', async () => {
+    const { callApi } = fakeApi({ rulesEndless: true });
+    const checks = await checkEntries([entry('deleteGroupRule', { params: { ruleId: 5 } })], {
+      spec,
+      callApi,
+    });
+    expect(checks[0].ok).toBe(true);
+  });
+
+  it('gives a neutral reason for a duplicate address in restricted modes', async () => {
+    const { callApi } = fakeApi();
+    const [open] = await checkEntries(
+      [entry('createUser', { body: { email: 'alice@example.org', account_type: 'person' } })],
+      { spec, callApi },
+    );
+    expect(open.reasons).toEqual(['A user with this address already exists']);
+    const [neutral] = await checkEntries(
+      [entry('createUser', { body: { email: 'alice@example.org', account_type: 'person' } })],
+      { spec, callApi, neutral: true },
+    );
+    expect(neutral.reasons).toEqual(['This address cannot be used for a new user']);
+    expect(neutral.reasons.join(' ')).not.toMatch(/exist/);
+  });
+
+  it('rejects a rule without a source or implied group, and a rule from a group to itself', async () => {
+    const { callApi } = fakeApi();
+    const checks = await checkEntries(
+      [
+        entry('createGroupRule', { body: { source_groups: [], implied_group: 'choir' } }),
+        entry('createGroupRule', { body: { source_group: 'choir', implied_groups: [] } }),
+        entry('createGroupRule', { body: { source_group: 'choir', implied_group: 'choir' } }),
+      ],
+      { spec, callApi },
+    );
+    expect(checks[0].reasons).toContain('The rule needs a source group');
+    expect(checks[1].reasons).toContain('The rule needs an implied group');
+    expect(checks[2].reasons).toContain('The source and implied groups cannot be the same');
   });
 });
