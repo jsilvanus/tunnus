@@ -43,8 +43,9 @@ export const BUILTIN_FAMILIES = Object.freeze({
   // Pi to VPS calls.
   relay: { actions: ['lifecycle', 'captions:write'], instances: [] },
   events: { actions: ['read'] },
-  // Service lookup of user subjects (exists / active / disabled). Batch, no personal data.
-  subject: { actions: ['lookup'] },
+  // Batches of user subjects: `lookup` answers whether each exists and is active (no personal data),
+  // `name` answers the display name.
+  subject: { actions: ['lookup', 'name'] },
   publish: { actions: ['read', 'write'], instances: [] },
   // Staff profile cards and group members for owner pickers (see src/web/directory.js). Only
   // clients that list `directory:read` in their scope metadata may call it.
