@@ -94,6 +94,7 @@ async function loadView(deps, acct, ctx, { ticked = null } = {}) {
     mode: 'open',
     callApi,
     getUserOp,
+    getGroupOp: opsById.get('getGroup'),
   });
   const checks = canRun
     ? await checkEntries(list, { spec, callApi })
@@ -252,6 +253,7 @@ export function registerChangesRoutes(router, deps) {
             mode: 'open',
             callApi,
             getUserOp: deps.opsById.get('getUser'),
+            getGroupOp: deps.opsById.get('getGroup'),
           }),
         ip: req.ip ?? null,
         actorUserId: acct.user.id,

@@ -395,6 +395,7 @@ export function createMcpServer({
         mode: identityMode,
         callApi: identityMode === 'open' ? callApi : undefined,
         getUserOp: opsById.get('getUser'),
+        getGroupOp: opsById.get('getGroup'),
         representUser: representIdentityUser,
       });
       const listed =
@@ -656,6 +657,8 @@ export function createMcpServer({
         await checkEntries([...state.commitList, { id: 'new-entry', ...actionPayload }], {
           spec,
           callApi,
+          // Restricted modes: a reason never says whether an address already has an account.
+          neutral: identityMode !== 'open',
         })
       ).at(-1);
       if (!verdict?.ok) {
@@ -687,6 +690,7 @@ export function createMcpServer({
         mode: identityMode,
         callApi: identityMode === 'open' ? callApi : undefined,
         getUserOp: opsById.get('getUser'),
+        getGroupOp: opsById.get('getGroup'),
         representUser: representIdentityUser,
       });
       const structured = {
