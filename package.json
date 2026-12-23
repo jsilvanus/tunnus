@@ -32,7 +32,7 @@
     "@types/oidc-provider": "^9.13.1",
     "@types/pg": "^8.23.1",
     "@types/web-push": "^3.6.4",
-    "eslint": "^10.15.0",
+    "eslint": "^10.17.0",
     "globals": "^17.14.0",
     "openid-client": "^6.8.9",
     "prettier": "^3.10.1",
