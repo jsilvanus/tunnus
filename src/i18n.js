@@ -192,6 +192,9 @@ const messages = {
     mail_inactive_subject: 'Your {brand} account will be deleted',
     mail_inactive_body:
       'Your account at {brand} has not been used for a long time. It will be deleted on {date} unless you sign in to any service that uses {brand} before then. Signing in keeps your account; nothing else is needed.',
+    mail_invited_inactive_subject: 'Your {brand} account will be disabled',
+    mail_invited_inactive_body:
+      'Your account at {brand} has not been used for a long time. It will be disabled on {date}. Signing in keeps it active; nothing else is needed.',
     mail_agent_subject: 'Confirm the agent address',
     mail_agent_body:
       'Someone wants to use this address for an agent account named {agent} in this service.\n\nThe confirmation code is {code}. It is valid for 10 minutes.\n\nIf you did not expect this, ignore the message.',
@@ -210,6 +213,18 @@ const messages = {
     privacy_why_body:
       'So that you can sign in to services that use {brand}, and so that sign-in stays secure.',
     privacy_retention: 'How long we keep it',
+    privacy_invited_title: 'Invited accounts',
+    privacy_invited_stored:
+      'For an invited account we store the name you give, your groups, who invited you, when you last signed in, and your passkeys. We store an email address only if you give one and confirm it. We do not ask for or store a date of birth.',
+    privacy_invited_purpose:
+      'To let you sign in to the services that use {brand}, and to decide which services you may use through your groups.',
+    privacy_invited_who:
+      "Administrators see the names and addresses of invited people. A leader sees a person only when the leader may give all of that person's groups. Groups can reveal religious or health information, so they are not shown to others.",
+    privacy_invited_retention:
+      'The account is disabled after {inactive} days without a sign-in, and deleted {delete} days after that. If you gave an address, we send a message {warn} days before it is disabled. Signing in keeps the account.',
+    privacy_invited_retention_never: 'The account is not disabled because it is unused.',
+    privacy_invited_rights:
+      'You can delete your account yourself on your account page at any time. You can also ask the controller for a copy of your data or for a correction.',
     privacy_inactive:
       'An account with no sign-in for {days} days is deleted. You get an email {warnDays} days before that. Signing in at any time keeps the account.',
     privacy_admins: 'Administrator accounts are not deleted automatically.',
@@ -342,6 +357,21 @@ const messages = {
     mail_user_email_subject: 'Confirm your email address',
     mail_user_email_body:
       'Someone asked to use this address for their account in this service.\n\nThe confirmation code is {code}. It is valid for 10 minutes.\n\nIf you did not ask for this, ignore the message.',
+    account_delete_link: 'Delete my account',
+    delete_title: 'Delete your account',
+    delete_intro: 'This removes your account from {brand}. It cannot be undone.',
+    delete_what_title: 'What is removed',
+    delete_what_body:
+      'Your name, your groups, your passkeys and the times you signed in. Your email address too, if you gave one.',
+    delete_apps: 'The applications that use {brand} are told, and you are signed out of them.',
+    delete_agents: 'Your agent accounts are deleted too. You have {count}.',
+    delete_confirm: 'I understand that my account is deleted and that this cannot be undone.',
+    delete_button: 'Delete my account',
+    delete_err_confirm: 'Tick the box to confirm that you want to delete your account.',
+    delete_verify_first: 'Confirm that it is you before you delete your account.',
+    delete_done_title: 'Your account is deleted',
+    delete_done_body: 'Your account has been deleted, and you have been signed out.',
+    delete_done_agents: 'Your agent accounts were deleted too.',
     passkeys_back: 'Back to my account',
     privacy_passkeys:
       'If you add a passkey, we also store its public key, the name you give it, and when it was added and last used. Your fingerprint or face never leaves your device.',
@@ -478,16 +508,18 @@ const messages = {
     invitations_err_join_forbidden: 'You may not decide this request.',
     invitations_err_join_decided: 'This request was already decided.',
     invitations_verify_approve: 'Confirm that it is you before you approve or reject a person.',
-    people_title: 'Accounts you can recover',
+    people_title: 'People you can help',
     people_help:
-      'These people joined by invitation and cannot sign in with a passkey they still have. A new sign-in link gives them a new passkey. Their old passkeys stop working when they use it. Hand the link over in person, or by a number you know. An account that was disabled for inactivity can be made active again.',
+      'If someone has lost their phone, make a new sign-in link for them. Their old passkeys stop working when they use it. Be sure who you give it to: hand it over in person or send it to a number you already know. You can also turn on an account that was disabled because it was not used.',
     people_col_state: 'State',
     people_state_active: 'Active',
     people_state_inactive: 'Disabled for inactivity',
     people_recover_button: 'New sign-in link',
     people_reactivate_button: 'Reactivate account',
+    people_ending_soon: 'Ending soon: disabled on {date} unless they sign in',
+    people_deleted_on: 'Deleted on {date}',
     people_none: 'There is no one you may recover or reactivate.',
-    people_link_from_invitations: 'Recover or reactivate people',
+    people_link_from_invitations: 'Help someone sign in',
     people_notice_reactivated: 'The account is active again.',
     people_err_forbidden: 'You may not do that for this person.',
     people_verify: "Confirm first that it is you before you change a person's access.",
@@ -701,6 +733,9 @@ const messages = {
     mail_inactive_subject: '{brand}-tilisi poistetaan',
     mail_inactive_body:
       'Tiliäsi {brand}-palvelussa ei ole käytetty pitkään aikaan. Tili poistetaan {date}, ellei kirjaudu sisään ennen sitä mihinkään palveluun, joka käyttää {brand}-kirjautumista. Kirjautuminen säilyttää tilisi, eikä muita toimia tarvita.',
+    mail_invited_inactive_subject: '{brand}-tilisi poistetaan käytöstä',
+    mail_invited_inactive_body:
+      'Tiliäsi {brand}-palvelussa ei ole käytetty pitkään aikaan. Tili poistetaan käytöstä {date}. Kirjautuminen sisään pitää tilisi käytössä, eikä muita toimia tarvita.',
     mail_agent_subject: 'Vahvista agentin osoite',
     mail_agent_body:
       'Joku haluaa käyttää tätä sähköpostiosoitetta agentin tilillä nimeltä {agent} tässä palvelussa.\n\nVahvistuskoodi on {code}. Koodi on voimassa 10 minuuttia.\n\nJos et odottanut tätä viestiä, voit jättää sen huomiotta.',
@@ -719,6 +754,18 @@ const messages = {
     privacy_why_body:
       'Jotta voit kirjautua palveluihin, jotka käyttävät {brand}-kirjautumista, ja jotta kirjautuminen pysyy turvallisena.',
     privacy_retention: 'Kuinka kauan tietoja säilytetään',
+    privacy_invited_title: 'Kutsutut tilit',
+    privacy_invited_stored:
+      'Kutsutusta tilistä tallennamme antamasi nimen, ryhmäsi, kutsujasi, viimeisen kirjautumisen ajan ja avainkoodisi. Sähköpostiosoitteen tallennamme vain, jos annat sen ja vahvistat sen. Syntymäaikaa emme kysy emmekä tallenna.',
+    privacy_invited_purpose:
+      'Jotta voit kirjautua palveluihin, jotka käyttävät {brand}-kirjautumista, ja jotta ryhmäsi määräävät, mihin palveluihin sinulla on pääsy.',
+    privacy_invited_who:
+      'Ylläpito näkee kutsuttujen nimet ja osoitteet. Ryhmän johtaja näkee henkilön vain, jos hän saa antaa kaikki tämän henkilön ryhmät. Ryhmät voivat paljastaa uskontoon tai terveyteen liittyviä tietoja, joten niitä ei näytetä muille.',
+    privacy_invited_retention:
+      'Tili poistetaan käytöstä {inactive} päivän jälkeen ilman kirjautumista, ja se poistetaan {delete} päivää sen jälkeen. Jos annoit osoitteen, lähetämme viestin {warn} päivää ennen käytöstä poistamista. Kirjautuminen pitää tilin käytössä.',
+    privacy_invited_retention_never: 'Tiliä ei poisteta käytöstä käyttämättömyyden vuoksi.',
+    privacy_invited_rights:
+      'Voit poistaa tilisi itse milloin tahansa tilisivultasi. Voit myös pyytää rekisterinpitäjältä kopion tiedoistasi tai korjausta niihin.',
     privacy_inactive:
       'Tili, jolla ei ole kirjauduttu sisään {days} päivään, poistetaan. Saat sähköpostin {warnDays} päivää ennen poistoa. Kirjautuminen milloin tahansa säilyttää tilin.',
     privacy_admins: 'Ylläpitäjien tilejä ei poisteta automaattisesti.',
@@ -853,6 +900,22 @@ const messages = {
     mail_user_email_subject: 'Vahvista sähköpostiosoitteesi',
     mail_user_email_body:
       'Joku pyysi käyttämään tätä osoitetta tilinsä sähköpostiosoitteena tässä palvelussa.\n\nVahvistuskoodi on {code}. Se on voimassa 10 minuuttia.\n\nJos et pyytänyt tätä, voit jättää viestin huomiotta.',
+    account_delete_link: 'Poista tilini',
+    delete_title: 'Poista tilisi',
+    delete_intro: 'Tämä poistaa tilisi palvelusta {brand}. Poistoa ei voi perua.',
+    delete_what_title: 'Mitä poistetaan',
+    delete_what_body:
+      'Nimesi, ryhmäsi, avainkoodisi ja kirjautumisaikasi. Myös sähköpostiosoitteesi, jos annoit sellaisen.',
+    delete_apps:
+      'Sovelluksille, jotka käyttävät {brand}-kirjautumista, ilmoitetaan poistosta, ja sinut kirjataan niistä ulos.',
+    delete_agents: 'Myös agenttitilisi poistetaan. Sinulla on {count}.',
+    delete_confirm: 'Ymmärrän, että tilini poistetaan, eikä poistoa voi perua.',
+    delete_button: 'Poista tilini',
+    delete_err_confirm: 'Rastita ruutu, jotta vahvistat tilin poiston.',
+    delete_verify_first: 'Vahvista ensin, että olet sinä, ennen kuin poistat tilisi.',
+    delete_done_title: 'Tilisi on poistettu',
+    delete_done_body: 'Tilisi on poistettu, ja sinut on kirjattu ulos.',
+    delete_done_agents: 'Myös agenttitilisi poistettiin.',
     passkeys_back: 'Takaisin omaan tiliin',
     privacy_passkeys:
       'Jos lisäät avainkoodin, tallennamme myös sen julkisen avaimen, antamasi nimen sekä lisäämisen ja viimeisen käytön ajan. Sormenjälkesi tai kasvosi eivät koskaan poistu laitteestasi.',
@@ -990,23 +1053,25 @@ const messages = {
     invitations_err_join_decided: 'Tästä pyynnöstä on jo päätetty.',
     invitations_verify_approve:
       'Vahvista ensin, että olet sinä, ennen kuin hyväksyt tai hylkäät henkilön.',
-    people_title: 'Tilit, joihin voit palauttaa pääsyn',
+    people_title: 'Henkilöt, joita voit auttaa',
     people_help:
-      'Nämä henkilöt liittyivät kutsulla, eikä heillä ole avainkoodia, jolla voisivat kirjautua. Uusi kirjautumislinkki antaa heille uuden avainkoodin. Vanhat avainkoodit lakkaavat toimimasta, kun linkki käytetään. Anna linkki käsin tai tunnetulle numerolle. Passiivisuuden vuoksi käytöstä poistettu tili voidaan ottaa taas käyttöön.',
+      'Jos joku on kadottanut puhelimensa, tee hänelle uusi kirjautumislinkki. Vanhat avainkoodit lakkaavat toimimasta, kun linkkiä käytetään. Varmista, kenelle annat linkin: anna se kasvokkain tai lähetä se numeroon, jonka jo tiedät. Voit myös ottaa käyttöön tilin, joka on poistettu käytöstä käyttämättömyyden vuoksi.',
     people_col_state: 'Tila',
     people_state_active: 'Aktiivinen',
-    people_state_inactive: 'Pois käytöstä passiivisuuden vuoksi',
+    people_state_inactive: 'Pois käytöstä käyttämättömyyden vuoksi',
     people_recover_button: 'Uusi kirjautumislinkki',
     people_reactivate_button: 'Ota tili käyttöön',
+    people_ending_soon: 'Päättyy pian: poistetaan käytöstä {date}, ellei kirjauduta',
+    people_deleted_on: 'Poistetaan {date}',
     people_none: 'Ei henkilöitä, joille voit palauttaa pääsyn tai ottaa tilin käyttöön.',
-    people_link_from_invitations: 'Palauta pääsy tai ota tili käyttöön',
+    people_link_from_invitations: 'Auta kirjautumisessa',
     people_notice_reactivated: 'Tili on taas käytössä.',
     people_err_forbidden: 'Et voi tehdä tätä tälle henkilölle.',
     people_verify: 'Vahvista ensin, että olet sinä, ennen kuin muutat henkilön pääsyä.',
     recovery_link_title: 'Kirjautumislinkki',
     recovery_link_for: 'Henkilölle {name}',
     recovery_link_warning:
-      'Kun henkilö käyttää linkin, hänen vanhat avainkoodinsa lakkaavat toimimasta. Anna linkki vain sille henkilölle, jolle se on tehty: anna se käsin tai lähetä tunnetulle numerolle.',
+      'Kun henkilö käyttää linkin, hänen vanhat avainkoodinsa lakkaavat toimimasta. Anna linkki vain hänelle: kasvokkain tai numeroon, jonka jo tiedät.',
     recovery_link_expires: 'Linkki on voimassa 24 tuntia ja toimii kerran.',
     recovery_link_replaces: 'Uusi linkki korvaa tämän henkilön aiemmat käyttämättömät linkit.',
     recovery_link_back: 'Takaisin henkilöihin',
@@ -1213,6 +1278,9 @@ const messages = {
     mail_inactive_subject: 'Ditt {brand}-konto raderas',
     mail_inactive_body:
       'Ditt konto hos {brand} har inte använts på länge. Det raderas den {date} om du inte loggar in i någon tjänst som använder {brand} före dess. Om du loggar in behålls kontot, och du behöver inte göra något mer.',
+    mail_invited_inactive_subject: 'Ditt {brand}-konto inaktiveras',
+    mail_invited_inactive_body:
+      'Ditt konto hos {brand} har inte använts på länge. Det inaktiveras den {date}. Logga in för att behålla kontot; inget annat behövs.',
     mail_agent_subject: 'Bekräfta agentens adress',
     mail_agent_body:
       'Någon vill använda den här e-postadressen för ett agentkonto med namnet {agent} i den här tjänsten.\n\nBekräftelsekoden är {code}. Koden gäller i 10 minuter.\n\nOm du inte väntade dig detta meddelande kan du ignorera det.',
@@ -1231,6 +1299,18 @@ const messages = {
     privacy_why_body:
       'För att du ska kunna logga in i tjänster som använder {brand} och för att inloggningen ska vara säker.',
     privacy_retention: 'Hur länge uppgifterna sparas',
+    privacy_invited_title: 'Inbjudna konton',
+    privacy_invited_stored:
+      'För ett inbjudet konto sparar vi namnet du anger, dina grupper, vem som bjöd in dig, när du senast loggade in och dina lösennycklar. Vi sparar en e-postadress bara om du anger den och bekräftar den. Vi frågar inte efter eller sparar något födelsedatum.',
+    privacy_invited_purpose:
+      'För att du ska kunna logga in i tjänster som använder {brand}, och för att dina grupper avgör vilka tjänster du får använda.',
+    privacy_invited_who:
+      'Administratörer ser namn och adresser för inbjudna personer. En ledare ser en person bara om ledaren får ge alla personens grupper. Grupper kan avslöja religiösa eller hälsorelaterade uppgifter och visas därför inte för andra.',
+    privacy_invited_retention:
+      'Kontot inaktiveras efter {inactive} dagar utan inloggning och raderas {delete} dagar senare. Om du angav en adress skickar vi ett meddelande {warn} dagar före inaktiveringen. Inloggning behåller kontot.',
+    privacy_invited_retention_never: 'Kontot inaktiveras inte på grund av att det inte används.',
+    privacy_invited_rights:
+      'Du kan när som helst radera ditt konto själv på din kontosida. Du kan också be personuppgiftsansvarig om en kopia av dina uppgifter eller om rättelse.',
     privacy_inactive:
       'Ett konto utan inloggning under {days} dagar raderas. Du får ett e-postmeddelande {warnDays} dagar före det. Om du loggar in behålls kontot.',
     privacy_admins: 'Administratörskonton raderas inte automatiskt.',
@@ -1367,6 +1447,21 @@ const messages = {
     mail_user_email_subject: 'Bekräfta din e-postadress',
     mail_user_email_body:
       'Någon bad att få använda den här adressen för sitt konto i tjänsten.\n\nBekräftelsekoden är {code}. Den gäller i 10 minuter.\n\nOm du inte bad om detta kan du ignorera meddelandet.',
+    account_delete_link: 'Radera mitt konto',
+    delete_title: 'Radera ditt konto',
+    delete_intro: 'Det här tar bort ditt konto hos {brand}. Det kan inte ångras.',
+    delete_what_title: 'Vad som tas bort',
+    delete_what_body:
+      'Ditt namn, dina grupper, dina lösennycklar och när du loggade in. Även din e-postadress, om du angav en.',
+    delete_apps: 'Program som använder {brand} får veta det, och du loggas ut från dem.',
+    delete_agents: 'Dina agentkonton raderas också. Du har {count}.',
+    delete_confirm: 'Jag förstår att mitt konto raderas och att det inte kan ångras.',
+    delete_button: 'Radera mitt konto',
+    delete_err_confirm: 'Bocka för rutan för att bekräfta att du vill radera ditt konto.',
+    delete_verify_first: 'Bekräfta att det är du innan du raderar ditt konto.',
+    delete_done_title: 'Ditt konto är raderat',
+    delete_done_body: 'Ditt konto har raderats, och du har loggats ut.',
+    delete_done_agents: 'Dina agentkonton raderades också.',
     passkeys_back: 'Tillbaka till mitt konto',
     privacy_passkeys:
       'Om du lägger till en lösennyckel sparar vi också dess publika nyckel, namnet du ger den och när den lades till och senast användes. Ditt fingeravtryck eller ansikte lämnar aldrig din enhet.',
@@ -1439,7 +1534,7 @@ const messages = {
     invite_groups_title: 'Du får dessa grupper',
     invite_stored_title: 'Vad som lagras',
     invite_stored_body:
-      'Vi lagrar ditt namn, de grupper du får, vem som bjöd in dig, när du loggar in och din nyckel. Vi lagrar en e-postadress bara om du anger en.',
+      'Vi lagrar ditt namn, de grupper du får, vem som bjöd in dig, när du loggar in och din lösennyckel. Vi lagrar en e-postadress bara om du anger en.',
     invite_retention:
       'Kontot inaktiveras efter {inactive} dagar utan inloggning och raderas {delete} dagar senare. Personuppgiftsansvarig: {controller}.',
     invite_retention_never:
@@ -1454,13 +1549,13 @@ const messages = {
     invite_existing_button: 'Jag har redan ett konto',
     invite_err_name: 'Skriv ditt namn, 1 till 100 tecken.',
     invite_err_age: 'Bekräfta din ålder för att fortsätta.',
-    invite_passkey_title: 'Skapa en nyckel',
+    invite_passkey_title: 'Skapa en lösennyckel',
     invite_passkey_help:
-      'Med en nyckel loggar du in med fingeravtryck, ansikte eller enhetens PIN-kod. Varken lösenord eller e-postkod behövs. Den privata delen stannar på din enhet.',
-    invite_passkey_create: 'Skapa nyckel',
-    invite_passkey_failed: 'Nyckeln kunde inte skapas. Försök igen.',
+      'Med en lösennyckel loggar du in med fingeravtryck, ansikte eller enhetens PIN-kod. Varken lösenord eller e-postkod behövs. Den privata delen stannar på din enhet.',
+    invite_passkey_create: 'Skapa lösennyckel',
+    invite_passkey_failed: 'Lösennyckeln kunde inte skapas. Försök igen.',
     invite_passkey_unsupported:
-      'Den här webbläsaren stöder inte nycklar. Öppna länken i en annan webbläsare eller på en annan enhet.',
+      'Den här webbläsaren stöder inte lösennycklar. Öppna länken i en annan webbläsare eller på en annan enhet.',
     invite_back_to_start: 'Tillbaka',
     invite_invalid_title: 'Länken gäller inte',
     invite_invalid_body: 'Den här länken kan inte användas. Be personen som bjöd in dig om en ny.',
@@ -1483,7 +1578,7 @@ const messages = {
     welcome_inviter_unknown: 'personen som bjöd in dig',
     welcome_next_title: 'Vad du gör nu',
     welcome_next_body:
-      'För att logga in i ett program väljer du inloggning med nyckel på den här enheten eller på en annan.',
+      'För att logga in i ett program väljer du inloggning med lösennyckel på den här enheten eller på en annan.',
     welcome_add_email: 'Lägg till en e-postadress',
     welcome_add_email_help:
       'Du kan lägga till din e-postadress senare om du vill. Den behövs inte.',
@@ -1506,39 +1601,41 @@ const messages = {
     invitations_err_join_decided: 'Det här beslutet är redan fattat.',
     invitations_verify_approve:
       'Bekräfta först att det är du innan du godkänner eller avslår en person.',
-    people_title: 'Konton du kan återställa',
+    people_title: 'Personer du kan hjälpa',
     people_help:
-      'Dessa personer anslöt med en inbjudan och kan inte logga in med en passnyckel de har kvar. En ny inloggningslänk ger dem en ny passnyckel. Deras gamla passnycklar slutar fungera när länken används. Lämna länken personligen eller via ett nummer du känner igen. Ett konto som inaktiverats på grund av inaktivitet kan göras aktivt igen.',
+      'Om någon har tappat sin telefon kan du skapa en ny inloggningslänk åt personen. Deras gamla lösennycklar slutar fungera när länken används. Var noga med vem du ger den till: lämna den personligen eller skicka den till ett nummer du redan känner till. Du kan också aktivera ett konto som stängts av eftersom det inte använts.',
     people_col_state: 'Status',
     people_state_active: 'Aktiv',
     people_state_inactive: 'Inaktiverad på grund av inaktivitet',
     people_recover_button: 'Ny inloggningslänk',
     people_reactivate_button: 'Aktivera kontot',
+    people_ending_soon: 'Snart slut: inaktiveras {date} om ingen loggar in',
+    people_deleted_on: 'Raderas {date}',
     people_none: 'Det finns ingen du kan återställa eller aktivera.',
-    people_link_from_invitations: 'Återställ eller aktivera personer',
+    people_link_from_invitations: 'Hjälp någon att logga in',
     people_notice_reactivated: 'Kontot är aktivt igen.',
     people_err_forbidden: 'Du kan inte göra detta för den här personen.',
     people_verify: 'Bekräfta först att det är du innan du ändrar en persons åtkomst.',
     recovery_link_title: 'Inloggningslänk',
     recovery_link_for: 'För {name}',
     recovery_link_warning:
-      'När personen använder länken slutar hens gamla passnycklar att fungera. Ge länken bara till personen den är gjord för: lämna den personligen eller skicka den till ett nummer du känner igen.',
+      'När personen använder länken slutar hens gamla lösennycklar att fungera. Ge länken bara till personen den är gjord för: lämna den personligen eller skicka den till ett nummer du känner igen.',
     recovery_link_expires: 'Länken gäller i 24 timmar och fungerar en gång.',
     recovery_link_replaces: 'En ny länk ersätter personens tidigare länkar som inte använts.',
     recovery_link_back: 'Tillbaka till listan över personer',
-    recover_title: 'Ny passnyckel',
-    recover_for: 'Ny passnyckel: {name}',
+    recover_title: 'Ny lösennyckel',
+    recover_for: 'Ny lösennyckel: {name}',
     recover_help:
-      'Dina gamla passnycklar slutar fungera så snart du lägger till en ny. Använd en enhet som du har med dig nu.',
-    recover_passkey_title: 'Skapa en ny passnyckel',
+      'Dina gamla lösennycklar slutar fungera så snart du lägger till en ny. Använd en enhet som du har med dig nu.',
+    recover_passkey_title: 'Skapa en ny lösennyckel',
     recover_passkey_help:
-      'Skapa den nya passnyckeln på enheten du använder nu. Dina gamla passnycklar tas bort samtidigt.',
+      'Skapa den nya lösennyckeln på enheten du använder nu. Dina gamla lösennycklar tas bort samtidigt.',
     recover_back: 'Tillbaka',
-    second_passkey_title: 'Lägg till en andra passnyckel',
+    second_passkey_title: 'Lägg till en andra lösennyckel',
     second_passkey_body:
-      'Lägg till en andra passnyckel på en annan enhet, till exempel en dator eller surfplatta. Om du tappar den här telefonen kan du fortfarande logga in med den andra enheten. Om du tappar båda ber du den som bjöd in dig om en ny inloggningslänk.',
+      'Lägg till en andra lösennyckel på en annan enhet, till exempel en dator eller surfplatta. Om du tappar den här telefonen kan du fortfarande logga in med den andra enheten. Om du tappar båda ber du den som bjöd in dig om en ny inloggningslänk.',
     passkeys_err_last:
-      'Den sista passnyckeln på kontot kan inte tas bort. Lägg till en annan först.',
+      'Den sista lösennyckeln på kontot kan inte tas bort. Lägg till en annan först.',
   },
 };
 

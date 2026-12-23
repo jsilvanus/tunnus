@@ -9,6 +9,7 @@ import {
   useRecoveryLink,
 } from '../recovery.js';
 import { deriveSubkey } from '../oidc/keys.js';
+import { recordSignIn } from '../oidc/loginActivity.js';
 import { pickLocale } from '../i18n.js';
 import { errorPage } from './pages.js';
 import { inviteInvalidPage, invitationNotFoundPage } from './invitePages.js';
@@ -240,6 +241,7 @@ export function createRecoverRouter({ config, pool, getProvider }) {
     }
     clearFlowCookie(res);
     await endRecoveredSessions({ pool, config, getProvider }, used.ended);
+    await recordSignIn(pool, link.userId);
     startAccountSession(config, res, link.userId);
     res.redirect(303, `${base}/account`);
   });

@@ -23,6 +23,7 @@ import { logger as defaultLogger } from './logger.js';
  * @typedef {{
  *   sendCode(to: string, code: string, link: string, locale: import('./i18n.js').Locale): Promise<void>,
  *   sendInactiveWarning(to: string, deleteOn: Date, locale: import('./i18n.js').Locale): Promise<void>,
+ *   sendInvitedInactiveWarning(to: string, disableOn: Date, locale: import('./i18n.js').Locale): Promise<void>,
  *   sendPasskeyNotice(to: string, kind: 'added' | 'removed', locale: import('./i18n.js').Locale): Promise<void>,
  *   sendAgentEmailCode?(to: string, code: string, agentName: string, locale: import('./i18n.js').Locale): Promise<void>,
  *   sendUserEmailCode?(to: string, code: string, locale: import('./i18n.js').Locale): Promise<void>,
@@ -159,6 +160,23 @@ export function buildInactiveWarningMail(config, locale, deleteOn) {
 }
 
 /**
+ * Build the warning for an invited account that will be disabled for inactivity (docs/invitations-plan.md,
+ * phase 5). Plain text with its own wording: it says the account will be disabled and that signing
+ * in keeps it. No Brevo template, because the inactivity template speaks of deletion.
+ * @param {import('./config.js').Config} config
+ * @param {import('./i18n.js').Locale} locale
+ * @param {Date} disableOn
+ */
+export function buildInvitedInactiveMail(config, locale, disableOn) {
+  const brand = config.brand.name;
+  const date = disableOn.toISOString().slice(0, 10);
+  return {
+    subject: t(locale, 'mail_invited_inactive_subject', { brand }),
+    text: t(locale, 'mail_invited_inactive_body', { brand, date }) + mailFooter(config, locale),
+  };
+}
+
+/**
  * Build the passkey notice (subject, text) for a person's account: a passkey was added or removed.
  * Plain text, no passkey name, no template. The link goes to the passkey page.
  * @param {import('./config.js').Config} config
@@ -273,6 +291,11 @@ export function createMailer(config, transport) {
         buildInactiveTemplateParams(config, locale, deleteOn),
       );
       if (template !== undefined) message.template = template;
+      await transport.send(message);
+    },
+    async sendInvitedInactiveWarning(to, disableOn, locale) {
+      /** @type {Message} */
+      const message = { to, ...buildInvitedInactiveMail(config, locale, disableOn) };
       await transport.send(message);
     },
     async sendPasskeyNotice(to, kind, locale) {

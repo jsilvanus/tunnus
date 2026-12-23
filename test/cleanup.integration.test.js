@@ -25,6 +25,7 @@ let failing = new Set();
 const mailer = {
   async sendCode() {},
   async sendPasskeyNotice() {},
+  async sendInvitedInactiveWarning() {},
   async sendInactiveWarning(
     /** @type {string} */ to,
     /** @type {Date} */ deleteOn,

@@ -17,6 +17,7 @@ import {
   verifySignin,
 } from '../passkeys.js';
 import { sendInBackground } from './interactions.js';
+import { recordSignIn } from '../oidc/loginActivity.js';
 import { rateLimit } from './rateLimit.js';
 import { passkeyPageCsp, refusedAsCrossSite } from './security.js';
 
@@ -244,6 +245,7 @@ export function registerPasskeyRoutes(router, deps) {
       );
     }
 
+    await recordSignIn(pool, user.id);
     startAccountSession(config, res, user.id);
     clearCookie(res, deps.names.challenge);
     await audit(pool, {

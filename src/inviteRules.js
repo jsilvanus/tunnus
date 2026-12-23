@@ -48,3 +48,18 @@ export const NAME_MAX_CHARS = 100;
 export function cleanName(raw) {
   return typeof raw === 'string' ? raw.replace(UNSAFE_TEXT, ' ').replace(/\s+/gu, ' ').trim() : '';
 }
+
+/**
+ * Whether a person may delete their own account (docs/invitations-plan.md, phase 5): an account that
+ * joined by invitation, that is a person, and that is neither an administrator nor in the group
+ * `admin`. Pending people may too, since they may withdraw. Pure: the caller passes the loaded user.
+ * @param {{ joined_by_invite?: boolean, account_type?: string, is_admin?: boolean, groups?: string[] }} user
+ */
+export function mayDeleteOwnAccount(user) {
+  return (
+    user.joined_by_invite === true &&
+    user.account_type === 'person' &&
+    !user.is_admin &&
+    !(user.groups ?? []).includes('admin')
+  );
+}

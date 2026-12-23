@@ -66,7 +66,7 @@ ${block}
  * @param {{
  *   basePath: string,
  *   csrf: string,
- *   people: Array<{ id: string, name: string | null, groups: string[], createdAt: unknown, state: string, action: 'recover' | 'reactivate' }>,
+ *   people: Array<{ id: string, name: string | null, groups: string[], createdAt: unknown, state: string, action: 'recover' | 'reactivate', note?: { key: string, date: Date } | null }>,
  *   notice?: string,
  *   error?: string,
  * }} p
@@ -88,7 +88,11 @@ export function peoplePage(ctx, p) {
 <td>${esc(person.name ?? '—')}</td>
 <td>${person.groups.map((g) => esc(g)).join(', ')}</td>
 <td>${esc(dateOf(ctx, person.createdAt))}</td>
-<td>${esc(t(locale, person.state === 'inactive' ? 'people_state_inactive' : 'people_state_active'))}</td>
+<td>${esc(t(locale, person.state === 'inactive' ? 'people_state_inactive' : 'people_state_active'))}${
+            person.note
+              ? `<br><span class="inv-muted">${esc(t(locale, person.note.key, { date: dateOf(ctx, person.note.date) }))}</span>`
+              : ''
+          }</td>
 <td style="text-align:right;white-space:nowrap">${button}</td>
 </tr>`;
         })

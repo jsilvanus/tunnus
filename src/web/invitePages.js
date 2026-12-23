@@ -44,7 +44,8 @@ const stateLabel = (ctx, state) => t(ctx.locale, `invitations_state_${state}`);
  * The verify block for a leader who has not confirmed recently. A person with an address confirms
  * by emailed code (the existing verify form, which returns here); one without uses a passkey.
  * @param {Ctx} ctx
- * @param {{ basePath: string, csrf: string, hasEmail: boolean, passkeysOn: boolean, intro?: string }} p
+ * @param {{ basePath: string, csrf: string, hasEmail: boolean, passkeysOn: boolean, intro?: string, next?: string }} p
+ *   next: where the emailed code leads back to (only the values /account/verify accepts)
  */
 export function invitationVerifyBlock(ctx, p) {
   const { locale } = ctx;
@@ -58,7 +59,7 @@ export function invitationVerifyBlock(ctx, p) {
   return `<p>${esc(t(locale, intro))}</p>
 <form method="post" action="${esc(p.basePath)}/account/verify">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
-<input type="hidden" name="next" value="invitations">
+<input type="hidden" name="next" value="${esc(p.next ?? 'invitations')}">
 <button>${esc(t(locale, 'send_email_code'))}</button></form>`;
 }
 

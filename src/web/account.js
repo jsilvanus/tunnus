@@ -38,6 +38,9 @@ import {
   setAgentGroups,
 } from '../agents.js';
 import { clientAcceptsAgents } from '../oidc/agentAccess.js';
+import { recordSignIn } from '../oidc/loginActivity.js';
+import { mayDeleteOwnAccount } from '../inviteRules.js';
+import { registerDeleteOwnRoutes } from './accountDelete.js';
 import { qrDataUrl } from '../qr.js';
 import {
   base32Decode,
@@ -349,9 +352,11 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     // A person waiting for approval (docs/invitations-plan.md) may open the account page, the
     // welcome page and sign out. Every other page goes to the welcome page, which says why.
     if (acct?.user.pending_approval) {
+      // /delete: a pending person may withdraw (docs/invitations-plan.md, phase 5).
       const open =
-        (req.method === 'GET' && (req.path === '/' || req.path === '/welcome')) ||
-        (req.method === 'POST' && req.path === '/logout');
+        (req.method === 'GET' &&
+          (req.path === '/' || req.path === '/welcome' || req.path === '/delete')) ||
+        (req.method === 'POST' && (req.path === '/logout' || req.path === '/delete'));
       if (open) return next();
       return void res.redirect(303, `${config.basePath}/account/welcome`);
     }
@@ -398,6 +403,34 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     unseal: (purpose, raw) => unseal(config.keyEncryptionSecret, purpose, raw),
     hasFreshProof: (req, acct) =>
       isFresh(config, parseCookies(String(req.headers.cookie ?? '')), acct.user.id),
+  });
+  /**
+   * Clear every sign-in cookie of the account pages, as sign-out does. Used after an account is
+   * deleted; the browser is signed out in every other way too.
+   * @param {any} res
+   */
+  const clearSignInCookies = (res) => {
+    clearCookie(res, COOKIE_SESSION);
+    clearCookie(res, COOKIE_CHALLENGE);
+    clearCookie(res, COOKIE_SETUP);
+    if (passkeysOn) {
+      clearCookie(res, COOKIE_FRESH);
+      clearCookie(res, COOKIE_PASSKEY);
+    }
+  };
+  // Own deletion (docs/invitations-plan.md, phase 5). Not gated by INVITES_ENABLED: accounts made
+  // earlier can still delete themselves. Only people who joined by invitation get the page.
+  registerDeleteOwnRoutes(router, {
+    config,
+    pool,
+    form,
+    resolveAccount,
+    ctxOf,
+    csrfOk: (sid, sent) => validCsrf(config.keyEncryptionSecret, sid, sent),
+    hasFreshProof: (req, acct) =>
+      isFresh(config, parseCookies(String(req.headers.cookie ?? '')), acct.user.id),
+    getProvider,
+    clearSignInCookies,
   });
   /**
    * Mark this browser fresh for passkey changes after an emailed code. Only when passkeys are on.
@@ -651,6 +684,8 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         invitesOn && (await mayInvite(pool, acct.user.id, config))
           ? { pendingCount: (await listPendingJoinsFor({ pool, config }, acct.user.id)).length }
           : undefined,
+      // Shown to a person who joined by invitation and may delete their own account.
+      deleteOwn: mayDeleteOwnAccount(acct.user),
     };
     res.send(accountPage(ctx, pageOptions));
   });
@@ -2142,6 +2177,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         }),
         3600,
       );
+      await recordSignIn(pool, user.id);
       setFresh(res, user.id);
       await audit(pool, {
         actorUserId: user.id,
@@ -2178,6 +2214,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           }),
           3600,
         );
+        await recordSignIn(pool, totp.userId);
         await audit(pool, {
           actorUserId: totp.userId,
           action: 'account_login_totp',
@@ -2375,6 +2412,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     const next =
       (passkeysOn && req.body.next === 'passkeys' && 'passkeys') ||
       (invitesOn && req.body.next === 'invitations' && 'invitations') ||
+      (req.body.next === 'delete' && 'delete') ||
       undefined;
     const issued = await issueCode(pool, {
       secret: config.keyEncryptionSecret,
@@ -2450,6 +2488,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     const after =
       (chal.next === 'passkeys' && passkeysOn && '/passkeys') ||
       (chal.next === 'invitations' && invitesOn && '/invitations') ||
+      (chal.next === 'delete' && '/delete') ||
       '';
     res.redirect(303, `${config.basePath}/account${after}`);
   });

@@ -1,6 +1,6 @@
 # Invitations: design and build phases
 
-Status: approved, being built in phases. Needs passkeys ([`passkeys-plan.md`](passkeys-plan.md)).
+Status: built (phases 1 to 5). Needs passkeys ([`passkeys-plan.md`](passkeys-plan.md)). For the owner: [`invitations.md`](invitations.md).
 
 ## Goal
 
@@ -81,6 +81,33 @@ Settled while building phase 4 (recovery, second passkey, reactivation):
 - **Second passkey prompt:** shown on the welcome and account pages to a person without an address who has exactly one passkey.
 - **Cleanup** deletes recovery links that were used, or expired more than a day ago. The count is logged, not added to the `cleanup` CLI result, so that output keeps its shape.
 - **Audit** (ids only): `recovery_link_created`, `recovery_link_used`, `user_reactivated`.
+
+## Phase 5 decisions
+
+Settled while building phase 5 (retention, own deletion, privacy notice):
+
+- **Activity** is `greatest(coalesce(last_login_at, created_at), retention_from)`. Every sign-in
+  route writes `last_login_at`: the OIDC interaction, the account passkey and emailed-code sign-ins,
+  the recovery link, and the join. A refresh-token grant counts too: `grant.success` already calls
+  the same throttled write (at most one write per person per hour), so no extra write was needed.
+- **Disabling and deletion** need `inactive_disabled_at`, which only the inactivity rule sets. An
+  administrator's disabling never sets it, so it is never deleted by the inactivity rule.
+- **Warnings** go to invited people with an address, `INVITE_ACCOUNT_INACTIVE_DAYS` minus
+  `INACTIVE_USER_WARN_DAYS` after the last activity, once per period. Their own wording (the account
+  is disabled, signing in keeps it), not the deletion template. People without an address see the
+  date on the leader's people page instead: "ending soon" within `INACTIVE_USER_WARN_DAYS` of being
+  disabled, and the deletion date for a disabled one.
+- **Feature off:** the rules still run for the accounts already made. The notice's invited section
+  shows only while invitations are on.
+- **`INVITE_ACCOUNT_DELETE_DAYS` below 1** turns deletion off at run time (start-up still checks
+  the value only when the feature is on).
+- **Own deletion** is not gated by `INVITES_ENABLED`, so people who joined earlier can still delete
+  themselves. It needs the browser's fresh proof (a passkey made in this browser, or an emailed code
+  confirmed in it, within ten minutes). The shared `last_email_verified_at` does not count.
+- **The subject event reason** for an own deletion is `admin`. The webhook contract documents only
+  `admin` and `inactive`; a `self` value would be a contract change for receivers. The audit row is
+  `user.deleted_self` (id only), so the two can be told apart inside the system.
+- **Pending people** may open `/account/delete` and delete themselves, so they can withdraw.
 
 Open, found while building phase 4 and not changed:
 

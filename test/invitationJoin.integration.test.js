@@ -1188,7 +1188,7 @@ describe('the cleaned name and the purpose', () => {
   it('cleans a name for storage', () => {
     expect(cleanName('  Pekka\u202e  Virtanen ')).toBe('Pekka Virtanen');
     expect(tr('fi', 'join_title')).toBe('Liity tällä kutsulla');
-    expect(tr('sv', 'invite_passkey_title')).toBe('Skapa en nyckel');
+    expect(tr('sv', 'invite_passkey_title')).toBe('Skapa en lösennyckel');
   });
 });
 

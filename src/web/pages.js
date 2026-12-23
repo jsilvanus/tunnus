@@ -1267,6 +1267,7 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  *   passkeys?: { count: number },
  *   secondPasskey?: boolean,
  *   invitations?: { pendingCount: number },
+ *   deleteOwn?: boolean,
  *   pendingApproval?: boolean,
  *   adminUsers?: {
  *     users: DirectoryUser[],
@@ -1808,6 +1809,7 @@ ${p.isActive !== false ? appsSection : ''}
 ${p.isActive !== false ? mcpSection : ''}
 ${p.isActive !== false ? mcpIdentitiesSection : ''}
 ${p.isActive !== false ? adminSection : ''}
+${p.deleteOwn ? `<p><a href="${esc(p.basePath)}/account/delete">${esc(t(locale, 'account_delete_link'))}</a></p>` : ''}
 <div class="actions" style="margin-top:1.5rem">
 ${totpAction}
 <form method="post" action="${esc(p.basePath)}/account/logout">

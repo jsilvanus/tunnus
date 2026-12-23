@@ -133,6 +133,17 @@ export async function startTunnus({
       mails.push({ to, code: '', link: '', locale, text: `deleted on ${deleteOn.toISOString()}` });
       await mailer.sendInactiveWarning(to, deleteOn, locale);
     },
+    /** @param {string} to @param {Date} disableOn @param {any} locale */
+    async sendInvitedInactiveWarning(to, disableOn, locale) {
+      mails.push({
+        to,
+        code: '',
+        link: '',
+        locale,
+        text: `disabled on ${disableOn.toISOString()}`,
+      });
+      await mailer.sendInvitedInactiveWarning(to, disableOn, locale);
+    },
     /** @param {string} to @param {'added' | 'removed'} kind @param {any} locale */
     async sendPasskeyNotice(to, kind, locale) {
       mails.push({ to, code: '', link: '', locale, text: `passkey ${kind}` });

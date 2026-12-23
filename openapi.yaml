@@ -1107,7 +1107,7 @@ components:
               description: |
                 Stable machine-readable code: `invalid_request` (400),
                 `unauthorized` (401), `forbidden` (403), `not_found` (404),
-                `conflict`, `last_admin`, `default_group`, `key_active`,
+                `conflict`, `last_admin`, `default_group`, `group_not_invitable`, `key_active`,
                 `email_required`, `client_managed_by_file`, `agent_account` (409),
                 `rate_limited` (429), `internal` (500).
             message: { type: string }

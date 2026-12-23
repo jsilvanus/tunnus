@@ -25,6 +25,8 @@ export const RECOVERY_HOURS = 24;
 /** Days after use or expiry before the cleanup job deletes a link (src/jobs/cleanup.js). */
 export const RECOVERY_KEEP_DAYS = 1;
 
+const DAY_MS = 86_400_000;
+
 /**
  * @typedef {import('pg').Pool | import('pg').PoolClient} Db
  * @typedef {{
@@ -158,6 +160,7 @@ export async function listRecoverablePeople({ pool, config }, leaderId) {
      SELECT u.id, u.display_name, u.account_type, u.email, u.status, u.activates_at,
             u.disables_at, u.inactive_disabled_at, u.joined_by_invite, u.pending_approval,
             u.is_admin, u.invited_by, u.created_at,
+            greatest(coalesce(u.last_login_at, u.created_at), u.retention_from) AS activity_at,
             COALESCE(array_agg(DISTINCT g.id) FILTER (WHERE g.id IS NOT NULL), '{}') AS group_ids,
             COALESCE(array_agg(DISTINCT g.name) FILTER (WHERE g.id IS NOT NULL), '{}') AS group_names
        FROM candidates c
@@ -169,12 +172,30 @@ export async function listRecoverablePeople({ pool, config }, leaderId) {
     [leaderId],
   );
   const out = [];
+  const now = Date.now();
+  const inactiveDays = config.invites.accountInactiveDays;
+  const deleteDays = config.invites.accountDeleteDays;
+  const warnDays = config.retention.inactiveUserWarnDays;
   for (const row of rows) {
     /** @type {'recover' | 'reactivate'} */
     const action = row.status === 'disabled' ? 'reactivate' : 'recover';
     const target = /** @type {TargetRow} */ (/** @type {unknown} */ (row));
     if (!targetEligible(target, { reactivate: action === 'reactivate' })) continue;
     if (!leaderMayGive(target, String(leaderId), giveable)) continue;
+    // A note with a date, for a person without an address (see docs/invitations-plan.md, phase 5):
+    // "ending soon" when the account is disabled within the warning window, and the deletion date
+    // for one already disabled. The leader cannot see anything else about the inactivity rules.
+    /** @type {{ key: string, date: Date } | null} */
+    let note = null;
+    if (action === 'reactivate' && deleteDays >= 1) {
+      const date = new Date(new Date(row.inactive_disabled_at).getTime() + deleteDays * DAY_MS);
+      note = { key: 'people_deleted_on', date };
+    } else if (action === 'recover' && inactiveDays > 0 && row.email === null) {
+      const disableOn = new Date(new Date(row.activity_at).getTime() + inactiveDays * DAY_MS);
+      if (disableOn.getTime() - now <= warnDays * DAY_MS) {
+        note = { key: 'people_ending_soon', date: disableOn };
+      }
+    }
     out.push({
       id: String(row.id),
       name: row.display_name,
@@ -182,6 +203,7 @@ export async function listRecoverablePeople({ pool, config }, leaderId) {
       createdAt: row.created_at,
       state: /** @type {'active' | 'inactive'} */ (action === 'reactivate' ? 'inactive' : 'active'),
       action,
+      note,
     });
   }
   return out;
@@ -291,8 +313,8 @@ export async function findOpenRecoveryLink(db, config, token) {
  * transaction: the person's row is locked, then the link; the link must still be open and its
  * leader must still may recover the person. Then the link is marked used, the person's passkeys
  * and their pending challenges are deleted, the new passkey is stored, every session of the
- * person and their agents is revoked, and their sessions_valid_from is set, so an account cookie
- * from before is refused. The back-channel logouts go out after the commit (endRecoveredSessions).
+ * person and their agents is revoked, and their sessions_valid_from is set from the app clock, so an
+ * account cookie from before is refused. The back-channel logouts go out after the commit (endRecoveredSessions).
  *
  * Two people using one link: the second waits for the first's lock, then finds the link used and
  * gets `invalid`. A failed passkey never reaches this function, so it uses nothing.
@@ -302,6 +324,9 @@ export async function findOpenRecoveryLink(db, config, token) {
  */
 export async function useRecoveryLink({ pool, config }, input) {
   const { token, linkId, userId, check, ip = null } = input;
+  // The app clock, not the database's: an account cookie is compared with this value in the app
+  // (sessionAccount), so both must come from the same clock or a fast database refuses new cookies.
+  const usedAt = new Date();
   try {
     return await inTransaction(pool, async (client) => {
       const { rows: seen } = await client.query(
@@ -342,10 +367,10 @@ export async function useRecoveryLink({ pool, config }, input) {
       await client.query('DELETE FROM passkey_challenges WHERE user_id = $1', [userId]);
       await client.query('DELETE FROM passkeys WHERE user_id = $1', [userId]);
       await storePasskey(client, userId, check, config.passkeys.rpId);
-      await client.query(
-        'UPDATE users SET sessions_valid_from = now() WHERE id = ANY($1::uuid[])',
-        [accountIds],
-      );
+      await client.query('UPDATE users SET sessions_valid_from = $2 WHERE id = ANY($1::uuid[])', [
+        accountIds,
+        usedAt,
+      ]);
       await audit(client, {
         actorUserId: userId,
         action: 'recovery_link_used',

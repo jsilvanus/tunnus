@@ -378,6 +378,18 @@ When the feature is off, a malformed number still stops start-up, but a value ou
 range does not, so a disabled instance keeps its old settings. Read the other
 requirements again before turning it on.
 
+Invited accounts follow their own inactivity rules, which run whether or not the feature is on:
+
+- An invited account with no sign-in for `INVITE_ACCOUNT_INACTIVE_DAYS` is disabled (`0` never).
+  An account with an address is warned `INACTIVE_USER_WARN_DAYS` before that, once.
+- An account disabled this way is deleted `INVITE_ACCOUNT_DELETE_DAYS` after the disabling. A
+  value below 1 turns the deletion off. An administrator's disabling is never deleted by this rule.
+- A reactivated account gets a full new period from the reactivation.
+- The global rules (`INACTIVE_USER_DELETE_DAYS`, `INACTIVE_USER_WARN_DAYS`) skip invited accounts.
+
+People can delete their own invited account on `/account/delete`. Owners: see
+[`invitations.md`](invitations.md).
+
 ```
 PASSKEYS_ENABLED=true
 INVITES_ENABLED=true

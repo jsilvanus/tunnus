@@ -260,6 +260,42 @@ Administrator actions on agents are audited as ordinary admin calls (`admin.upda
   is reused, the new holder can be linked to the old account in that app. Apps that link by email
   should check `account_type` and `sub` first.
 
+## Invited accounts
+
+Invited people may have no address and no staff role (see [`invitations-plan.md`](invitations-plan.md)
+and, for owners, [`invitations.md`](invitations.md)). This section says what the threats are and
+what limits them.
+
+- **A forwarded link.** A link is a bearer secret: whoever has it can join until it expires, is used
+  up or is revoked. It is 32 random bytes, stored only as an HMAC, shown once and never logged. A link
+  for one person is single-use and needs no approval, so a link forwarded before it is used gives the
+  account to the forwarder, with the link's groups. Links for several people wait for approval by
+  name, which is the check against a forwarded multi-use link. Keep links short-lived (`INVITE_DEFAULT_DAYS`,
+  `INVITE_MAX_DAYS`).
+- **A leader takes over an account.** A leader can make a sign-in link for a person they may help.
+  The limits: the leader must hold every group the person holds; no administrator, no member of the
+  group `admin`, and no account with an address (except a reactivation of an account disabled for
+  inactivity) can be the target; the link lasts 24 hours and works once; the person's old passkeys
+  are removed, their sessions and their agents' sessions end, and back-channel logouts are sent. The
+  link and its use are audited with ids only. The residual risk is the trust placed in the leader
+  role, so choose the leaders with that in mind, and review the audit trail.
+- **A shared phone.** A passkey on a shared device signs that device in. An account cookie lasts up to
+  an hour and cannot be revoked row by row. A recovery sets `sessions_valid_from`, so a cookie from
+  before it is refused. Known gap, open: an administrator removing passkeys or revoking a person's
+  sessions does not end an account cookie, which lasts until it expires. Tell people to sign out on
+  shared devices.
+- **Deleting your own account.** The page needs a fresh proof in the same browser (a passkey or an
+  emailed code, within ten minutes), the CSRF token, the same-origin check and a ticked box. A
+  stolen session without the fresh proof cannot delete the account. Administrators cannot use it. The
+  deletion is audited as `user.deleted_self` with the id only. Subscribers receive `user.deleted` with
+  reason `admin` (the contract documents only `admin` and `inactive`).
+- **Accounts left behind.** Invited accounts with no sign-in for the period are disabled, then
+  deleted (see [`deployment.md`](deployment.md#invitations)). Warnings go to an address only; a person
+  without one is visible to the leaders who may help them as a date. A disabled account's marker can
+  only be set by the inactivity rule, so an administrator's decision is never overridden by it.
+- **What is logged.** Names, addresses, purposes, links and codes are never logged or audited. Audit
+  rows and log lines carry ids and actions only.
+
 ## Other points
 
 - Responses for known and unknown addresses are the same. Mail sending runs in

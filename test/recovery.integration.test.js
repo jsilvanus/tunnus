@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { deleteEndedRecoveryLinks } from '../src/jobs/cleanup.js';
 import { createSubscription } from '../src/subjects/events.js';
 import { findOpenRecoveryLink, mayRecover, recoveryTokenHash } from '../src/recovery.js';
+import { unseal } from '../src/web/sealed.js';
 import * as passkeys from '../src/passkeys.js';
 import { createAuthenticator } from './helpers/authenticator.js';
 import { startAdmin } from './helpers/admin.js';
@@ -682,6 +683,46 @@ describe('using the link', () => {
     expect((await finishRecovery(await startRecovery(token))).status).toBe(303);
     const after = await fetch(`${t.issuer}/account`, { headers: { cookie }, redirect: 'manual' });
     expect(await after.text()).not.toContain('Dora Cookie');
+  });
+
+  it('sets sessions_valid_from from the app clock: the new cookie is accepted, the old one refused', async () => {
+    const boss = await leader(['leaders', 'rota']);
+    const someone = await target(['rota'], { inviter: boss.id, name: 'Erin Clock' });
+    const b = await signIn(someone.auth);
+    const oldCookie = b.cookieHeader(`${t.issuer}/account`);
+    const token = /** @type {string} */ ((await makeLink(boss, someone.id)).token);
+    const done = await finishRecovery(await startRecovery(token));
+    expect(done.status).toBe(303);
+    const newCookie = (done.cookies.find((c) => c.startsWith('tunnus_account=')) ?? '').split(
+      ';',
+    )[0];
+    expect(newCookie).not.toBe('');
+
+    // A cookie's issue time is its expiry less the hour it lasts (ACCOUNT_SESSION_MS).
+    const issuedAt = (/** @type {string} */ cookie) => {
+      // Cookies are URL-encoded on the way out (express), so decode before unsealing.
+      const raw = decodeURIComponent(/tunnus_account=([^;]+)/.exec(cookie)?.[1] ?? '');
+      const data = unseal(t.config.keyEncryptionSecret, 'account-session', raw);
+      return data.exp - 60 * 60 * 1000;
+    };
+    const validFrom = new Date(
+      (await rowsOf('SELECT sessions_valid_from FROM users WHERE id = $1', [someone.id]))[0]
+        .sessions_valid_from,
+    ).getTime();
+    // Set from the app clock before the new cookie was issued, after the old one.
+    expect(issuedAt(oldCookie)).toBeLessThan(validFrom);
+    expect(validFrom).toBeLessThanOrEqual(issuedAt(newCookie));
+
+    const withNew = await fetch(`${t.issuer}/account`, {
+      headers: { cookie: newCookie },
+      redirect: 'manual',
+    });
+    expect(await withNew.text()).toContain('Erin Clock');
+    const withOld = await fetch(`${t.issuer}/account`, {
+      headers: { cookie: oldCookie },
+      redirect: 'manual',
+    });
+    expect(await withOld.text()).not.toContain('Erin Clock');
   });
 
   it('exactly one of two people using one link at once succeeds', async () => {
