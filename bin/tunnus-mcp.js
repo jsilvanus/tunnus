@@ -102,10 +102,49 @@ async function main() {
                   return /** @type {Promise<{ keys: any[] }>} */ (res.json());
                 },
               }),
+              // This process has no database: the admin check is the remote admin API's own, asked
+              // with the same token (GET /me answers 200 only for an active is_admin token).
+              isActiveAdmin: async (/** @type {string} */ _userId, /** @type {string} */ token) => {
+                const res = await fetch(`${config.url}/admin/api/v1/me`, {
+                  headers: { authorization: `Bearer ${token}` },
+                });
+                return res.ok;
+              },
             };
           })()
         : undefined;
-    const app = createMcpHttpApp({ spec, url: config.url, oauth });
+    // This process has no database, so a tun_ token is verified remotely: GET /me answers 200 only
+    // for an active admin token, and its body names the user and the token. Any other outcome
+    // (refusal, missing fields, network error) refuses the request.
+    /**
+     * @param {string} token
+     * @returns {Promise<
+     *   | { ok: true, user: { id: string, email?: string }, token: { id: string, label?: string } }
+     *   | { ok: false, reason: string }
+     * >}
+     */
+    const resolveTokenUser = async (token) => {
+      try {
+        const res = await fetch(`${config.url}/admin/api/v1/me`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return { ok: false, reason: 'invalid_token' };
+        const body = /** @type {any} */ (await res.json());
+        const user = body?.user;
+        const tokenInfo = body?.token;
+        if (typeof user?.id !== 'string' || typeof tokenInfo?.id !== 'string') {
+          return { ok: false, reason: 'invalid_token' };
+        }
+        return {
+          ok: true,
+          user: { id: user.id, email: user.email },
+          token: { id: tokenInfo.id, label: tokenInfo.label },
+        };
+      } catch {
+        return { ok: false, reason: 'invalid_token' };
+      }
+    };
+    const app = createMcpHttpApp({ spec, url: config.url, oauth, resolveTokenUser });
     app.listen(port, host, () => {
       process.stderr.write(`tunnus-mcp listening on http://${host}:${port}/mcp\n`);
     });

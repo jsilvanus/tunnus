@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import express from 'express';
 import { isAccountUsable, loadUser } from '../accounts.js';
 import { audit } from '../audit.js';
+import { activeAdminById } from '../admin/auth.js';
 import { consume, getVerified, issueCode, verifyCode } from '../codes.js';
 import { isValidEmail } from '../emailAddress.js';
 import {
@@ -464,8 +465,8 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     let userRowsForMcp = { rows: [] };
     /** @type {any[]} */
     let subjectsForMcp = [];
-    if (acct.user.groups.includes('admin')) {
-      const [state, subjects, tokenRows, userRows] = await Promise.all([
+    if (isStaffUser(acct.user)) {
+      const [state, subjects, tokenRows, userRows, adminCheck] = await Promise.all([
         getDbMcpState(pool, acct.user.id),
         listMcpIdentityDirectory(pool, acct.user.id),
         pool.query(
@@ -477,6 +478,8 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         pool.query(
           "SELECT id, email, display_name FROM users WHERE status = 'active' AND account_type = 'person' ORDER BY display_name, email LIMIT 500",
         ),
+        // Running changes needs an active is_admin, read fresh (the group alone is not enough).
+        activeAdminById(pool, acct.user.id),
       ]);
       tokenRowsForMcp = tokenRows;
       userRowsForMcp = userRows;
@@ -485,6 +488,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         fixedTimeRunning: isFixedTimeRunning(state),
         remainingMinutes: Math.ceil(getFixedTimeRemainingMs(state) / 60000),
         listLocked: Boolean(state.listLocked),
+        canRunChanges: Boolean(adminCheck?.ok),
         commitList: state.commitList,
         notice: typeof req.query.mcp_notice === 'string' ? req.query.mcp_notice : undefined,
         error: typeof req.query.mcp_error === 'string' ? req.query.mcp_error : undefined,
@@ -616,7 +620,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       }
     }
 
-    if (acct.user.groups.includes('admin')) {
+    if (isStaffUser(acct.user)) {
       const oauthClients = new Map();
       for (const row of grantRows) {
         const payload = row.payload ?? {};
@@ -1432,8 +1436,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
   router.get('/account/mcp-identities', async (req, res) => {
     const acct = await resolveAccount(req, res);
     if (!acct) return void res.redirect(302, `${config.basePath}/account`);
-    if (!acct.user.groups.includes('admin'))
-      return void res.status(403).send('Forbidden: admin only');
+    if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
     const [subjects, userRows, grantRows, tokenRows] = await Promise.all([
       listMcpIdentityDirectory(pool, acct.user.id),
       pool.query(
@@ -1512,8 +1515,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!acct) return void res.redirect(302, `${config.basePath}/account`);
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf))
       return void res.status(403).send('Invalid CSRF token');
-    if (!acct.user.groups.includes('admin'))
-      return void res.status(403).send('Forbidden: admin only');
+    if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
     const authKind = String(req.body.authKind ?? 'oauth');
     if (authKind !== 'oauth' && authKind !== 'admin_token')
       return void identityRedirect(res, 'Invalid MCP credential type.', true);
@@ -1553,8 +1555,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!acct) return void res.redirect(302, `${config.basePath}/account`);
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf))
       return void res.status(403).send('Invalid CSRF token');
-    if (!acct.user.groups.includes('admin'))
-      return void res.status(403).send('Forbidden: admin only');
+    if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
     const userId = String(req.body.userId ?? '').trim();
     const label = String(req.body.label ?? '').trim();
     try {
@@ -1578,8 +1579,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!acct) return void res.redirect(302, `${config.basePath}/account`);
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf))
       return void res.status(403).send('Invalid CSRF token');
-    if (!acct.user.groups.includes('admin'))
-      return void res.status(403).send('Forbidden: admin only');
+    if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
     try {
       await addMcpPseudonym(pool, {
         ownerUserId: acct.user.id,
@@ -1598,8 +1598,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!acct) return void res.redirect(302, `${config.basePath}/account`);
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf))
       return void res.status(403).send('Invalid CSRF token');
-    if (!acct.user.groups.includes('admin'))
-      return void res.status(403).send('Forbidden: admin only');
+    if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
     await deleteMcpPseudonym(pool, {
       ownerUserId: acct.user.id,
       pseudonymId: String(req.body.pseudonymId ?? ''),
@@ -1612,8 +1611,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!acct) return void res.redirect(302, `${config.basePath}/account`);
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf))
       return void res.status(403).send('Invalid CSRF token');
-    if (!acct.user.groups.includes('admin'))
-      return void res.status(403).send('Forbidden: admin only');
+    if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
     const linked = await linkMcpIdentitySubject(pool, {
       ownerUserId: acct.user.id,
       subjectId: String(req.body.subjectId ?? ''),
@@ -1633,8 +1631,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!acct) return void res.redirect(302, `${config.basePath}/account`);
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf))
       return void res.status(403).send('Invalid CSRF token');
-    if (!acct.user.groups.includes('admin'))
-      return void res.status(403).send('Forbidden: admin only');
+    if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
     try {
       const [authKind, authClientKey] = String(req.body.credential ?? '').split('|');
       if ((authKind !== 'oauth' && authKind !== 'admin_token') || !authClientKey)
@@ -1689,7 +1686,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       }
       return void res.status(403).send('Invalid CSRF token');
     }
-    if (!acct.user.groups.includes('admin')) {
+    if (!isStaffUser(acct.user)) {
       if (req.headers.accept?.includes('application/json') || req.is('json')) {
         return void res.status(403).json({ ok: false, error: 'Forbidden: admin only' });
       }
@@ -1811,8 +1808,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!acct) return void res.redirect(302, `${config.basePath}/account`);
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf))
       return void res.status(403).send('Invalid CSRF token');
-    if (!acct.user.groups.includes('admin'))
-      return void res.status(403).send('Forbidden: admin only');
+    if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
     const updated = await extendMcpIdentityRef(pool, {
       ownerUserId: acct.user.id,
       refId: String(req.body.refId ?? ''),
@@ -1829,8 +1825,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!acct) return void res.redirect(302, `${config.basePath}/account`);
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf))
       return void res.status(403).send('Invalid CSRF token');
-    if (!acct.user.groups.includes('admin'))
-      return void res.status(403).send('Forbidden: admin only');
+    if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
     const revoked = await revokeMcpIdentityRef(pool, {
       ownerUserId: acct.user.id,
       refId: String(req.body.refId ?? ''),
@@ -1921,7 +1916,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)) {
       return void res.status(403).send('Invalid CSRF token');
     }
-    if (!acct.user.groups.includes('admin')) {
+    if (!isStaffUser(acct.user)) {
       return void res.status(403).send('Forbidden: admin only');
     }
     const action = String(req.body.action ?? '');
@@ -1956,7 +1951,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)) {
       return void res.status(403).send('Invalid CSRF token');
     }
-    if (!acct.user.groups.includes('admin')) {
+    if (!isStaffUser(acct.user)) {
       return void res.status(403).send('Forbidden: admin only');
     }
     const locked = req.body.locked === 'true';
@@ -1975,7 +1970,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)) {
       return void res.status(403).send('Invalid CSRF token');
     }
-    if (!acct.user.groups.includes('admin')) {
+    if (!isStaffUser(acct.user)) {
       return void res.status(403).send('Forbidden: admin only');
     }
     await clearDbMcpCommitList(pool, { userId: acct.user.id });
@@ -1993,7 +1988,9 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)) {
       return void res.status(403).send('Invalid CSRF token');
     }
-    if (!acct.user.groups.includes('admin')) {
+    // Running a commit list is the admin API itself: an active is_admin, read fresh. The admin group
+    // alone is not enough, and the session's user object can be stale.
+    if (!(await activeAdminById(pool, acct.user.id)).ok) {
       return void res.status(403).send('Forbidden: admin only');
     }
     const state = await getDbMcpState(pool, acct.user.id);

@@ -195,7 +195,7 @@ export const handlers = {
     const pattern = q === undefined ? null : `%${escapeLike(q)}%`;
     const namePattern = name === undefined ? null : `%${escapeLike(name)}%`;
     const titlePattern = title === undefined ? null : `%${escapeLike(title)}%`;
-    const after = emailKeyset(ctx.query.cursor);
+    const after = emailKeyset(ctx.query.cursor, ctx.config.keyEncryptionSecret);
     const { rows } = await ctx.pool.query(
       `${USER_SELECT}
         WHERE ($18::text = 'all' OR u.account_type = $18)
@@ -251,7 +251,12 @@ export const handlers = {
         after.id,
       ],
     );
-    const result = page(rows, limit, (row) => ({ email: row.email, id: row.id }));
+    const result = page(
+      rows,
+      limit,
+      (row) => ({ email: row.email, id: row.id }),
+      ctx.config.keyEncryptionSecret,
+    );
     return { body: { items: result.items.map(userJson), next_cursor: result.next_cursor } };
   },
 

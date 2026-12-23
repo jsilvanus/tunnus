@@ -85,6 +85,7 @@ describe('accountPage rendering', () => {
         fixedTimeRunning: false,
         remainingMinutes: 0,
         listLocked: false,
+        canRunChanges: true,
         commitList: [
           {
             id: 'c-1',
@@ -122,6 +123,7 @@ describe('accountPage rendering', () => {
         fixedTimeRunning: true,
         remainingMinutes: 12,
         listLocked: true,
+        canRunChanges: true,
         commitList: [
           {
             id: 'c-1',
@@ -144,6 +146,42 @@ describe('accountPage rendering', () => {
     expect(html).toContain('Commit actions (1)');
     expect(html).not.toContain('Lock the list before committing');
   });
+  it('hides the lease and commit controls from a group-only admin, with a notice', () => {
+    const html = accountPage(ctx, {
+      basePath: '',
+      email: 'group@example.org',
+      displayName: 'Group Admin',
+      groups: ['admin'],
+      totpEnabled: true,
+      freshEmail: true,
+      csrf: 'csrf-1',
+      mcp: {
+        fixedTimeRunning: false,
+        remainingMinutes: 0,
+        listLocked: true,
+        canRunChanges: false,
+        commitList: [
+          {
+            id: 'c-1',
+            operationId: 'createGroup',
+            command: 'groups create',
+            summary: 'Create group',
+            method: 'post',
+            path: '/groups',
+            params: {},
+            stagedAt: '2026-11-21T12:00:00Z',
+          },
+        ],
+      },
+    });
+    expect(html).toContain('MCP Mutative Actions');
+    expect(html).toContain('Running changes needs full administrator rights');
+    expect(html).not.toContain('Allow for 15 minutes');
+    expect(html).not.toContain('/account/mcp/lease');
+    expect(html).not.toContain('Commit actions (1)');
+    expect(html).not.toContain('/account/mcp/commit');
+    expect(html).toContain('Clear list');
+  });
 });
 
 describe('createAccountRouter MCP endpoints', () => {
@@ -165,6 +203,9 @@ describe('createAccountRouter MCP endpoints', () => {
           return {
             rows: [adminUser],
           };
+        }
+        if (sql.includes('is_admin FROM users WHERE id')) {
+          return { rows: [{ ...adminUser, is_admin: isAdmin }] };
         }
         if (sql.includes('totp_enabled_at, last_email_verified_at FROM users')) {
           return {

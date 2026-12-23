@@ -17,7 +17,12 @@ import {
   stageAction,
 } from '../client/mcpState.js';
 import { clientOperations } from '../client/operations.js';
-import { mapIdentitySchema, mapOperationInput, projectOperationOutput } from './identity.js';
+import {
+  mapIdentitySchema,
+  mapOperationInput,
+  projectOperationOutput,
+  REDACTED_MCP_USER,
+} from './identity.js';
 
 /** @typedef {import('../client/operations.js').ClientOperation} ClientOperation */
 
@@ -26,12 +31,42 @@ export const SERVER_VERSION = JSON.parse(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
 ).version;
 
-export function serverInstructions(accountUrl = '/account') {
+/** Direct identity fields of a staged body. Their plain values are not shown in restricted modes. */
+const STAGED_IDENTITY_FIELDS = new Set(['email', 'display_name', 'title', 'phone_number']);
+
+/**
+ * Restricted modes: a staged value under an identity field (at any depth) shows as the fixed
+ * redacted value, unless it is a pseudo:/ref: reference that the client itself can use. Other
+ * values are copied as they are.
+ * @param {any} value
+ * @returns {any}
+ */
+export function redactStagedIdentity(value) {
+  if (Array.isArray(value)) return value.map(redactStagedIdentity);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => {
+      if (!STAGED_IDENTITY_FIELDS.has(key)) return [key, redactStagedIdentity(child)];
+      if (child === null || child === undefined) return [key, child];
+      if (typeof child === 'string' && /^(pseudo|ref):/.test(child)) return [key, child];
+      return [key, REDACTED_MCP_USER];
+    }),
+  );
+}
+
+/**
+ * @param {string} [accountUrl]
+ * @param {{ cli?: boolean }} [options] `cli: false` leaves out the CLI (the hosted server's list is not
+ *   the CLI's local state file).
+ */
+export function serverInstructions(accountUrl = '/account', { cli = true } = {}) {
   return (
     'Tunnus admin API. Each tool is one operation of the admin API. Mutative actions are staged ' +
     'into a commit list unless a 15-minute fixed-time window is active. ' +
-    `Users can manage the 15-minute lease, lock/unlock the commit list, and review/execute staged actions at ${accountUrl} (or via CLI). ` +
-    'Admin token management is not available here; it needs the tunnus CLI.'
+    `Users can manage the 15-minute lease, lock/unlock the commit list, and review/execute staged actions at ${accountUrl}${cli ? ' (or via CLI)' : ''}. ` +
+    (cli
+      ? 'Admin token management is not available here; it needs the tunnus CLI.'
+      : 'Admin token management is not available here.')
   );
 }
 
@@ -274,13 +309,23 @@ export function createMcpServer({
     resolvedCache.set(cacheKey, result);
     return result;
   };
-  /** @param {string} value */
-  const representIdentityUser = async (value) => {
-    if (representedCache.has(value)) return representedCache.get(value);
-    if (!identity?.representUser) throw new Error('Restricted MCP identity context is unavailable');
-    const result = await identity.representUser(value);
-    representedCache.set(value, result);
-    return result;
+  /**
+   * Cache the pending promise, not the result: items in one response are mapped in parallel, and a
+   * result cache would miss each of them and mint several refs for the same person.
+   * @param {string} value
+   */
+  const representIdentityUser = (value) => {
+    let pending = representedCache.get(value);
+    if (!pending) {
+      if (!identity?.representUser) {
+        return Promise.reject(new Error('Restricted MCP identity context is unavailable'));
+      }
+      pending = identity.representUser(value);
+      representedCache.set(value, pending);
+      // A failed lookup is not kept, so a later request can try again.
+      pending.catch(() => representedCache.delete(value));
+    }
+    return pending;
   };
   const tools = mcpTools(spec, identityMode);
   const byName = new Map(tools.map((t) => [t.name, t]));
@@ -304,7 +349,11 @@ export function createMcpServer({
     saveState({ statePath: resolvedPath, state: s, writeFile, mkdir });
   };
 
-  const instructions = serverInstructions(resolvedAccountUrl);
+  // The hosted server (stateStore) keeps its list in the database, which the CLI cannot reach.
+  const cli = !stateStore;
+  const cliCommit = cli ? ' (or CLI with "tunnus mcp commit")' : '';
+  const cliStage = cli ? ' (or run "tunnus mcp commit" on CLI)' : '';
+  const instructions = serverInstructions(resolvedAccountUrl, { cli });
   const server = new Server(
     { name: SERVER_NAME, version: SERVER_VERSION },
     { capabilities: { tools: {} }, instructions },
@@ -359,17 +408,22 @@ export function createMcpServer({
                 };
                 return {
                   ...item,
-                  params: await mapIdentitySchema(
-                    item.params ?? {},
-                    paramSchema,
-                    representIdentityUser,
-                    'output',
+                  // The stored list is unchanged; only this view is redacted.
+                  params: redactStagedIdentity(
+                    await mapIdentitySchema(
+                      item.params ?? {},
+                      paramSchema,
+                      representIdentityUser,
+                      'output',
+                    ),
                   ),
-                  body: await mapIdentitySchema(
-                    item.body,
-                    op.bodySchema,
-                    representIdentityUser,
-                    'output',
+                  body: redactStagedIdentity(
+                    await mapIdentitySchema(
+                      item.body,
+                      op.bodySchema,
+                      representIdentityUser,
+                      'output',
+                    ),
                   ),
                   stagedBy: item.stagedBy ? { label: item.stagedBy.label ?? 'MCP client' } : null,
                 };
@@ -390,10 +444,15 @@ export function createMcpServer({
     }
 
     if (tool.name === 'clearCommitList') {
+      const lockedMessage =
+        `The commit list is locked for review or execution and cannot be cleared. ` +
+        `Direct the user to ${resolvedAccountUrl} to unlock the list first.`;
       if (stateStore?.clearCommitList) {
-        await stateStore.clearCommitList({ userId });
+        const res = await stateStore.clearCommitList({ userId, refuseLocked: true });
+        if (res?.ok === false) return errorResult(lockedMessage);
       } else {
         const state = await getState();
+        if (state.listLocked) return errorResult(lockedMessage);
         clearCommitList(state);
         await persistState(state);
       }
@@ -407,14 +466,14 @@ export function createMcpServer({
       if (identityMode !== 'open') {
         return errorResult(
           `Executing staged actions is disabled for MCP in restricted identity mode (${identityMode}). ` +
-            `Review and execute the staged commit list on the web interface at ${resolvedAccountUrl} (or CLI with "tunnus mcp commit").`,
+            `Review and execute the staged commit list on the web interface at ${resolvedAccountUrl}${cliCommit}.`,
         );
       }
       const state = await getState();
       if (!isFixedTimeRunning(state)) {
         return errorResult(
           'Commit list can only be executed by MCP when a fixed-time window is running. ' +
-            `Execute it on the web interface at ${resolvedAccountUrl} (or CLI with "tunnus mcp commit"), or activate a 15-minute window at ${resolvedAccountUrl}.`,
+            `Execute it on the web interface at ${resolvedAccountUrl}${cliCommit}, or activate a 15-minute window at ${resolvedAccountUrl}.`,
         );
       }
       if (!state.listLocked) {
@@ -555,7 +614,7 @@ export function createMcpServer({
 
       if (state.mode === 'disabled' && (identityMode === 'open' || !isFixedTimeRunning(state))) {
         return errorResult(
-          `Mutative actions are currently disabled for MCP. Direct the user to ${resolvedAccountUrl} to enable a 15-minute direct window or allow staging (or run "tunnus mcp allow" on CLI).`,
+          `Mutative actions are currently disabled for MCP. Direct the user to ${resolvedAccountUrl} to enable a 15-minute direct window or allow staging${cli ? ' (or run "tunnus mcp allow" on CLI)' : ''}.`,
         );
       }
 
@@ -599,7 +658,7 @@ export function createMcpServer({
         command: tool.operation.command,
         message:
           `Action staged to commit list (${stagedId}): ${tool.operation.command}. ` +
-          `Direct the user to ${resolvedAccountUrl} to review and commit staged actions or enable a 15-minute direct execution window (or run "tunnus mcp commit" on CLI).`,
+          `Direct the user to ${resolvedAccountUrl} to review and commit staged actions or enable a 15-minute direct execution window${cliStage}.`,
       };
       return {
         content: [{ type: 'text', text: structured.message }],

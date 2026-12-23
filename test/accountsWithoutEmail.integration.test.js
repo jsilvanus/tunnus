@@ -418,20 +418,20 @@ describe('paging across the address border', () => {
     }
   });
 
-  it('still accepts an old cursor that carries only the address', async () => {
+  it('refuses a plain cursor from before sealing, even one that carries only the address', async () => {
     const all = /** @type {any[]} */ (await allPages('/users', 200));
     const first = all.find((/** @type {any} */ u) => u.email !== null);
-    const oldCursor = Buffer.from(JSON.stringify({ email: first.email }), 'utf8').toString(
+    const plainCursor = Buffer.from(JSON.stringify({ email: first.email }), 'utf8').toString(
       'base64url',
     );
-    const res = await t.api('GET', `/users?limit=2&cursor=${oldCursor}`);
-    expect(res.status).toBe(200);
-    const at = all.indexOf(first);
-    expect(res.body.items.map((/** @type {any} */ u) => u.id)).toEqual(
-      all.slice(at + 1, at + 3).map((u) => u.id),
-    );
+    const res = await t.api('GET', `/users?limit=2&cursor=${plainCursor}`);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('invalid_request');
     // A cursor with neither shape is refused.
-    const bad = await t.api('GET', `/users?cursor=${encodeCursor({ id: 'x' })}`);
+    const bad = await t.api(
+      'GET',
+      `/users?cursor=${encodeCursor({ id: 'x' }, t.config.keyEncryptionSecret)}`,
+    );
     expect(bad.status).toBe(400);
   });
 });

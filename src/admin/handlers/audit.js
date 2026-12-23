@@ -1,5 +1,6 @@
 import { AdminError } from '../errors.js';
 import { decodeCursor, page } from '../paging.js';
+import { projectAuditDetails } from '../../mcp/identity.js';
 
 /** @typedef {import('../types.js').HandlerContext} HandlerContext */
 /** @typedef {import('../types.js').HandlerResult} HandlerResult */
@@ -16,10 +17,11 @@ function invalidCursor() {
 /**
  * The id from a cursor we issued: a bigint held as a string.
  * @param {string} cursor
+ * @param {string} secret config.keyEncryptionSecret
  * @returns {string}
  */
-function cursorId(cursor) {
-  const { id } = decodeCursor(cursor);
+function cursorId(cursor, secret) {
+  const { id } = decodeCursor(cursor, secret);
   if (typeof id !== 'string' || !/^\d{1,19}$/.test(id) || BigInt(id) > BIGINT_MAX) {
     throw invalidCursor();
   }
@@ -99,7 +101,8 @@ export const handlers = {
     if (q.target_id !== undefined) bind('target_id = ?', q.target_id);
     if (q.since !== undefined) bind('at >= ?::timestamptz', q.since);
     if (q.until !== undefined) bind('at < ?::timestamptz', q.until);
-    if (q.cursor !== undefined) bind('id < ?::bigint', cursorId(q.cursor));
+    if (q.cursor !== undefined)
+      bind('id < ?::bigint', cursorId(q.cursor, ctx.config.keyEncryptionSecret));
     // Restricted MCP identity modes leave out every event that involves an agent, so no agent id,
     // name, address or owner is listed (the rows are dropped here, so paging stays exact).
     const identityMode = /** @type {{ identityMode?: string }} */ (ctx).identityMode;
@@ -112,9 +115,29 @@ export const handlers = {
                   ORDER BY id DESC
                   LIMIT $${params.length}`;
     const { rows } = await ctx.pool.query(sql, params);
-    const { items, next_cursor: nextCursor } = page(rows, limit, (row) => ({
-      id: String(row.id),
-    }));
-    return { body: { items: items.map(auditJson), next_cursor: nextCursor } };
+    const { items, next_cursor: nextCursor } = page(
+      rows,
+      limit,
+      (row) => ({ id: String(row.id) }),
+      ctx.config.keyEncryptionSecret,
+    );
+    const identityScope = /** @type {{ identityScope?: any }} */ (ctx).identityScope;
+    /** @type {Record<string, any>[]} */
+    const out = [];
+    for (const row of items) {
+      const json = auditJson(row);
+      // Free-form details can hold user ids and addresses, so restricted modes represent them too.
+      // The target and actor fields are projected from the schema (x-tunnus-user-id).
+      if (identityMode && identityMode !== 'open' && identityScope) {
+        json.details = await projectAuditDetails(
+          ctx.pool,
+          identityScope,
+          /** @type {'pseudo_ref' | 'ref_only'} */ (identityMode),
+          json.details,
+        );
+      }
+      out.push(json);
+    }
+    return { body: { items: out, next_cursor: nextCursor } };
   },
 };

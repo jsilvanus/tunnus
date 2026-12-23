@@ -5,6 +5,27 @@ import { findActiveToken, TOKEN_PATTERN } from '../adminTokens.js';
 import { sendError } from './errors.js';
 
 /**
+ * The admin check, read fresh from the database: the user exists, is active and has `is_admin`.
+ * The admin API applies it to OAuth bearer tokens; the hosted MCP endpoint and the web commit route
+ * use the same check, so no path grants admin rights that the admin API itself would refuse.
+ * @param {import('pg').Pool} pool
+ * @param {unknown} userId
+ * @returns {Promise<{ ok: true, user: { id: string, email: string | null, display_name: string | null, status: string, is_admin: boolean } } | { ok: false, reason: 'unknown' | 'disabled' | 'not_admin' }>}
+ */
+export async function activeAdminById(pool, userId) {
+  if (typeof userId !== 'string' || !userId) return { ok: false, reason: 'unknown' };
+  const { rows } = await pool.query(
+    'SELECT id, email, display_name, status, is_admin FROM users WHERE id = $1',
+    [userId],
+  );
+  const user = rows[0];
+  if (!user) return { ok: false, reason: 'unknown' };
+  if (user.status !== 'active') return { ok: false, reason: 'disabled' };
+  if (!user.is_admin) return { ok: false, reason: 'not_admin' };
+  return { ok: true, user };
+}
+
+/**
  * Bearer-token middleware for the admin API. Sets `req.admin` on success.
  * Failures are audited as `admin.auth_failed` with a reason. An IP with more than `failureLimit`
  * failures in `windowMs` gets 429 (not audited) for requests without a valid token; a valid token
@@ -90,14 +111,9 @@ export function createAdminAuth({
       const verified = await verifyOAuthToken(value);
       if (!verified.ok) return void (await fail(verified.reason));
 
-      const { rows } = await pool.query(
-        'SELECT id, email, display_name, status, is_admin FROM users WHERE id = $1',
-        [verified.sub],
-      );
-      const user = rows[0];
-      if (!user) return void (await fail('unknown'));
-      if (user.status !== 'active') return void (await fail('disabled'));
-      if (!user.is_admin) return void (await fail('not_admin'));
+      const admin = await activeAdminById(pool, verified.sub);
+      if (!admin.ok) return void (await fail(admin.reason));
+      const user = admin.user;
 
       /** @type {any} */ (req).admin = {
         userId: user.id,

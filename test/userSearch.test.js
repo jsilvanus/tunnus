@@ -37,6 +37,7 @@ describe('user directory and autofill account search', () => {
     const res = await handlers.listUsers(
       /** @type {any} */ ({
         pool,
+        config: { keyEncryptionSecret: 'user-search-test-secret-0123456789' },
         query: { q: 'Kirkkoherra', limit: 10 },
       }),
     );
@@ -80,6 +81,7 @@ describe('user directory and autofill account search', () => {
     await handlers.listUsers(
       /** @type {any} */ ({
         pool,
+        config: { keyEncryptionSecret: 'user-search-test-secret-0123456789' },
         query: {
           name: 'Anna',
           title: 'Pastori',
@@ -112,6 +114,7 @@ describe('user directory and autofill account search', () => {
     await handlers.listUsers(
       /** @type {any} */ ({
         pool,
+        config: { keyEncryptionSecret: 'user-search-test-secret-0123456789' },
         query: {
           has_activates_at: true,
           activates_after: '2026-12-01T00:00:00.000Z',

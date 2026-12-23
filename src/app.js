@@ -10,6 +10,7 @@ import { createAccountRouter } from './web/account.js';
 import { createProviderHolder } from './oidc/providerHolder.js';
 import { securityHeaders } from './web/security.js';
 import { createAdminRouter } from './admin/router.js';
+import { activeAdminById } from './admin/auth.js';
 import { loadSpec, readSpecText } from './admin/spec.js';
 import { clientOperations } from './client/operations.js';
 import { createApiClient } from './client/http.js';
@@ -166,6 +167,11 @@ export async function createApp({ config, pool, mailer }, options = {}) {
   router.use('/admin/api/v1', adminRouter);
 
   const localFetch = createLocalAdminFetch(adminRouter, `${config.issuer}/admin/api/v1`);
+  // The hosted MCP endpoint projects identities itself (src/mcp/server.js), so its in-process calls
+  // are marked and the admin router skips its own mapping and projection for them.
+  const mcpLocalFetch = createLocalAdminFetch(adminRouter, `${config.issuer}/admin/api/v1`, {
+    identityProjectedByCaller: true,
+  });
   const spec = loadSpec(readSpecText());
   const operations = clientOperations(spec);
   const opsById = new Map(operations.map((o) => [o.operationId, o]));
@@ -176,11 +182,16 @@ export async function createApp({ config, pool, mailer }, options = {}) {
    * @param {any} user
    */
   const callAdminApi = async (op, args, user) => {
+    // This in-process path skips the admin API's bearer check, so it applies the same check here,
+    // read fresh (the session's user object can be stale).
+    const admin = await activeAdminById(pool, user?.id);
+    if (!admin.ok) throw new Error('Forbidden: admin only');
     const client = createApiClient({
       url: config.issuer,
       fetch: localFetch,
       admin: {
-        user,
+        userId: admin.user.id,
+        user: admin.user,
         tokenId: 'internal',
         token: { label: 'web-account' },
       },
@@ -237,8 +248,8 @@ export async function createApp({ config, pool, mailer }, options = {}) {
       getState: (/** @type {string | undefined} */ userId) => getDbMcpState(pool, userId),
       stageAction: (/** @type {any} */ { userId, action, actor }) =>
         stageDbMcpAction(pool, { userId, action, actor }),
-      clearCommitList: (/** @type {any} */ { userId } = {}) =>
-        clearDbMcpCommitList(pool, { userId }),
+      clearCommitList: (/** @type {any} */ { userId, refuseLocked } = {}) =>
+        clearDbMcpCommitList(pool, { userId, refuseLocked }),
       setLock: (/** @type {any} */ { userId, locked }) => setDbMcpLock(pool, { userId, locked }),
       executeCommitList: (/** @type {any} */ { userId, callApi }) =>
         executeDbMcpCommitList(pool, { userId, callApi, opsById }),
@@ -247,7 +258,7 @@ export async function createApp({ config, pool, mailer }, options = {}) {
       createMcpHttpApp({
         spec,
         url: config.issuer,
-        fetch: localFetch,
+        fetch: mcpLocalFetch,
         identityPool: pool,
         stateStore: mcpDbStore,
         issuer: config.issuer,
@@ -266,6 +277,8 @@ export async function createApp({ config, pool, mailer }, options = {}) {
           authorizationServerUrl: config.issuer,
           resourceMetadataUrl: `${config.issuer}/.well-known/oauth-protected-resource/mcp`,
           verifyToken: verifyOAuthToken,
+          isActiveAdmin: async (/** @type {string} */ userId) =>
+            (await activeAdminById(pool, userId)).ok,
         },
       }),
     );
@@ -303,11 +316,15 @@ export async function createApp({ config, pool, mailer }, options = {}) {
 
 /**
  * In-process fetch adapter for dispatching `/admin/api/v1` calls directly to `adminRouter`.
+ * `identityProjectedByCaller`: the caller maps and projects user references itself (the hosted MCP
+ * endpoint). Set on the request object in code only, never from an HTTP header, so a client cannot
+ * set it.
  * @param {express.Router} adminRouter
  * @param {string} adminBaseUrl
+ * @param {{ identityProjectedByCaller?: boolean }} [options]
  * @returns {typeof globalThis.fetch}
  */
-export function createLocalAdminFetch(adminRouter, adminBaseUrl) {
+export function createLocalAdminFetch(adminRouter, adminBaseUrl, options = {}) {
   const basePath = new URL(adminBaseUrl).pathname.replace(/\/+$/, '');
   const localApp = express();
   localApp.disable('x-powered-by');
@@ -321,6 +338,9 @@ export function createLocalAdminFetch(adminRouter, adminBaseUrl) {
     const req = new http.IncomingMessage(/** @type {any} */ (socket));
     if (/** @type {any} */ (init).admin) {
       /** @type {any} */ (req).admin = /** @type {any} */ (init).admin;
+    }
+    if (options.identityProjectedByCaller) {
+      /** @type {any} */ (req).identityProjectedByCaller = true;
     }
     req.method = init.method ?? 'GET';
     req.url = relUrl || '/';

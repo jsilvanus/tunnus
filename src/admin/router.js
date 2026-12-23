@@ -2,6 +2,7 @@ import express from 'express';
 import { audit } from '../audit.js';
 import { errorFields, logger } from '../logger.js';
 import {
+  EMAIL_ADDRESS_PATTERN,
   getMcpIdentitySettings,
   resolveMcpSubjectReference,
   resolveMcpUserReference,
@@ -136,6 +137,9 @@ export function createAdminRouter({
     const clientOp = clientOpMap.get(op.operationId) ?? op;
     /** @type {import('./types.js').AdminRequest['admin'] & { clientId?: string | null }} */
     const actor = /** @type {import('./types.js').AdminRequest} */ (req).admin;
+    // Set in code by the hosted MCP endpoint (createLocalAdminFetch), which maps inputs and projects
+    // outputs itself; the admin router then skips only those two steps. Scope, mode and checks stay.
+    const callerProjects = /** @type {any} */ (req).identityProjectedByCaller === true;
     /** @type {number} */
     let status;
     /** @type {unknown} */
@@ -168,17 +172,17 @@ export function createAdminRouter({
         authClientKey: actor.userId,
       };
     }
-    if (identityScope) {
-      try {
-        identityMode = await getMcpIdentitySettings(pool, identityScope);
-      } catch {
-        identityMode = 'open';
-      }
-    }
-    // Non-null whenever identityMode is not 'open' (it only changes inside the branch above).
+    // Non-null whenever identityMode is not 'open' (it only changes inside the try below).
     const scope = /** @type {NonNullable<typeof identityScope>} */ (identityScope);
+    // The web commit route runs the staged list in-process as 'internal'. It has no mode row, so it
+    // reads as 'open', but its user references (pseudo:/ref:) still need to be mapped.
+    const internalCommit = actor?.tokenId === 'internal';
 
     try {
+      // Fail closed: if the identity mode cannot be read, the request gets the normal 500 rather than
+      // silently running in 'open' mode.
+      if (identityScope) identityMode = await getMcpIdentitySettings(pool, identityScope);
+
       const params = { ...req.params };
       const query = { ...req.query };
 
@@ -209,13 +213,17 @@ export function createAdminRouter({
 
       let mappedParams = params;
       let mappedBody = requestBody;
-      if (identityMode !== 'open') {
+      if ((identityMode !== 'open' || internalCommit) && !callerProjects) {
         try {
           const mapped = await mapOperationInput(
             clientOp,
             params,
             requestBody,
             async (val, options) => {
+              // Open mode passes plain ids through unchanged; only pseudo:/ref: are resolved.
+              const isReference =
+                typeof val === 'string' && (val.startsWith('pseudo:') || val.startsWith('ref:'));
+              if (identityMode === 'open' && !isReference) return val;
               if (
                 identityMode === 'ref_only' &&
                 typeof val === 'string' &&
@@ -228,7 +236,12 @@ export function createAdminRouter({
                 );
               }
               if (options?.allowUnlinked) {
-                const subject = await resolveMcpSubjectReference(pool, scope, val, identityMode);
+                const subject = await resolveMcpSubjectReference(
+                  pool,
+                  scope,
+                  val,
+                  /** @type {'pseudo_ref' | 'ref_only'} */ (identityMode),
+                );
                 if (subject.tunnus_user_id) {
                   throw new AdminError(
                     409,
@@ -238,7 +251,12 @@ export function createAdminRouter({
                 }
                 return val;
               }
-              return await resolveMcpUserReference(pool, scope, val, identityMode);
+              return await resolveMcpUserReference(
+                pool,
+                scope,
+                val,
+                /** @type {'pseudo_ref' | 'ref_only'} */ (identityMode),
+              );
             },
           );
           mappedParams = mapped.params;
@@ -279,13 +297,28 @@ export function createAdminRouter({
 
       if (
         identityMode !== 'open' &&
+        !callerProjects &&
         status < 300 &&
         body !== undefined &&
         op.operationId !== 'getMe'
       ) {
-        body = await projectOperationOutput(clientOp, body, (uid) =>
-          representMcpUser(pool, scope, uid, identityMode),
-        );
+        // One pending representation per user id for this response: parallel items share one ref.
+        /** @type {Map<string, Promise<string>>} */
+        const pending = new Map();
+        body = await projectOperationOutput(clientOp, body, (uid) => {
+          if (!pending.has(uid)) {
+            pending.set(
+              uid,
+              representMcpUser(
+                pool,
+                scope,
+                uid,
+                /** @type {'pseudo_ref' | 'ref_only'} */ (identityMode),
+              ),
+            );
+          }
+          return /** @type {Promise<string>} */ (pending.get(uid));
+        });
       }
     } catch (caught) {
       // A person's right given to an agent: the handler's check or the database trigger (migration 023).
@@ -297,7 +330,7 @@ export function createAdminRouter({
         status = err.status;
         let msg = err.message;
         if (identityMode !== 'open') {
-          msg = msg.replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[redacted]');
+          msg = msg.replace(EMAIL_ADDRESS_PATTERN, '[redacted]');
           msg = msg.replace(
             /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
             '[redacted]',
