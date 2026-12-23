@@ -1,7 +1,7 @@
 import { audit } from '../audit.js';
 import { checkEntries } from './checks.js';
 import { entryHash } from './entries.js';
-import { BUSY, tryStartRun, withStateRow } from './stateRow.js';
+import { BUSY, runCapFor, tryStartRun, withStateRow } from './stateRow.js';
 
 /**
  * Web runs of selected staged entries (docs/cli-mcp.md, "Runs from the web").
@@ -50,7 +50,7 @@ export async function runDbMcpSelection(pool, options) {
   /** @type {RunResult} */
   const empty = { status: 'empty', executed: [], failed: null, changed: [], checks: [], notRun: 0 };
   if (!options.userId || options.selections.length === 0) return empty;
-  const release = tryStartRun();
+  const release = tryStartRun(options.userId, runCapFor(pool.options?.max ?? 10));
   if (!release) return { ...empty, status: 'busy' };
   try {
     return await runSelection(pool, options);
@@ -72,7 +72,8 @@ async function namesActor(ref, { actorUserId, callApi, getUserOp }) {
   if (ref.toLowerCase() === actor) return true;
   if (!getUserOp) return false;
   try {
-    const res = await callApi(getUserOp, { params: { userId: ref } });
+    // An internal read: asks the API who the reference names now, after the entries run so far.
+    const res = await callApi(getUserOp, { params: { userId: ref }, internal: true });
     return String(res.body?.id ?? '').toLowerCase() === actor;
   } catch {
     return false;
@@ -146,7 +147,10 @@ async function runSelection(
 
       // 2. The checks over the selection alone. Deleting the account the run is signed in with is
       // refused here: it would need the row this run holds.
-      const checks = await checkEntries(selectedItems, { spec, callApi });
+      // Reasons number the entries as the list shows them.
+      const position = new Map(list.map((item, i) => [item.id, i]));
+      const numberOf = (/** @type {number} */ i) => (position.get(selectedItems[i]?.id) ?? i) + 1;
+      const checks = await checkEntries(selectedItems, { spec, callApi, numberOf });
       const getUserOp = opsById.get('getUser');
       /** @type {Set<string>} */
       const selfDeletes = new Set();
@@ -170,12 +174,11 @@ async function runSelection(
         }))
         .filter((f) => f.reasons.length > 0);
       if (failures.length > 0) {
-        const fullIndex = new Map(list.map((item, i) => [item.id, i]));
         // The same checks over the whole list: a failure that a left-out entry would fix is named.
         const full = await checkEntries(list, { spec, callApi });
         const failed = await Promise.all(
           failures.map(async ({ item, reasons: own }) => {
-            const at = fullIndex.get(item.id) ?? 0;
+            const at = position.get(item.id) ?? 0;
             const reasons = [...own];
             if (full[at]?.ok) {
               for (const dep of full[at].dependsOn) {
@@ -208,6 +211,18 @@ async function runSelection(
         const op = opsById.get(item.operationId);
         try {
           if (!op) throw new Error(`Unknown operation ${item.operationId}`);
+          // Checked again just before the call: an address an earlier entry of this run changed
+          // may now name the signed-in account.
+          if (
+            item.operationId === 'deleteUser' &&
+            (await namesActor(item.params?.userId, {
+              actorUserId,
+              callApi,
+              getUserOp: opsById.get('getUser'),
+            }))
+          ) {
+            throw new Error('The account you are signed in with cannot be deleted by a run');
+          }
           await callApi(op, { params: item.params ?? {}, body: item.body });
           succeeded.add(item.id);
           executed.push({ id: item.id, operationId: item.operationId, prepared: prepared[i] });

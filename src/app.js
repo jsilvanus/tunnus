@@ -343,6 +343,11 @@ export function createLocalAdminFetch(adminRouter, adminBaseUrl, options = {}) {
     if (options.identityProjectedByCaller) {
       /** @type {any} */ (req).identityProjectedByCaller = true;
     }
+    // An internal read (a check or a description, see src/client/http.js) is not audited. Set here, in
+    // process, from the fetch init: a request header cannot set it.
+    if (/** @type {any} */ (init).internalRead) {
+      /** @type {any} */ (req).internalRead = true;
+    }
     req.method = init.method ?? 'GET';
     req.url = relUrl || '/';
     req.headers = {

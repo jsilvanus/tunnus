@@ -349,9 +349,10 @@ export function changesPage(ctx, p) {
     t(locale, key, vars);
   const count = p.entries.length;
 
+  // The direct-window badge says what it is: "Direct running: off", or "on, N min left".
   const windowChip = p.fixedTimeRunning
-    ? `<span class="chip ok">${esc(tr('account_mcp_active'))} (${p.remainingMinutes} min)</span>`
-    : `<span class="chip">${esc(tr('account_mcp_inactive'))}</span>`;
+    ? `<span class="chip ok">${esc(tr('account_mcp_direct_on', { minutes: String(p.remainingMinutes) }))}</span>`
+    : `<span class="chip">${esc(tr('account_mcp_direct_off'))}</span>`;
   const lock = p.listLocked
     ? `<span class="chip warn">🔒 ${esc(tr('account_mcp_locked'))}</span>`
     : `<span class="chip ok">🟢 ${esc(tr('account_mcp_unlocked'))}</span>`;
@@ -378,7 +379,7 @@ export function changesPage(ctx, p) {
   const runBar =
     p.canRun && count > 0
       ? `<form id="run" method="post" action="${esc(base)}/account/changes/run" class="run-bar">${csrf}
-<button id="run-btn">${esc(tr('account_mcp_commit_actions'))} (<span id="run-count">0</span>)</button>
+<button id="run-btn">${esc(tr('account_mcp_run'))} (<span id="run-count">0</span>)</button>
 <span class="hint">${esc(tr('changes_select_hint'))}</span>
 </form>
 <form method="post" action="${esc(base)}/account/changes/clear" class="inline">${csrf}
@@ -400,9 +401,11 @@ export function changesPage(ctx, p) {
 
   const items = p.entries
     .map((/** @type {any} */ e) => {
-      const needs = e.needs.length
-        ? `<p class="needs">${esc(tr('changes_needs', { list: e.needs.map((/** @type {number} */ n) => `#${n}`).join(', ') }))}</p>`
-        : '';
+      // A blocked entry names its conflict in its reasons ("is deleted by #5"), not as a need.
+      const needs =
+        e.ok && e.needs.length
+          ? `<p class="needs">${esc(tr('changes_needs', { list: e.needs.map((/** @type {number} */ n) => `#${n}`).join(', ') }))}</p>`
+          : '';
       const why =
         e.ok || !p.canRun
           ? ''
@@ -426,7 +429,7 @@ ${needs}${why}
 <p class="warn" hidden></p>
 <details><summary>JSON</summary><pre class="json">${esc(e.json)}</pre></details>
 <form method="post" action="${esc(base)}/account/changes/remove" class="remove">${csrf}${hidden('entry', e.id)}
-<button class="secondary small">${esc(tr('changes_remove'))}</button> <small class="muted">${esc(tr('changes_remove_hint'))}</small></form>
+<button class="secondary small">${esc(tr('changes_remove'))}</button></form>
 </div>
 </li>`;
     })
@@ -466,6 +469,12 @@ ${needs}${why}
   }
   boxes.forEach(function (b) { b.addEventListener('change', refresh); });
   refresh();
+  // One submit at a time: the button is disabled once the run is sent.
+  var runForm = document.getElementById('run');
+  if (runForm) runForm.addEventListener('submit', function () {
+    var btn = document.getElementById('run-btn');
+    if (btn) btn.disabled = true;
+  });
 
   var known = {};
   boxes.forEach(function (b) { known[b.getAttribute('data-id')] = true; });

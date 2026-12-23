@@ -12,7 +12,7 @@ const BOT = '00000000-0000-4000-8000-00000000000c';
 /**
  * A small in-memory stand-in for the read operations the checks use. Groups get ids 1, 2, ... in the
  * order of `seed.groups`; `getGroup` takes a name or an id.
- * @param {{ users?: any[], groups?: string[], memberships?: Record<string, string[]>, clients?: string[], services?: string[], keys?: string[], rules?: number[], rulesEndless?: boolean }} [seed]
+ * @param {{ users?: any[], groups?: string[], memberships?: Record<string, string[]>, clients?: string[], services?: string[], keys?: string[], rules?: number[], rulesEndless?: boolean, invitations?: string[] }} [seed]
  */
 function fakeApi(seed = {}) {
   const users = seed.users ?? [
@@ -74,7 +74,10 @@ function fakeApi(seed = {}) {
           body: { items: (seed.rules ?? []).map((id) => ({ id })) },
         };
       case 'listInvitations':
-        return { status: 200, body: { items: [], next_cursor: null } };
+        return {
+          status: 200,
+          body: { items: (seed.invitations ?? []).map((id) => ({ id })), next_cursor: null },
+        };
       default:
         throw new Error(`unexpected read ${op.operationId}`);
     }
@@ -116,7 +119,7 @@ describe('checks over the live API and the entries before', () => {
     );
     expect(checks[0].ok).toBe(true);
     expect(checks[1].ok).toBe(false);
-    expect(checks[1].reasons).toEqual(['Group choir does not exist']);
+    expect(checks[1].reasons).toEqual(['Group choir is deleted by #1']);
   });
 
   it('rejects creating a group that exists, and a second create of one a list just made', async () => {
@@ -385,12 +388,30 @@ describe('checks follow what the list does, not names', () => {
       { spec, callApi },
     );
     expect(open.reasons).toEqual(['A user with this address already exists']);
+    // Restricted modes do not refuse a taken address: whether it has an account is not said. The
+    // entry stages; the Changes page (not neutral) shows the conflict.
     const [neutral] = await checkEntries(
       [entry('createUser', { body: { email: 'alice@example.org', account_type: 'person' } })],
       { spec, callApi, neutral: true },
     );
-    expect(neutral.reasons).toEqual(['This address cannot be used for a new user']);
-    expect(neutral.reasons.join(' ')).not.toMatch(/exist/);
+    expect(neutral.ok).toBe(true);
+    expect(neutral.reasons).toEqual([]);
+  });
+
+  it('does not refuse an address change onto a taken address in neutral mode', async () => {
+    const { callApi } = fakeApi();
+    const body = { email: 'alice@example.org' };
+    const [open] = await checkEntries([entry('updateUser', { params: { userId: BOB }, body })], {
+      spec,
+      callApi,
+    });
+    expect(open.reasons).toEqual(['A user with this address already exists']);
+    const [neutral] = await checkEntries([entry('updateUser', { params: { userId: BOB }, body })], {
+      spec,
+      callApi,
+      neutral: true,
+    });
+    expect(neutral.ok).toBe(true);
   });
 
   it('rejects a rule without a source or implied group, and a rule from a group to itself', async () => {
@@ -406,5 +427,116 @@ describe('checks follow what the list does, not names', () => {
     expect(checks[0].reasons).toContain('The rule needs a source group');
     expect(checks[1].reasons).toContain('The rule needs an implied group');
     expect(checks[2].reasons).toContain('The source and implied groups cannot be the same');
+  });
+});
+
+describe('checks: a live record wins over a deleted one, and reasons name the entry', () => {
+  it('an address a deleted user held, now taken by a live user, can be granted to', async () => {
+    // grant A to choir; delete B (who held bob@); A takes bob@; grant bob@ to staff: must pass.
+    const { callApi } = fakeApi({ groups: ['choir', 'staff'] });
+    const checks = await checkEntries(
+      [
+        entry('grantMembership', { params: { userId: ALICE, groupId: 'choir' } }),
+        entry('deleteUser', { params: { userId: BOB } }),
+        entry('updateUser', { params: { userId: ALICE }, body: { email: 'bob@example.org' } }),
+        entry('grantMembership', { params: { userId: 'bob@example.org', groupId: 'staff' } }),
+      ],
+      { spec, callApi },
+    );
+    expect(checks.map((c) => c.reasons)).toEqual([[], [], [], []]);
+  });
+
+  it("a group renamed onto a deleted group's name can be granted to", async () => {
+    const { callApi } = fakeApi({ groups: ['choir', 'staff'] });
+    const checks = await checkEntries(
+      [
+        entry('grantMembership', { params: { userId: ALICE, groupId: 'staff' } }),
+        entry('deleteGroup', { params: { groupId: 'choir' } }),
+        entry('updateGroup', { params: { groupId: 'staff' }, body: { name: 'choir' } }),
+        entry('grantMembership', { params: { userId: BOB, groupId: 'choir' } }),
+      ],
+      { spec, callApi },
+    );
+    expect(checks.map((c) => c.reasons)).toEqual([[], [], [], []]);
+  });
+
+  it('says which entry deleted the user or group, by its number', async () => {
+    const { callApi } = fakeApi();
+    const [user] = await checkEntries(
+      [
+        entry('deleteUser', { params: { userId: BOB } }),
+        entry('grantMembership', { params: { userId: BOB, groupId: 'choir' } }),
+      ],
+      { spec, callApi },
+    );
+    expect(user.reasons).toEqual([]);
+    const [, granted] = await checkEntries(
+      [
+        entry('deleteUser', { params: { userId: BOB } }),
+        entry('grantMembership', { params: { userId: BOB, groupId: 'choir' } }),
+      ],
+      { spec, callApi },
+    );
+    expect(granted.reasons).toEqual(['The user is deleted by #1']);
+    expect(granted.dependsOn).toEqual([0]);
+    const [, groupGone] = await checkEntries(
+      [
+        entry('deleteGroup', { params: { groupId: 'choir' } }),
+        entry('grantMembership', { params: { userId: ALICE, groupId: 'choir' } }),
+      ],
+      { spec, callApi },
+    );
+    expect(groupGone.reasons).toEqual(['Group choir is deleted by #1']);
+  });
+
+  it('numbers the entries as the caller gives them (numberOf)', async () => {
+    const { callApi } = fakeApi();
+    const [, granted] = await checkEntries(
+      [
+        entry('deleteUser', { params: { userId: BOB } }),
+        entry('grantMembership', { params: { userId: BOB, groupId: 'choir' } }),
+      ],
+      { spec, callApi, numberOf: (index) => index + 10 },
+    );
+    expect(granted.reasons).toEqual(['The user is deleted by #10']);
+  });
+
+  it('matches an invitation id in any letter case', async () => {
+    const id = '00000000-0000-4000-8000-0000000000ff';
+    const { callApi } = fakeApi({ invitations: [id] });
+    const [same] = await checkEntries(
+      [entry('revokeInvitation', { params: { invitationId: id.toUpperCase() } })],
+      { spec, callApi },
+    );
+    expect(same.reasons).toEqual([]);
+    const [missing] = await checkEntries(
+      [
+        entry('revokeInvitation', {
+          params: { invitationId: '00000000-0000-4000-8000-0000000000ee' },
+        }),
+      ],
+      { spec, callApi },
+    );
+    expect(missing.reasons).toEqual(['Invitation not found']);
+  });
+
+  it('marks every read it makes as internal, so the API does not audit it', async () => {
+    /** @type {any[]} */
+    const args = [];
+    const { callApi: inner } = fakeApi();
+    /** @type {typeof inner} */
+    const callApi = async (op, a) => {
+      args.push(a);
+      return inner(op, a);
+    };
+    await checkEntries(
+      [entry('grantMembership', { params: { userId: ALICE, groupId: 'choir' } })],
+      {
+        spec,
+        callApi,
+      },
+    );
+    expect(args.length).toBeGreaterThan(0);
+    for (const a of args) expect(a.internal).toBe(true);
   });
 });

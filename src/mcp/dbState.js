@@ -1,6 +1,6 @@
 import { ApiError } from '../client/http.js';
 import { audit } from '../audit.js';
-import { BUSY, LOCK_NOT_AVAILABLE, tryStartRun, withStateRow } from './stateRow.js';
+import { BUSY, LOCK_NOT_AVAILABLE, runCapFor, tryStartRun, withStateRow } from './stateRow.js';
 import { MAX_STAGED } from './entries.js';
 
 /**
@@ -243,7 +243,7 @@ const RUN_BUSY = 'A run of the commit list is in progress. Try again in a moment
  */
 export async function executeDbMcpCommitList(pool, { userId, callApi, opsById, ip = null }) {
   if (!userId) return { ok: false, error: 'User is required to execute commit list', executed: [] };
-  const release = tryStartRun();
+  const release = tryStartRun(userId, runCapFor(pool.options?.max ?? 10));
   if (!release) return { ok: false, busy: true, error: RUN_BUSY, executed: [] };
   /** @type {import('pg').PoolClient} */
   let client;

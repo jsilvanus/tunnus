@@ -17,22 +17,40 @@ export const BUSY = Symbol('busy');
 
 /**
  * Runs (web or MCP) at once. A run holds a pool connection for all of its API calls, so a few runs
- * could take the whole pool; a run that cannot start answers busy instead of waiting.
+ * could take the whole pool; a run that cannot start answers busy instead of waiting. At most this
+ * many runs at once, and never as many as the pool has connections (see `runCapFor`).
  */
 export const MAX_CONCURRENT_RUNS = 2;
+/** @type {Set<string>} users with a run in progress: one run at a time per user */
+const runningUsers = new Set();
 let runsInProgress = 0;
 
 /**
- * Start a run if a slot is free. Returns the function that frees the slot, or null when all are busy.
+ * The most runs at once for a pool of `poolSize` connections: below the pool size, and at least one
+ * (a pool of one connection runs one at a time).
+ * @param {number} poolSize
+ */
+export function runCapFor(poolSize) {
+  return Math.max(1, Math.min(MAX_CONCURRENT_RUNS, poolSize - 1));
+}
+
+/**
+ * Start a run for a user if no run of that user is in progress and a slot is free. Returns the
+ * function that frees the slot, or null when the user's run or all slots are busy.
+ * @param {string} userId
+ * @param {number} [cap] most runs at once (default MAX_CONCURRENT_RUNS)
  * @returns {(() => void) | null}
  */
-export function tryStartRun() {
-  if (runsInProgress >= MAX_CONCURRENT_RUNS) return null;
+export function tryStartRun(userId, cap = MAX_CONCURRENT_RUNS) {
+  const key = String(userId ?? '');
+  if (runningUsers.has(key) || runsInProgress >= cap) return null;
+  runningUsers.add(key);
   runsInProgress++;
   let released = false;
   return () => {
     if (released) return;
     released = true;
+    runningUsers.delete(key);
     runsInProgress--;
   };
 }

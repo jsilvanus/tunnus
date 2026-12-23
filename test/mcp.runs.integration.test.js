@@ -12,6 +12,8 @@ import {
   stageDbMcpAction,
 } from '../src/mcp/dbState.js';
 import { removeDbMcpEntry, runDbMcpSelection } from '../src/mcp/commitRun.js';
+import { createLocalAdminFetch } from '../src/app.js';
+import { createAdminRouter } from '../src/admin/router.js';
 import { ADMIN_EMAIL, startAdmin } from './helpers/admin.js';
 
 const spec = loadSpec();
@@ -430,4 +432,67 @@ describe('locks, limits and the pool', () => {
       holder.release();
     }
   }, 20000);
+});
+
+describe('runs: the signed-in account is refused however it is named, and internal reads', () => {
+  it('refuses a delete named by an address an earlier entry of the same run gave the account', async () => {
+    await reset();
+    const renamed = 'renamed.admin.run@example.org';
+    const a = await stage(
+      action('updateUser', { params: { userId: t.adminId }, body: { email: renamed } }),
+    );
+    const b = await stage(action('deleteUser', { params: { userId: renamed } }));
+    try {
+      const result = await run({ selections: selectionsFor([a, b]) });
+      expect(result.status).toBe('partial');
+      expect(result.executed.map((/** @type {any} */ e) => e.id)).toEqual([a.id]);
+      expect(result.failed?.id).toBe(b.id);
+      expect(result.failed?.error).toMatch(/cannot be deleted by a run/);
+      // The account is still there.
+      const still = await realCall(opsById.get('getUser'), { params: { userId: t.adminId } });
+      expect(still.status).toBe(200);
+    } finally {
+      // Put the address back for the tests that follow.
+      await realCall(opsById.get('updateUser'), {
+        params: { userId: t.adminId },
+        body: { email: ADMIN_EMAIL },
+      });
+      await reset();
+    }
+  });
+
+  it('an internal read is not audited, and a client read still is', async () => {
+    const router = createAdminRouter({
+      config: t.config,
+      pool: t.pool,
+      getClients: () => [],
+      getProvider: () => t.holder.current,
+      reloadKeys: t.holder.reload,
+    });
+    const localFetch = createLocalAdminFetch(router, `${t.issuer}/admin/api/v1`);
+    const admin = {
+      userId: t.adminId,
+      user: { id: t.adminId },
+      tokenId: 'internal',
+      token: { label: 'test' },
+    };
+    const inProcess = (/** @type {any} */ op, /** @type {any} */ args) =>
+      createApiClient({ url: t.issuer, fetch: localFetch, admin }).call(op, args);
+    const count = async () =>
+      Number(
+        (
+          await t.pool.query(
+            "SELECT count(*)::int AS n FROM audit_events WHERE action = 'admin.getUser'",
+          )
+        ).rows[0].n,
+      );
+    const getUser = opsById.get('getUser');
+    const before = await count();
+    const internal = await inProcess(getUser, { params: { userId: personId }, internal: true });
+    expect(internal.status).toBe(200);
+    expect(await count()).toBe(before);
+    const client = await inProcess(getUser, { params: { userId: personId } });
+    expect(client.status).toBe(200);
+    expect(await count()).toBe(before + 1);
+  });
 });

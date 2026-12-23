@@ -46,10 +46,12 @@ export function createApiClient({ url, token, fetch = globalThis.fetch, admin })
      * Call one operation. `params` holds path and query values by spec name; `body` is the JSON body.
      * Undefined values are left out. Errors throw ApiError.
      * @param {ClientOperation} op
-     * @param {{ params?: Record<string, unknown>, body?: unknown }} [args]
+     * @param {{ params?: Record<string, unknown>, body?: unknown, internal?: boolean }} [args]
+     *   `internal`: a read made only to check or describe entries; the admin API does not audit it.
+     *   Set in code only (the in-process fetch), never from a request.
      * @returns {Promise<CallResult>}
      */
-    async call(op, { params = {}, body } = {}) {
+    async call(op, { params = {}, body, internal = false } = {}) {
       const path = op.path.replace(/\{([^}]+)\}/g, (_, name) => {
         const value = params[name];
         if (value === undefined || value === null || value === '') {
@@ -81,6 +83,7 @@ export function createApiClient({ url, token, fetch = globalThis.fetch, admin })
           headers,
           body: payload,
           ...(admin ? { admin } : {}),
+          ...(internal ? { internalRead: true } : {}),
         });
       } catch (/** @type {any} */ err) {
         throw new ApiError(

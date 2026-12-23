@@ -6,20 +6,27 @@ import { t } from '../i18n.js';
  * operation exposed to MCP has a builder here and a `mcp_sentence_<operationId>` message in every
  * locale (src/i18n.js); a test fails when one is missing.
  *
- * A sentence must not hide what the entry does, so every field of the body is shown with its value,
- * as `field = value`. Secrets are never shown: they read "with a secret supplied by the requester".
- * Any body field a template did not show is listed after the sentence (the backstop in
- * `describeEntry`), so a new body property cannot be left out silently.
+ * A sentence reads as prose: "Create group camp-2027, agents not allowed", "Update Anna Berg
+ * <anna@example.org>: change email to anna.new@example.org". Booleans and common fields have their own
+ * wording (see `fieldPhrase`); a field with no natural wording reads as "label: value". Free text
+ * (names, descriptions, titles) is quoted, with quotes and backslashes escaped, so a value cannot
+ * imitate another field. Secrets are never shown: they read "supplied by the requester".
+ *
+ * Every body field must be shown. `phrasesOf` marks each field it shows; any body field a template
+ * did not show is listed after the sentence (the backstop in `describeEntry`), so a new body property
+ * cannot be left out silently.
  *
  * The caller decides how people, groups, free text and ids show, through a "view":
  *   user(value)        -> a user reference
  *   person(name, mail) -> a person's name and address, as one label
- *   text(value)        -> a free-text value (a display name, a redirect URI, an address)
+ *   text(value)        -> a free-text value (a redirect URI, an address, a title)
  *   raw(value)         -> an enum, date or identifier of a client or service
  *   group(value)       -> a group name or numeric id
  *   groupName(value)   -> the name a group reference resolves to (for a name rule; not shown as such)
  *
- * Restricted identity modes give only references, booleans and enums (see `restrictedText`).
+ * Restricted identity modes (`restricted: true`) show only references, booleans and enums. Free-form
+ * objects (metadata, endpoints) and free text are always the redacted value; a pseudo:/ref: value is
+ * shown only in a user reference field, and in ref_only mode only a ref: value.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,7 +35,11 @@ const REFERENCE = /^(pseudo|ref):/;
 const REDACTED = 'redacted';
 /** Control and bidirectional-formatting characters: never shown in a sentence. */
 const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
+/** A display name that would read as part of the sentence unless quoted. */
+const NAME_NEEDS_QUOTES = /[<>":,;]/;
 const MAX_DEPTH = 4;
+const COMMA = ', ';
+const COLON = ': ';
 
 /** Values shown as they are (no view): booleans, enums, dates and identifiers of clients and services. */
 const RAW_KEYS = new Set([
@@ -65,9 +76,54 @@ const GROUP_KEYS = new Set([
   'implied_groups',
 ]);
 const USER_KEYS = new Set(['members', 'user_id']);
-/** Fields that never show their value. */
-const SECRET_KEY = /(secret|password|private|api_?key)/i;
-const TOKEN_KEY = /(^|_)token$/;
+/**
+ * Secret fields, by their exact names, at any depth. Nothing else is masked: a free-form key such as
+ * `token` (an endpoint URL) must show.
+ */
+const SECRET_KEY = /^(client_secret|secret|password|api_?key|private_key)$/i;
+/** Free text: a value in quotes. */
+const FREE_TEXT_KEYS = new Set(['description', 'title', 'phone_number']);
+/** Booleans with their own wording: [true wording, false wording]. */
+/** @type {Record<string, string[]>} */
+const BOOL_PHRASES = {
+  is_admin: ['mcp_bool_make_admin', 'mcp_bool_remove_admin'],
+  first_party: ['mcp_bool_first_party', 'mcp_bool_not_first_party'],
+  invitable: ['mcp_bool_invitable', 'mcp_bool_not_invitable'],
+  allow_anonymous: ['mcp_bool_anonymous', 'mcp_bool_not_anonymous'],
+  allow_agents: ['mcp_bool_agents_allowed', 'mcp_bool_agents_not_allowed'],
+  agents_allowed: ['mcp_bool_agents_allowed', 'mcp_bool_agents_not_allowed'],
+  always_include_groups: ['mcp_bool_always_groups', 'mcp_bool_not_always_groups'],
+  backchannel_logout_session_required: [
+    'mcp_bool_backchannel_session',
+    'mcp_bool_backchannel_no_session',
+  ],
+  disabled: ['mcp_bool_disable', 'mcp_bool_enable'],
+};
+/** Label keys (src/i18n.js) for the fields that have no other wording. */
+/** @type {Record<string, string>} */
+const LABEL_KEYS = {
+  description: 'mcp_label_description',
+  title: 'mcp_label_title',
+  phone_number: 'mcp_label_phone_number',
+  account_type: 'mcp_label_account_type',
+  redirect_uris: 'mcp_label_redirect_uris',
+  post_logout_redirect_uris: 'mcp_label_post_logout_redirect_uris',
+  grant_types: 'mcp_label_grant_types',
+  response_types: 'mcp_label_response_types',
+  token_endpoint_auth_method: 'mcp_label_token_endpoint_auth_method',
+  id_token_signed_response_alg: 'mcp_label_id_token_signed_response_alg',
+  backchannel_logout_uri: 'mcp_label_backchannel_logout_uri',
+  endpoints: 'mcp_label_endpoints',
+  metadata: 'mcp_label_metadata',
+  environment: 'mcp_label_environment',
+  type: 'mcp_label_type',
+  client_secret: 'mcp_label_client_secret',
+  jwks: 'mcp_label_jwks',
+  source_group: 'mcp_label_source_group',
+  source_groups: 'mcp_label_source_groups',
+  implied_group: 'mcp_label_implied_group',
+  implied_groups: 'mcp_label_implied_groups',
+};
 
 /** @param {unknown} value */
 const str = (value) => (value === undefined || value === null ? '' : String(value));
@@ -86,11 +142,13 @@ export function cleanText(text) {
 }
 
 /**
- * @param {string} key
- * @param {unknown} value
+ * Free text in double quotes, with backslashes and quotes escaped. The redacted value stays bare.
+ * @param {string} text
  */
-function isSecret(key, value) {
-  return typeof value === 'string' && (SECRET_KEY.test(key) || TOKEN_KEY.test(key));
+export function quoteText(text) {
+  if (text === REDACTED) return text;
+  const clean = cleanText(text);
+  return `"${clean.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
 /**
@@ -100,6 +158,8 @@ function isSecret(key, value) {
  *   command: string,
  *   operationId: string,
  *   seen: Set<string>,
+ *   restricted: boolean,
+ *   stored: boolean | null | undefined,
  *   user: (value: unknown) => string,
  *   person: (name: unknown, mail: unknown) => string,
  *   text: (value: unknown) => string,
@@ -107,13 +167,22 @@ function isSecret(key, value) {
  *   group: (value: unknown) => string,
  *   groupName: (value: unknown) => string,
  *   tr: (key: string, vars?: Record<string, string>) => string,
- *   value: (key: string, value: unknown, depth?: number) => string,
- *   pairs: (keys: string[]) => string,
  * }} Ctx
  */
 
 /**
- * One field's value, shown by its kind. Secrets are masked; nested objects are shown key by key.
+ * The label of a field: its own wording when it has one, else its name with underscores as spaces.
+ * @param {Ctx} c
+ * @param {string} key
+ */
+function labelOf(c, key) {
+  const labelKey = LABEL_KEYS[key];
+  return labelKey ? c.tr(labelKey) : key.replace(/_/g, ' ');
+}
+
+/**
+ * A value of a field, as text (no phrase around it). Secrets read as "supplied by the requester";
+ * nested objects list their keys with values, down to MAX_DEPTH; restricted modes never show one.
  * @param {string} key
  * @param {unknown} value
  * @param {Ctx} c
@@ -121,21 +190,19 @@ function isSecret(key, value) {
  * @returns {string}
  */
 function valueText(key, value, c, depth = 0) {
-  // `agents_allowed: null` is the default: the name rule decides.
-  if (value === null && key === 'agents_allowed') return c.tr('mcp_value_rule');
   if (value === undefined || value === null) return c.tr('mcp_value_none');
-  if (isSecret(key, value)) return c.tr('mcp_value_secret');
-  if (key === 'jwks') return c.tr('mcp_value_keys');
+  if (SECRET_KEY.test(key) && typeof value === 'string') return c.tr('mcp_value_secret');
   if (Array.isArray(value)) {
     if (value.length === 0) return c.tr('mcp_value_none');
-    return value.map((v) => valueText(key, v, c, depth + 1)).join(', ');
+    return value.map((v) => valueText(key, v, c, depth + 1)).join(COMMA);
   }
   if (isPlainObject(value)) {
-    if (depth >= MAX_DEPTH) return c.tr('mcp_value_keys');
+    if (c.restricted) return REDACTED;
+    if (depth >= MAX_DEPTH) return c.tr('mcp_phrase_nested');
     const inner = Object.entries(/** @type {Record<string, unknown>} */ (value))
       .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => `${k}: ${valueText(k, v, c, depth + 1)}`);
-    return `{${inner.join(', ')}}`;
+      .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${valueText(k, v, c, depth + 1)}`);
+    return inner.length > 0 ? `{${inner.join(COMMA)}}` : c.tr('mcp_value_none');
   }
   if (GROUP_KEYS.has(key)) return c.group(value);
   if (USER_KEYS.has(key)) return c.user(value);
@@ -145,29 +212,119 @@ function valueText(key, value, c, depth = 0) {
 }
 
 /**
+ * A list of group or user references as a phrase ("in groups a, b" / "in no groups").
  * @param {Ctx} c
- * @param {string[]} keys
+ * @param {unknown} value
+ * @param {string} withKey
+ * @param {string} noneKey
+ * @param {(v: unknown) => string} view
  */
-function pairsOf(c, keys) {
-  return keys
-    .filter((key) => c.body[key] !== undefined)
-    .map((key) => {
-      c.seen.add(key);
-      return `${key} = ${valueText(key, c.body[key], c)}`;
-    })
-    .join(', ');
+function listPhrase(c, value, withKey, noneKey, view) {
+  const items = Array.isArray(value) ? value : [];
+  if (items.length === 0) return c.tr(noneKey);
+  return c.tr(withKey, { list: items.map((v) => view(v)).join(COMMA) });
 }
 
 /**
- * The agents part of a group sentence when the body leaves agents_allowed to the name rule.
- * @param {string} name
+ * One top-level body field as a phrase. Null when the field is absent. The wording is per field:
+ * booleans and enums in words, free text quoted, everything else "label: value".
+ * @param {string} key
+ * @param {unknown} value
  * @param {Ctx} c
+ * @returns {string | null}
  */
-function ruleClause(name, c) {
-  const outcome = isGroupAllowedForAgents(name, null)
-    ? c.tr('mcp_part_rule_allows')
-    : c.tr('mcp_part_rule_refuses');
-  return c.tr('mcp_part_agents_rule', { outcome });
+export function fieldPhrase(key, value, c) {
+  if (value === undefined) return null;
+  // The key set of a client is named once, as its own wording; a nested jwks is an ordinary value.
+  if (key === 'jwks') return c.tr('mcp_phrase_jwks');
+  if (SECRET_KEY.test(key) && typeof value === 'string') {
+    return c.tr('mcp_phrase_secret', { label: labelOf(c, key) });
+  }
+  if (value === null)
+    return c.tr('mcp_phrase_pair', { label: labelOf(c, key), value: c.tr('mcp_value_none') });
+  if (key === 'email') return c.tr('mcp_phrase_email', { value: c.text(value) });
+  if (key === 'display_name' || key === 'name') {
+    return c.tr('mcp_phrase_name', { value: quoteText(c.text(value)) });
+  }
+  if (key === 'status') {
+    if (value === 'disabled') return c.tr('mcp_bool_disable');
+    if (value === 'active') return c.tr('mcp_bool_enable');
+    return c.tr('mcp_phrase_status', { value: c.raw(value) });
+  }
+  if (key === 'groups')
+    return listPhrase(c, value, 'mcp_part_in_groups', 'mcp_part_no_groups', c.group);
+  if (key === 'members') {
+    return listPhrase(c, value, 'mcp_part_with_members', 'mcp_part_no_members', c.user);
+  }
+  if (key === 'expires_in_days') return c.tr('mcp_part_expires', { days: str(value) });
+  if (key === 'activates_at') return c.tr('mcp_phrase_activates', { value: c.raw(value) });
+  if (key === 'disables_at') return c.tr('mcp_phrase_disables', { value: c.raw(value) });
+  if (typeof value === 'boolean' && BOOL_PHRASES[key]) {
+    return c.tr(BOOL_PHRASES[key][value ? 0 : 1]);
+  }
+  if (typeof value === 'boolean') {
+    return c.tr('mcp_phrase_flag', {
+      label: labelOf(c, key),
+      state: c.tr(value ? 'mcp_state_on' : 'mcp_state_off'),
+    });
+  }
+  if (FREE_TEXT_KEYS.has(key)) {
+    return c.tr('mcp_phrase_change', { label: labelOf(c, key), value: quoteText(c.text(value)) });
+  }
+  if (key === 'account_type') {
+    return c.tr('mcp_phrase_change', { label: labelOf(c, key), value: c.raw(value) });
+  }
+  return c.tr('mcp_phrase_pair', { label: labelOf(c, key), value: valueText(key, value, c) });
+}
+
+/**
+ * Phrases for the named body fields that are present; each one counts as shown.
+ * @param {Ctx} c
+ * @param {string[]} keys
+ * @returns {string[]}
+ */
+function phrasesOf(c, keys) {
+  /** @type {string[]} */
+  const out = [];
+  for (const key of keys) {
+    if (c.body[key] === undefined) continue;
+    c.seen.add(key);
+    const phrase = fieldPhrase(key, c.body[key], c);
+    if (phrase) out.push(phrase);
+  }
+  return out;
+}
+
+/**
+ * The body keys not named in `skip`.
+ * @param {Ctx} c
+ * @param {string[]} skip
+ */
+const restOf = (c, skip) => Object.keys(c.body).filter((key) => !skip.includes(key));
+
+/**
+ * The separator and the phrases after the subject, or '' when there are none.
+ * @param {string[]} parts
+ * @param {string} separator
+ */
+const tailOf = (parts, separator) => (parts.length > 0 ? separator + parts.join(COMMA) : '');
+
+/**
+ * The agents wording of a group. `value` true or false is the flag; null or missing is the name
+ * rule. `explicit` says whether the request itself gave the flag (else it is stored or by the rule).
+ * @param {Ctx} c
+ * @param {boolean | null} value
+ * @param {string} name the name the group has (the rule is about this name)
+ * @param {boolean} explicit
+ */
+function agentsWording(c, value, name, explicit) {
+  if (value === true) return c.tr(explicit ? 'mcp_bool_agents_allowed' : 'mcp_part_stored_allows');
+  if (value === false) {
+    return c.tr(explicit ? 'mcp_bool_agents_not_allowed' : 'mcp_part_stored_refuses');
+  }
+  return c.tr(
+    isGroupAllowedForAgents(name, null) ? 'mcp_part_rule_allows' : 'mcp_part_rule_refuses',
+  );
 }
 
 /** @param {Ctx} c */
@@ -175,15 +332,20 @@ const groupRef = (c) => c.group(c.params.groupId);
 
 /** @type {Record<string, (c: Ctx) => string>} */
 export const SENTENCE_BUILDERS = {
-  createUser: (c) =>
-    c.tr('mcp_sentence_createUser', {
-      who: c.person(c.body.display_name, c.body.email) || c.tr('mcp_part_a_user'),
-      fields: pairsOf(c, Object.keys(c.body)),
-    }),
+  createUser: (c) => {
+    // The name and address are in the subject, so they count as shown.
+    const who = c.person(c.body.display_name, c.body.email) || c.tr('mcp_part_a_user');
+    c.seen.add('display_name');
+    c.seen.add('email');
+    return c.tr('mcp_sentence_createUser', {
+      who,
+      tail: tailOf(phrasesOf(c, restOf(c, ['display_name', 'email'])), COMMA),
+    });
+  },
   updateUser: (c) =>
     c.tr('mcp_sentence_updateUser', {
       user: c.user(c.params.userId),
-      fields: pairsOf(c, Object.keys(c.body)),
+      tail: tailOf(phrasesOf(c, Object.keys(c.body)), COLON),
     }),
   deleteUser: (c) => c.tr('mcp_sentence_deleteUser', { user: c.user(c.params.userId) }),
   revokeUserSessions: (c) =>
@@ -194,25 +356,47 @@ export const SENTENCE_BUILDERS = {
     c.tr('mcp_sentence_revokeMembership', { user: c.user(c.params.userId), group: groupRef(c) }),
   createGroup: (c) => {
     const name = str(c.body.name);
-    const rule = c.body.agents_allowed === undefined ? `, ${ruleClause(name, c)}` : '';
+    c.seen.add('name');
+    c.seen.add('agents_allowed');
+    const agents = agentsWording(
+      c,
+      c.body.agents_allowed === true || c.body.agents_allowed === false
+        ? c.body.agents_allowed
+        : null,
+      name,
+      c.body.agents_allowed !== undefined,
+    );
     return c.tr('mcp_sentence_createGroup', {
       group: c.group(name),
-      fields: pairsOf(c, Object.keys(c.body)),
-      rule,
+      tail: tailOf([agents, ...phrasesOf(c, restOf(c, ['name', 'agents_allowed']))], COMMA),
     });
   },
   updateGroup: (c) => {
     // The name the group has after the change; a numeric id resolves to the group's name first.
     const finalName = c.body.name !== undefined ? str(c.body.name) : c.groupName(c.params.groupId);
-    // The name rule decides agents when the body says so (null), or when a rename changes the name.
-    const ruleApplies =
-      c.body.agents_allowed === null ||
-      (c.body.agents_allowed === undefined && c.body.name !== undefined);
-    const rule = ruleApplies ? `, ${ruleClause(finalName, c)}` : '';
+    /** @type {string[]} */
+    const parts = [];
+    if (c.body.name !== undefined) {
+      c.seen.add('name');
+      parts.push(c.tr('mcp_part_rename', { value: c.group(c.body.name) }));
+    }
+    // The flag the request gives; else, when a rename leaves it out, the flag stored for the group
+    // (nothing is said when the group could not be read). null is the name rule.
+    c.seen.add('agents_allowed');
+    const explicit = c.body.agents_allowed !== undefined;
+    const value = explicit
+      ? c.body.agents_allowed
+      : c.body.name !== undefined
+        ? c.stored
+        : undefined;
+    if (value !== undefined) {
+      parts.push(
+        agentsWording(c, value === true || value === false ? value : null, finalName, explicit),
+      );
+    }
     return c.tr('mcp_sentence_updateGroup', {
       group: groupRef(c),
-      fields: pairsOf(c, Object.keys(c.body)),
-      rule,
+      tail: tailOf([...parts, ...phrasesOf(c, restOf(c, ['name', 'agents_allowed']))], COLON),
     });
   },
   deleteGroup: (c) => c.tr('mcp_sentence_deleteGroup', { group: groupRef(c) }),
@@ -230,8 +414,8 @@ export const SENTENCE_BUILDERS = {
       ? c.body.implied_groups
       : [c.body.implied_group].filter((v) => v !== undefined && v !== null);
     const sentence = c.tr('mcp_sentence_createGroupRule', {
-      sources: sources.map((g) => c.group(g)).join(', '),
-      implied: implied.map((g) => c.group(g)).join(', '),
+      sources: sources.map((g) => c.group(g)).join(COMMA),
+      implied: implied.map((g) => c.group(g)).join(COMMA),
     });
     c.seen.add(srcKey);
     c.seen.add(impKey);
@@ -239,9 +423,12 @@ export const SENTENCE_BUILDERS = {
     const ignored = ['source_group', 'source_groups', 'implied_group', 'implied_groups'].filter(
       (k) => k !== srcKey && k !== impKey && c.body[k] !== undefined,
     );
-    return ignored.length > 0
-      ? `${sentence}. ${c.tr('mcp_part_ignored', { fields: pairsOf(c, ignored) })}`
-      : sentence;
+    if (ignored.length === 0) return sentence;
+    const parts = ignored.map((k) => {
+      c.seen.add(k);
+      return fieldPhrase(k, c.body[k], c) ?? '';
+    });
+    return `${sentence}. ${c.tr('mcp_part_ignored', { fields: parts.join(COMMA) })}`;
   },
   deleteGroupRule: (c) => c.tr('mcp_sentence_deleteGroupRule', { id: str(c.params.ruleId) }),
   revokeInvitation: (c) =>
@@ -251,41 +438,54 @@ export const SENTENCE_BUILDERS = {
   putClient: (c) =>
     c.tr('mcp_sentence_putClient', {
       client: c.raw(c.params.clientId),
-      fields: pairsOf(c, Object.keys(c.body)),
+      tail: tailOf(phrasesOf(c, Object.keys(c.body)), COMMA),
     }),
   updateClient: (c) =>
     c.tr('mcp_sentence_updateClient', {
       client: c.raw(c.params.clientId),
-      fields: pairsOf(c, Object.keys(c.body)),
+      tail: tailOf(phrasesOf(c, Object.keys(c.body)), COLON),
     }),
   deleteClient: (c) => c.tr('mcp_sentence_deleteClient', { client: c.raw(c.params.clientId) }),
   rotateClientSecret: (c) => {
-    const secret = c.body.client_secret !== undefined ? '' : c.tr('mcp_value_generated');
+    // A given secret is named (never shown); else the API generates one. Tokens say what happens.
+    c.seen.add('client_secret');
+    c.seen.add('revoke_tokens');
+    const secret =
+      c.body.client_secret !== undefined
+        ? fieldPhrase('client_secret', c.body.client_secret, c)
+        : c.tr('mcp_value_generated');
     const tokens =
       c.body.revoke_tokens === true
         ? c.tr('mcp_part_tokens_revoked')
         : c.tr('mcp_part_tokens_kept');
-    const fields = pairsOf(c, Object.keys(c.body));
+    const parts = [
+      secret ?? '',
+      tokens,
+      ...phrasesOf(c, restOf(c, ['client_secret', 'revoke_tokens'])),
+    ];
     return c.tr('mcp_sentence_rotateClientSecret', {
       client: c.raw(c.params.clientId),
-      fields: [fields, secret, tokens].filter(Boolean).join(', '),
+      tail: tailOf(parts, COMMA),
     });
   },
   adoptClient: (c) => c.tr('mcp_sentence_adoptClient', { client: c.raw(c.params.clientId) }),
-  createService: (c) =>
-    c.tr('mcp_sentence_createService', {
+  createService: (c) => {
+    // The service id is in the body and in the subject.
+    c.seen.add('id');
+    return c.tr('mcp_sentence_createService', {
       service: c.raw(c.body.id),
-      fields: pairsOf(c, Object.keys(c.body)),
-    }),
+      tail: tailOf(phrasesOf(c, restOf(c, ['id'])), COMMA),
+    });
+  },
   putService: (c) =>
     c.tr('mcp_sentence_putService', {
       service: c.raw(c.params.serviceId),
-      fields: pairsOf(c, Object.keys(c.body)),
+      tail: tailOf(phrasesOf(c, Object.keys(c.body)), COMMA),
     }),
   updateService: (c) =>
     c.tr('mcp_sentence_updateService', {
       service: c.raw(c.params.serviceId),
-      fields: pairsOf(c, Object.keys(c.body)),
+      tail: tailOf(phrasesOf(c, Object.keys(c.body)), COLON),
     }),
   deleteService: (c) => c.tr('mcp_sentence_deleteService', { service: c.raw(c.params.serviceId) }),
 };
@@ -303,10 +503,16 @@ const OPEN_VIEWS = {
   groupName: (v) => str(v),
 };
 
-/** @param {string} name @param {string} mail */
+/**
+ * A person as "Name <address>". A name with characters that would read as part of the sentence is
+ * quoted.
+ * @param {string} name
+ * @param {string} mail
+ */
 function personLabel(name, mail) {
-  if (name && mail) return `${name} <${mail}>`;
-  return mail || name;
+  const shown = name && NAME_NEEDS_QUOTES.test(name) ? quoteText(name) : name;
+  if (shown && mail) return `${shown} <${mail}>`;
+  return mail || shown;
 }
 
 /**
@@ -315,13 +521,16 @@ function personLabel(name, mail) {
  * @param {{ operationId: string, command?: string, params?: unknown, body?: unknown }} item
  * @param {{
  *   locale?: string,
+ *   restricted?: boolean,
+ *   stored?: boolean | null,
  *   user?: (value: unknown) => string,
  *   person?: (name: unknown, mail: unknown) => string,
  *   text?: (value: unknown) => string,
  *   raw?: (value: unknown) => string,
  *   group?: (value: unknown) => string,
  *   groupName?: (value: unknown) => string,
- * }} [options]
+ * }} [options] `stored` is the agents flag the group has now (true, false, null = the name rule),
+ *   or undefined when it is not known; it is used only by updateGroup for a rename
  * @returns {string}
  */
 export function describeEntry(item, options = {}) {
@@ -336,6 +545,8 @@ export function describeEntry(item, options = {}) {
     command: str(item.command),
     operationId: item.operationId,
     seen: new Set(),
+    restricted: options.restricted === true,
+    stored: options.stored,
     user: views.user,
     person: views.person,
     text: views.text,
@@ -343,8 +554,6 @@ export function describeEntry(item, options = {}) {
     group: views.group,
     groupName: views.groupName,
     tr,
-    value: (key, value, depth) => valueText(key, value, ctx, depth),
-    pairs: (keys) => pairsOf(ctx, keys),
   };
   const builder = SENTENCE_BUILDERS[item.operationId];
   let sentence = builder
@@ -355,33 +564,48 @@ export function describeEntry(item, options = {}) {
   const missing = Object.keys(ctx.body).filter(
     (key) => ctx.body[key] !== undefined && !ctx.seen.has(key),
   );
-  if (missing.length > 0)
-    sentence = `${sentence}. ${tr('mcp_part_also', { fields: pairsOf(ctx, missing) })}`;
+  if (missing.length > 0) {
+    sentence = `${sentence}. ${tr('mcp_part_also', { fields: phrasesOf(ctx, missing).join(COMMA) })}`;
+  }
   return cleanText(sentence);
 }
 
 /**
- * How values show in restricted identity modes: a pseudo:/ref: reference the client may use is shown
- * as it is; anything that looks like an address or a user id is replaced by the fixed redacted value.
+ * How a value shows in a restricted identity mode, where it is not a free text: a UUID or an address
+ * is replaced by the redacted value, and so is a pseudo:/ref: reference (only a user reference may
+ * show one: see `restrictedUserRef`).
  * @param {unknown} value
  * @returns {string}
  */
 export function restrictedText(value) {
   const text = str(value);
-  if (REFERENCE.test(text)) return text;
-  if (UUID.test(text) || EMAIL.test(text)) return REDACTED;
+  if (UUID.test(text) || EMAIL.test(text) || REFERENCE.test(text)) return REDACTED;
   return text;
 }
 
 /**
- * Free text in restricted modes (a display name, an address, a URI, any value a person may be named
- * by): only a pseudo:/ref: reference shows; everything else is the redacted value.
+ * Free text in restricted modes (a display name, an address, a URI, a description): always the
+ * redacted value.
  * @param {unknown} value
  * @returns {string}
  */
 export function restrictedFreeText(value) {
+  void value;
+  return REDACTED;
+}
+
+/**
+ * A user reference in a restricted mode: a pseudo:/ref: reference shows as it is, except that in
+ * ref_only mode a pseudo: value never shows. Anything else is the redacted value.
+ * @param {unknown} value
+ * @param {'open' | 'pseudo_ref' | 'ref_only'} mode
+ * @returns {string}
+ */
+export function restrictedUserRef(value, mode) {
   const text = str(value);
-  return REFERENCE.test(text) ? text : REDACTED;
+  if (!REFERENCE.test(text)) return REDACTED;
+  if (mode === 'ref_only' && text.startsWith('pseudo:')) return REDACTED;
+  return text;
 }
 
 /**
@@ -431,11 +655,13 @@ function groupRefsOf(items) {
  * `name <email>` and each numeric group id as the group's name (both looked up with `callApi`; a
  * reference that cannot be looked up shows as itself). Restricted modes show the caller's own
  * references (`representUser`) and nothing else that identifies a person.
+ *
+ * The lookups are reads for describing only: they are marked internal, so they are not audited.
  * @param {any[]} items
  * @param {{
  *   locale?: string,
  *   mode?: 'open' | 'pseudo_ref' | 'ref_only',
- *   callApi?: (op: any, args: { params: Record<string, unknown> }) => Promise<{ body: any }>,
+ *   callApi?: (op: any, args: { params: Record<string, unknown>, internal?: boolean }) => Promise<{ body: any }>,
  *   getUserOp?: any,
  *   getGroupOp?: any,
  *   representUser?: (value: string) => Promise<string>,
@@ -444,24 +670,25 @@ function groupRefsOf(items) {
  */
 export async function sentencesFor(items, options = {}) {
   const mode = options.mode ?? 'open';
+  const open = mode === 'open';
   /** @type {Map<string, string>} */
   const users = new Map();
   for (const ref of userRefsOf(items)) users.set(ref, await labelFor(ref, mode, options));
   /** @type {Map<string, string>} */
   const groups = new Map();
-  if (mode === 'open') {
+  if (open) {
     for (const ref of groupRefsOf(items)) {
       const name = await groupNameFor(ref, options);
       if (name !== null) groups.set(ref, name);
     }
   }
-  const open = mode === 'open';
   const views = {
+    restricted: !open,
     groupName: (/** @type {unknown} */ value) => groups.get(str(value)) ?? str(value),
     user: (/** @type {unknown} */ value) => {
       const key = str(value);
       if (users.has(key)) return /** @type {string} */ (users.get(key));
-      return open ? key : restrictedFreeText(key);
+      return open ? key : restrictedUserRef(key, mode);
     },
     person: (/** @type {unknown} */ name, /** @type {unknown} */ mail) =>
       open ? personLabel(str(name), str(mail)) : REDACTED,
@@ -477,7 +704,40 @@ export async function sentencesFor(items, options = {}) {
       return open ? key : restrictedText(key);
     },
   };
-  return items.map((item) => describeEntry(item, { locale: options.locale, ...views }));
+  const stored = open ? await storedAgentsFor(items, options) : new Map();
+  return items.map((item, i) =>
+    describeEntry(item, { locale: options.locale, ...views, stored: stored.get(i) }),
+  );
+}
+
+/**
+ * The agents flag each group rename's group has now, by entry index: only for an updateGroup that
+ * renames without giving agents_allowed. A group that cannot be read has no entry (nothing is said).
+ * @param {any[]} items
+ * @param {{ callApi?: any, getGroupOp?: any }} options
+ * @returns {Promise<Map<number, boolean | null>>}
+ */
+async function storedAgentsFor(items, options) {
+  /** @type {Map<number, boolean | null>} */
+  const out = new Map();
+  if (!options.callApi || !options.getGroupOp) return out;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const body = item.body ?? {};
+    if (item.operationId !== 'updateGroup' || body.name === undefined) continue;
+    if (body.agents_allowed !== undefined) continue;
+    try {
+      const res = await options.callApi(options.getGroupOp, {
+        params: { groupId: item.params?.groupId },
+        internal: true,
+      });
+      const flag = res?.body?.agents_allowed;
+      if (flag === true || flag === false || flag === null) out.set(i, flag);
+    } catch {
+      // Not read: nothing is said about agents.
+    }
+  }
+  return out;
 }
 
 /**
@@ -489,17 +749,20 @@ async function labelFor(ref, mode, options) {
   if (mode === 'open') {
     if (!options.callApi || !options.getUserOp) return ref;
     try {
-      const res = await options.callApi(options.getUserOp, { params: { userId: ref } });
+      const res = await options.callApi(options.getUserOp, {
+        params: { userId: ref },
+        internal: true,
+      });
       const label = personLabel(str(res?.body?.display_name), str(res?.body?.email));
       return label || ref;
     } catch {
       return ref;
     }
   }
-  if (REFERENCE.test(ref)) return ref;
+  if (REFERENCE.test(ref)) return restrictedUserRef(ref, mode);
   if (!UUID.test(ref) || !options.representUser) return REDACTED;
   try {
-    return restrictedFreeText(await options.representUser(ref));
+    return restrictedUserRef(await options.representUser(ref), mode);
   } catch {
     return REDACTED;
   }
@@ -516,7 +779,10 @@ async function groupNameFor(ref, options) {
   if (!/^\d+$/.test(ref)) return ref;
   if (!options.callApi || !options.getGroupOp) return null;
   try {
-    const res = await options.callApi(options.getGroupOp, { params: { groupId: Number(ref) } });
+    const res = await options.callApi(options.getGroupOp, {
+      params: { groupId: Number(ref) },
+      internal: true,
+    });
     return typeof res?.body?.name === 'string' ? res.body.name : null;
   } catch {
     return null;

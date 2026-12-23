@@ -15,8 +15,13 @@ import { clientOperations } from '../client/operations.js';
  * entry: the API has the last word when the run happens.
  *
  * Reasons never contain a user id, an address or a name of a person. Group names, client and service
- * ids, key ids and entry numbers may appear. With `neutral` (the restricted identity modes), a
- * reason never tells whether an address already has an account.
+ * ids, key ids and entry numbers may appear ("is deleted by #5").
+ *
+ * With `neutral` (the restricted identity modes), a duplicate address is not refused: whether an
+ * address already has an account is not said, so a create or an address change with a taken address
+ * stages. The Changes page (not neutral) shows that conflict before anything runs.
+ *
+ * The GET calls made for checking are internal reads: the API does not audit them (see docs/cli-mcp.md).
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31,7 +36,7 @@ const MAX_PAGES = 20;
  *   reasons: string[],
  *   dependsOn: number[],
  * }} EntryCheck
- * @typedef {(op: any, args: { params: Record<string, unknown> }) => Promise<{ status: number, body: any }>} CallApi
+ * @typedef {(op: any, args: { params: Record<string, unknown>, internal?: boolean }) => Promise<{ status: number, body: any }>} CallApi
  * @typedef {{
  *   uid: number,
  *   id: string | null,
@@ -76,10 +81,23 @@ function compiled(spec) {
   return found;
 }
 
-/** @template T @param {T[]} list @param {(item: T) => boolean} test @returns {T | undefined} */
+/**
+ * The last record that matches. A record that still exists wins over a deleted one: a deleted user or
+ * group can hold the address or name that a live one has taken since (see the checks in tests).
+ * @template {{ exists: boolean | 'unknown' }} T
+ * @param {T[]} list
+ * @param {(item: T) => boolean} test
+ * @returns {T | undefined}
+ */
 function lastWhere(list, test) {
-  for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return list[i];
-  return undefined;
+  /** @type {T | undefined} */
+  let deleted;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (!test(list[i])) continue;
+    if (list[i].exists !== false) return list[i];
+    deleted ??= list[i];
+  }
+  return deleted;
 }
 
 /**
@@ -89,10 +107,14 @@ function lastWhere(list, test) {
  *   spec: any,
  *   callApi: CallApi,
  *   neutral?: boolean,
- * }} options
+ *   numberOf?: (index: number) => number,
+ * }} options `numberOf` gives the number an entry shows as in a reason (default: its position + 1)
  * @returns {Promise<EntryCheck[]>}
  */
-export async function checkEntries(items, { spec, callApi, neutral = false }) {
+export async function checkEntries(
+  items,
+  { spec, callApi, neutral = false, numberOf = (index) => index + 1 },
+) {
   const { validators, opsById } = compiled(spec);
   /** @type {Map<string, Promise<any>>} */
   const reads = new Map();
@@ -110,7 +132,7 @@ export async function checkEntries(items, { spec, callApi, neutral = false }) {
       const op = opsById.get(operationId);
       pending = (async () => {
         try {
-          const res = await callApi(op, { params });
+          const res = await callApi(op, { params, internal: true });
           return res.body;
         } catch (err) {
           // Not found, or a name or id the API cannot even hold, is simply absent.
@@ -350,9 +372,17 @@ export async function checkEntries(items, { spec, callApi, neutral = false }) {
     const dependOn = (/** @type {number | null | undefined} */ by) => {
       if (by !== null && by !== undefined) deps.add(by);
     };
-    const absentUser = neutral
-      ? 'This address cannot be used for a new user'
-      : 'A user with this address already exists';
+    const absentUser = 'A user with this address already exists';
+    /** @param {any} user a lookup result: { rec, by, exists } */
+    const userGone = (user) =>
+      user.rec && user.rec.exists === false && user.by !== null
+        ? `The user is deleted by #${numberOf(user.by)}`
+        : 'The user does not exist';
+    /** @param {any} group a lookup result: { rec, name, by, exists } */
+    const groupGone = (group) =>
+      group.rec && group.rec.exists === false && group.by !== null
+        ? `Group ${group.name} is deleted by #${numberOf(group.by)}`
+        : `Group ${group.name} does not exist`;
 
     try {
       if (!op) {
@@ -396,7 +426,7 @@ export async function checkEntries(items, { spec, callApi, neutral = false }) {
           let newRec = null;
           if (email && !REFERENCE.test(email)) {
             const user = await userFor(email);
-            if (user.exists === true) reasons.push(absentUser);
+            if (user.exists === true && !neutral) reasons.push(absentUser);
             dependOn(user.by);
             fresh = {
               id: null,
@@ -413,7 +443,7 @@ export async function checkEntries(items, { spec, callApi, neutral = false }) {
           }
           for (const g of body?.groups ?? []) {
             const group = await groupFor(g);
-            if (!group.exists) reasons.push(`Group ${group.name} does not exist`);
+            if (!group.exists) reasons.push(groupGone(group));
             dependOn(group.by);
             if (group.rec) {
               const grec = group.rec;
@@ -428,12 +458,12 @@ export async function checkEntries(items, { spec, callApi, neutral = false }) {
         case 'updateUser':
         case 'revokeUserSessions': {
           const user = await userFor(params.userId);
-          if (user.exists === false) reasons.push('The user does not exist');
+          if (user.exists === false) reasons.push(userGone(user));
           dependOn(user.by);
           if (item.operationId === 'updateUser' && typeof body?.email === 'string' && user.rec) {
             const mail = body.email.toLowerCase();
             const other = await userFor(mail);
-            if (other.exists === true && other.rec && other.rec.uid !== user.rec.uid) {
+            if (!neutral && other.exists === true && other.rec && other.rec.uid !== user.rec.uid) {
               reasons.push(absentUser);
             }
             const rec = user.rec;
@@ -446,7 +476,7 @@ export async function checkEntries(items, { spec, callApi, neutral = false }) {
         }
         case 'deleteUser': {
           const user = await userFor(params.userId);
-          if (user.exists === false) reasons.push('The user does not exist');
+          if (user.exists === false) reasons.push(userGone(user));
           dependOn(user.by);
           if (user.rec) {
             const rec = user.rec;
@@ -461,8 +491,8 @@ export async function checkEntries(items, { spec, callApi, neutral = false }) {
         case 'revokeMembership': {
           const user = await userFor(params.userId);
           const group = await groupFor(params.groupId);
-          if (user.exists === false) reasons.push('The user does not exist');
-          if (!group.exists) reasons.push(`Group ${group.name} does not exist`);
+          if (user.exists === false) reasons.push(userGone(user));
+          if (!group.exists) reasons.push(groupGone(group));
           dependOn(user.by);
           dependOn(group.by);
           if (reasons.length > 0 || !user.rec || !group.rec) break;
@@ -514,7 +544,7 @@ export async function checkEntries(items, { spec, callApi, neutral = false }) {
         }
         case 'updateGroup': {
           const group = await groupFor(params.groupId);
-          if (!group.exists) reasons.push(`Group ${group.name} does not exist`);
+          if (!group.exists) reasons.push(groupGone(group));
           dependOn(group.by);
           const newName = body?.name;
           if (newName !== undefined && newName !== group.name) {
@@ -540,7 +570,7 @@ export async function checkEntries(items, { spec, callApi, neutral = false }) {
         }
         case 'deleteGroup': {
           const group = await groupFor(params.groupId);
-          if (!group.exists) reasons.push(`Group ${group.name} does not exist`);
+          if (!group.exists) reasons.push(groupGone(group));
           dependOn(group.by);
           if (group.rec) {
             const rec = group.rec;
@@ -564,7 +594,7 @@ export async function checkEntries(items, { spec, callApi, neutral = false }) {
           if (implied.length === 0) reasons.push('The rule needs an implied group');
           for (const ref of [...sources, ...implied]) {
             const group = await groupFor(ref);
-            if (!group.exists) reasons.push(`Group ${group.name} does not exist`);
+            if (!group.exists) reasons.push(groupGone(group));
             dependOn(group.by);
           }
           for (const src of sources) {
@@ -596,7 +626,11 @@ export async function checkEntries(items, { spec, callApi, neutral = false }) {
         }
         case 'revokeInvitation': {
           const { items: invitations, complete } = await listAll('listInvitations');
-          const live = invitations.some((/** @type {any} */ i) => i.id === params.invitationId);
+          // Ids are UUIDs: the same id in any letter case is the same invitation.
+          const wanted = String(params.invitationId ?? '').toLowerCase();
+          const live = invitations.some(
+            (/** @type {any} */ i) => String(i.id ?? '').toLowerCase() === wanted,
+          );
           if (!live && complete) reasons.push('Invitation not found');
           break;
         }

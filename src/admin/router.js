@@ -362,15 +362,21 @@ export function createAdminRouter({
       }
     }
 
+    // Internal reads (set in process for the checks and descriptions of staged entries) are not
+    // audited; every read a client makes is.
+    const internalRead =
+      /** @type {any} */ (req).internalRead === true && String(op.method).toLowerCase() === 'get';
     try {
-      await audit(pool, {
-        actorUserId: actor.userId,
-        action: `admin.${op.operationId}`,
-        targetType: target.targetType,
-        targetId: target.targetId,
-        ip: req.ip ?? null,
-        details: errorCode === null ? { status, ...target.details } : { status, error: errorCode },
-      });
+      if (!internalRead)
+        await audit(pool, {
+          actorUserId: actor.userId,
+          action: `admin.${op.operationId}`,
+          targetType: target.targetType,
+          targetId: target.targetId,
+          ip: req.ip ?? null,
+          details:
+            errorCode === null ? { status, ...target.details } : { status, error: errorCode },
+        });
     } catch (err) {
       logger.error(
         { operationId: op.operationId, err: errorFields(err) },
