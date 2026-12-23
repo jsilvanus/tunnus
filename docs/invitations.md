@@ -32,7 +32,7 @@ The full table, with defaults, is in [`deployment.md`](deployment.md#invitations
 | `INVITE_DEFAULT_DAYS`, `INVITE_MAX_DAYS` | How long a link lives by default and at most.                                         |
 | `INVITE_MAX_USES`                        | The most people one link can take.                                                    |
 | `INVITE_ACCOUNT_INACTIVE_DAYS`           | After this many days without a sign-in, an invited account is disabled. `0` never.    |
-| `INVITE_ACCOUNT_DELETE_DAYS`             | Days after that disabling until the account is deleted. Below 1 turns deletion off.   |
+| `INVITE_ACCOUNT_DELETE_DAYS`             | Days after that disabling until the account is deleted. At least 1.                   |
 | `INVITE_PENDING_DAYS`                    | A join nobody approved is removed after this many days.                               |
 | `INACTIVE_USER_WARN_DAYS`                | Also used for invited accounts: the warning goes this many days before the disabling. |
 
@@ -69,8 +69,9 @@ help (below), so the role is more than a way to make links.
 
 ## Links and approval
 
-- A link for one person (`INVITE_MAX_USES=1`) needs no approval: the person joins at once with the
-  link's groups.
+- A link for one person needs no approval: the person joins at once with the link's groups. The
+  leader chooses how many people a link is for, up to `INVITE_MAX_USES`, which is only the highest
+  number allowed.
 - A link for several people makes each join wait. The leader approves or rejects each person **by
   name**, on the invitation page. Approval gives the groups of the link.
 - A link is a secret. Anyone who has it can use it until it expires, is used up, or is revoked. Give
@@ -130,6 +131,8 @@ turning the feature on, check these points. This is a checklist, not legal advic
   about an account, the controller arranges that outside the system.
 - **Privacy notice.** The notice (`/privacy`) has an invited section while the feature is on. Its
   retention sentences come from the settings above, so keep the settings and the notice in step.
+  If you turn the feature off, the notice drops that section, even though accounts made earlier
+  remain and keep their rules. Cover those accounts in your own notice in that case.
 - **Retention.** The defaults are a year without a sign-in, then 30 days to deletion. Shorten them
   if the purpose needs less. A longer period needs a reason you can write down.
 - **Processors.** Mail is sent by the provider you configured. The notice lists the processors you

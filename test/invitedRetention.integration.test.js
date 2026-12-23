@@ -637,12 +637,21 @@ describe('sign-ins count as activity', () => {
     const tokens = await t.exchange(done.finalUrl, verifier, state);
     const { rows } = await t.pool.query('SELECT id FROM users WHERE email = $1', [email]);
     const id = rows[0].id;
+    // The sign-in writes last_login_at from the listeners after the code exchange, which run
+    // asynchronously. Wait until that write has landed, so it cannot overwrite the UPDATE below.
+    await vi.waitFor(async () => {
+      const last = (await stateOf(id)).last_login_at;
+      expect(Date.now() - new Date(last).getTime()).toBeLessThan(5 * 60 * 1000);
+    }, 5000);
     // Only the refresh grant can move the sign-in time from here.
     await t.pool.query('UPDATE users SET last_login_at = $2 WHERE id = $1', [id, at(3)]);
     expect(tokens.refresh_token).toBeTruthy();
     await client.refreshTokenGrant(t.rp, /** @type {string} */ (tokens.refresh_token));
-    const last = (await stateOf(id)).last_login_at;
-    expect(Date.now() - new Date(last).getTime()).toBeLessThan(5 * 60 * 1000);
+    // grant.success writes asynchronously too, so poll for the new sign-in time.
+    await vi.waitFor(async () => {
+      const last = (await stateOf(id)).last_login_at;
+      expect(Date.now() - new Date(last).getTime()).toBeLessThan(5 * 60 * 1000);
+    }, 5000);
   });
 });
 

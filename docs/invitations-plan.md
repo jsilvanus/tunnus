@@ -98,9 +98,10 @@ Settled while building phase 5 (retention, own deletion, privacy notice):
   date on the leader's people page instead: "ending soon" within `INACTIVE_USER_WARN_DAYS` of being
   disabled, and the deletion date for a disabled one.
 - **Feature off:** the rules still run for the accounts already made. The notice's invited section
-  shows only while invitations are on.
-- **`INVITE_ACCOUNT_DELETE_DAYS` below 1** turns deletion off at run time (start-up still checks
-  the value only when the feature is on).
+  is left out while invitations are off. The controller covers the remaining accounts in its own
+  notice (see [`invitations.md`](invitations.md)).
+- **`INVITE_ACCOUNT_DELETE_DAYS`** is checked at start-up only while the feature is on. The cleanup
+  job still refuses to delete when the value is below 1.
 - **Own deletion** is not gated by `INVITES_ENABLED`, so people who joined earlier can still delete
   themselves. It needs the browser's fresh proof (a passkey made in this browser, or an emailed code
   confirmed in it, within ten minutes). The shared `last_email_verified_at` does not count.

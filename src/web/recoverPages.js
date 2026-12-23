@@ -75,7 +75,7 @@ export function peoplePage(ctx, p) {
   const { locale } = ctx;
   const base = esc(p.basePath);
   const rows = p.people.length
-    ? `<div style="overflow-x:auto"><table style="font-size:.95rem">
+    ? `<div style="overflow-x:auto"><table class="inv-table" style="font-size:.95rem">
 <thead><tr><th>${esc(t(locale, 'name'))}</th><th>${esc(t(locale, 'invitations_col_groups'))}</th><th>${esc(t(locale, 'invitations_col_joined'))}</th><th>${esc(t(locale, 'people_col_state'))}</th><th></th></tr></thead>
 <tbody>${p.people
         .map((person) => {
@@ -85,15 +85,15 @@ export function peoplePage(ctx, p) {
               ? `<form method="post" action="${base}/account/invitations/people/${id}/reactivate" style="display:inline"><input type="hidden" name="csrf" value="${esc(p.csrf)}"><button>${esc(t(locale, 'people_reactivate_button'))}</button></form>`
               : `<form method="post" action="${base}/account/invitations/people/${id}/recovery" style="display:inline"><input type="hidden" name="csrf" value="${esc(p.csrf)}"><button>${esc(t(locale, 'people_recover_button'))}</button></form>`;
           return `<tr>
-<td>${esc(person.name ?? '—')}</td>
-<td>${person.groups.map((g) => esc(g)).join(', ')}</td>
-<td>${esc(dateOf(ctx, person.createdAt))}</td>
-<td>${esc(t(locale, person.state === 'inactive' ? 'people_state_inactive' : 'people_state_active'))}${
+<td data-label="${esc(t(locale, 'name'))}">${esc(person.name ?? '—')}</td>
+<td data-label="${esc(t(locale, 'invitations_col_groups'))}">${person.groups.map((g) => esc(g)).join(', ')}</td>
+<td data-label="${esc(t(locale, 'invitations_col_joined'))}">${esc(dateOf(ctx, person.createdAt))}</td>
+<td data-label="${esc(t(locale, 'people_col_state'))}">${esc(t(locale, person.state === 'inactive' ? 'people_state_inactive' : 'people_state_active'))}${
             person.note
               ? `<br><span class="inv-muted">${esc(t(locale, person.note.key, { date: dateOf(ctx, person.note.date) }))}</span>`
               : ''
           }</td>
-<td style="text-align:right;white-space:nowrap">${button}</td>
+<td class="inv-actions">${button}</td>
 </tr>`;
         })
         .join('')}</tbody></table></div>`

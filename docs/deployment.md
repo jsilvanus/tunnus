@@ -364,7 +364,7 @@ without `INVITE_GROUPS`.
 | `INVITE_MIN_AGE`               | `15`    | Age the invited person confirms. `0` removes the question. At most `120`         |
 | `INVITE_DEFAULT_DAYS`          | `7`     | Default life of a link. At least 1 and at most `INVITE_MAX_DAYS`                 |
 | `INVITE_MAX_DAYS`              | `30`    | Longest life of a link, in days                                                  |
-| `INVITE_MAX_USES`              | `100`   | Most people one link can take                                                    |
+| `INVITE_MAX_USES`              | `100`   | Highest number of people a leader may choose for one link                        |
 | `INVITE_ACCOUNT_INACTIVE_DAYS` | `365`   | An invited account is disabled after this many days without a sign-in. `0` never |
 | `INVITE_ACCOUNT_DELETE_DAYS`   | `30`    | Days from that disabling to deletion. At least 1                                 |
 | `INVITE_PENDING_DAYS`          | `14`    | A join nobody approved is removed after this many days. At least 1               |
@@ -383,7 +383,7 @@ Invited accounts follow their own inactivity rules, which run whether or not the
 - An invited account with no sign-in for `INVITE_ACCOUNT_INACTIVE_DAYS` is disabled (`0` never).
   An account with an address is warned `INACTIVE_USER_WARN_DAYS` before that, once.
 - An account disabled this way is deleted `INVITE_ACCOUNT_DELETE_DAYS` after the disabling. A
-  value below 1 turns the deletion off. An administrator's disabling is never deleted by this rule.
+  An administrator's disabling is never deleted by this rule.
 - A reactivated account gets a full new period from the reactivation.
 - The global rules (`INACTIVE_USER_DELETE_DAYS`, `INACTIVE_USER_WARN_DAYS`) skip invited accounts.
 

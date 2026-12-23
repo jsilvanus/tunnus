@@ -68,7 +68,9 @@ async function agentCount(pool, userId) {
  * agents that go too, and a ticked box. Without a fresh proof it shows the confirmation block
  * instead, which returns here.
  * @param {{ config: any, locale: any }} ctx
- * @param {{ basePath: string, csrf: string, fresh: boolean, hasEmail: boolean, passkeysOn: boolean, agents: number, notice?: string }} p
+ * A pending person (not yet approved) may not open the passkey pages, so without a fresh proof they
+ * sign out and sign in again instead of being sent to them.
+ * @param {{ basePath: string, csrf: string, fresh: boolean, hasEmail: boolean, passkeysOn: boolean, pending?: boolean, agents: number, notice?: string }} p
  */
 export function deleteOwnPage(ctx, p) {
   const { locale } = ctx;
@@ -86,7 +88,12 @@ ${p.notice ? `<p class="inv-error">${esc(t(locale, p.notice))}</p>` : ''}
 <label class="inv-check"><input type="checkbox" name="confirm" value="yes"><span>${esc(t(locale, 'delete_confirm'))}</span></label>
 <p><button class="danger">${esc(t(locale, 'delete_button'))}</button></p>
 </form>`
-    : `<p>${esc(t(locale, 'delete_verify_first'))}</p>
+    : p.pending && !p.hasEmail
+      ? `<p>${esc(t(locale, 'delete_verify_pending'))}</p>
+<form method="post" action="${base}/account/logout">
+<input type="hidden" name="csrf" value="${esc(p.csrf)}">
+<button class="secondary">${esc(t(locale, 'logout_title'))}</button></form>`
+      : `<p>${esc(t(locale, 'delete_verify_first'))}</p>
 ${invitationVerifyBlock(ctx, {
   basePath: p.basePath,
   csrf: p.csrf,
@@ -160,6 +167,7 @@ export function registerDeleteOwnRoutes(router, deps) {
         fresh: hasFreshProof(req, acct),
         hasEmail: acct.user.email !== null,
         passkeysOn,
+        pending: Boolean(acct.user.pending_approval),
         agents: await agentCount(pool, acct.user.id),
         notice,
       }),
@@ -185,6 +193,7 @@ export function registerDeleteOwnRoutes(router, deps) {
           fresh: false,
           hasEmail: acct.user.email !== null,
           passkeysOn,
+          pending: Boolean(acct.user.pending_approval),
           agents: 0,
         }),
       );

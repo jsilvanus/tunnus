@@ -19,6 +19,24 @@ export const STYLE = `<style>
 .inv-link{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:.9rem;width:100%}
 .inv-qr{display:block;width:220px;height:220px;margin:.6rem 0}
 .inv-danger{background:#b00020}
+/* Tables: words are never broken inside (the base style breaks any word that does not fit). The
+   purpose is the one value that may break, so a long word without spaces cannot overflow. */
+.inv-table th,.inv-table td{overflow-wrap:normal;word-break:normal}
+.inv-table td.inv-wide{overflow-wrap:anywhere}
+.inv-table td.inv-actions{text-align:right;white-space:nowrap}
+.inv-table button{overflow-wrap:normal;white-space:nowrap}
+.inv-table th.inv-nowrap,.inv-kv th{white-space:nowrap}
+@media (max-width:600px){
+.inv-table thead{display:none}
+.inv-table,.inv-table tbody,.inv-table tr,.inv-table td,.inv-table th{display:block;width:100%}
+.inv-table tr{border-bottom:1px solid #cbd5e1;padding:.5rem 0}
+.inv-table td,.inv-table th{border:0;padding:.15rem 0;text-align:left;white-space:normal}
+.inv-table td[data-label]::before{content:attr(data-label);display:block;font-weight:600;color:#475569;font-size:.85rem}
+.inv-table td.inv-actions{white-space:normal;padding-top:.4rem}
+.inv-table td.inv-actions form{display:inline-block;margin:0 .4rem .4rem 0}
+.inv-table button{white-space:normal}
+.inv-kv th{display:block;font-weight:600;color:#475569;font-size:.85rem;padding-top:.4rem}
+}
 </style>`;
 
 /**
@@ -73,15 +91,15 @@ export function pendingJoinsBlock(ctx, p) {
   const base = esc(p.basePath);
   if (p.items.length === 0)
     return `<p class="inv-muted">${esc(t(locale, 'invitations_waiting_none'))}</p>`;
-  return `<div style="overflow-x:auto"><table style="font-size:.95rem">
+  return `<div style="overflow-x:auto"><table class="inv-table" style="font-size:.95rem">
 <thead><tr><th>${esc(t(locale, 'name'))}</th>${p.showPurpose ? `<th>${esc(t(locale, 'invitations_col_purpose'))}</th>` : ''}<th>${esc(t(locale, 'invitations_col_joined'))}</th><th></th></tr></thead>
 <tbody>${p.items
     .map(
       (j) => `<tr>
-<td>${esc(j.name)}</td>
-${p.showPurpose ? `<td>${esc(j.purpose)}</td>` : ''}
-<td>${esc(dateOf(ctx, j.createdAt))}</td>
-<td style="text-align:right;white-space:nowrap">
+<td data-label="${esc(t(locale, 'name'))}">${esc(j.name)}</td>
+${p.showPurpose ? `<td class="inv-wide" data-label="${esc(t(locale, 'invitations_col_purpose'))}">${esc(j.purpose)}</td>` : ''}
+<td data-label="${esc(t(locale, 'invitations_col_joined'))}">${esc(dateOf(ctx, j.createdAt))}</td>
+<td class="inv-actions">
 <form method="post" action="${base}/account/invitations/joins/${esc(j.id)}/approve" style="display:inline"><input type="hidden" name="csrf" value="${esc(p.csrf)}"><button>${esc(t(locale, 'invitations_approve'))}</button></form>
 <form method="post" action="${base}/account/invitations/joins/${esc(j.id)}/reject" style="display:inline"><input type="hidden" name="csrf" value="${esc(p.csrf)}"><button class="alt">${esc(t(locale, 'invitations_reject'))}</button></form>
 </td></tr>`,
@@ -135,17 +153,17 @@ ${groupBoxes}
     : `<p class="inv-muted">${esc(t(locale, 'invitations_groups_none'))}</p>`;
 
   const rows = p.invitations.length
-    ? `<div style="overflow-x:auto"><table style="font-size:.95rem">
+    ? `<div style="overflow-x:auto"><table class="inv-table" style="font-size:.95rem">
 <thead><tr><th>${esc(t(locale, 'invitations_col_purpose'))}</th><th>${esc(t(locale, 'invitations_col_groups'))}</th><th>${esc(t(locale, 'invitations_col_uses'))}</th><th>${esc(t(locale, 'invitations_col_expires'))}</th><th>${esc(t(locale, 'invitations_col_state'))}</th><th></th></tr></thead>
 <tbody>${p.invitations
         .map(
           (i) => `<tr>
-<td>${esc(i.purpose)}</td>
-<td>${i.groups.map((g) => esc(g)).join(', ')}</td>
-<td>${esc(t(locale, 'invitations_uses', { count: String(i.use_count), max: String(i.max_uses) }))}</td>
-<td>${esc(dateOf(ctx, i.expires_at))}</td>
-<td>${esc(stateLabel(ctx, i.state))}</td>
-<td style="text-align:right"><a href="${base}/account/invitations/${esc(i.id)}">${esc(t(locale, 'invitations_open'))}</a></td>
+<td class="inv-wide" data-label="${esc(t(locale, 'invitations_col_purpose'))}">${esc(i.purpose)}</td>
+<td data-label="${esc(t(locale, 'invitations_col_groups'))}">${i.groups.map((g) => esc(g)).join(', ')}</td>
+<td data-label="${esc(t(locale, 'invitations_col_uses'))}">${esc(t(locale, 'invitations_uses', { count: String(i.use_count), max: String(i.max_uses) }))}</td>
+<td data-label="${esc(t(locale, 'invitations_col_expires'))}">${esc(dateOf(ctx, i.expires_at))}</td>
+<td data-label="${esc(t(locale, 'invitations_col_state'))}">${esc(stateLabel(ctx, i.state))}</td>
+<td class="inv-actions"><a href="${base}/account/invitations/${esc(i.id)}">${esc(t(locale, 'invitations_open'))}</a></td>
 </tr>`,
         )
         .join('')}</tbody></table></div>`
@@ -278,8 +296,8 @@ export function invitationDetailPage(ctx, p) {
     `${STYLE}
 <h2>${esc(t(locale, 'invitations_detail_title'))}</h2>
 <p><a href="${esc(p.basePath)}/account/invitations">${esc(t(locale, 'invitations_back'))}</a></p>
-<table>
-<tr><th>${esc(t(locale, 'invitations_col_purpose'))}</th><td>${esc(i.purpose)}</td></tr>
+<table class="inv-table inv-kv">
+<tr><th>${esc(t(locale, 'invitations_col_purpose'))}</th><td class="inv-wide">${esc(i.purpose)}</td></tr>
 <tr><th>${esc(t(locale, 'invitations_col_groups'))}</th><td>${i.groups.map((g) => esc(g)).join(', ')}</td></tr>
 <tr><th>${esc(t(locale, 'invitations_col_uses'))}</th><td>${esc(t(locale, 'invitations_uses', { count: String(i.use_count), max: String(i.max_uses) }))}</td></tr>
 <tr><th>${esc(t(locale, 'invitations_col_expires'))}</th><td>${esc(dateOf(ctx, i.expires_at))}</td></tr>

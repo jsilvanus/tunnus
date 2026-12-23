@@ -353,6 +353,8 @@ const messages = {
     account_email_unavailable: 'An email address cannot be added to this account.',
     account_email_add_first: 'Add an email address first.',
     account_email_add_link: 'Go to the email address',
+    account_address_add_link: 'Add an address',
+    account_mcp_link: 'Manage MCP pseudonyms and temporary references',
     account_email_passkey_first: 'Confirm with your passkey first, then add the address.',
     mail_user_email_subject: 'Confirm your email address',
     mail_user_email_body:
@@ -369,6 +371,8 @@ const messages = {
     delete_button: 'Delete my account',
     delete_err_confirm: 'Tick the box to confirm that you want to delete your account.',
     delete_verify_first: 'Confirm that it is you before you delete your account.',
+    delete_verify_pending:
+      'Sign out and sign in again with your passkey, then you can delete your account within ten minutes.',
     delete_done_title: 'Your account is deleted',
     delete_done_body: 'Your account has been deleted, and you have been signed out.',
     delete_done_agents: 'Your agent accounts were deleted too.',
@@ -735,7 +739,7 @@ const messages = {
       'Tiliäsi {brand}-palvelussa ei ole käytetty pitkään aikaan. Tili poistetaan {date}, ellei kirjaudu sisään ennen sitä mihinkään palveluun, joka käyttää {brand}-kirjautumista. Kirjautuminen säilyttää tilisi, eikä muita toimia tarvita.',
     mail_invited_inactive_subject: '{brand}-tilisi poistetaan käytöstä',
     mail_invited_inactive_body:
-      'Tiliäsi {brand}-palvelussa ei ole käytetty pitkään aikaan. Tili poistetaan käytöstä {date}. Kirjautuminen sisään pitää tilisi käytössä, eikä muita toimia tarvita.',
+      'Tiliäsi {brand}-palvelussa ei ole käytetty pitkään aikaan. Tili poistetaan käytöstä {date}. Kun kirjaudut sisään, tili pysyy käytössä. Muuta ei tarvita.',
     mail_agent_subject: 'Vahvista agentin osoite',
     mail_agent_body:
       'Joku haluaa käyttää tätä sähköpostiosoitetta agentin tilillä nimeltä {agent} tässä palvelussa.\n\nVahvistuskoodi on {code}. Koodi on voimassa 10 minuuttia.\n\nJos et odottanut tätä viestiä, voit jättää sen huomiotta.',
@@ -760,7 +764,7 @@ const messages = {
     privacy_invited_purpose:
       'Jotta voit kirjautua palveluihin, jotka käyttävät {brand}-kirjautumista, ja jotta ryhmäsi määräävät, mihin palveluihin sinulla on pääsy.',
     privacy_invited_who:
-      'Ylläpito näkee kutsuttujen nimet ja osoitteet. Ryhmän johtaja näkee henkilön vain, jos hän saa antaa kaikki tämän henkilön ryhmät. Ryhmät voivat paljastaa uskontoon tai terveyteen liittyviä tietoja, joten niitä ei näytetä muille.',
+      'Ylläpito näkee kutsuttujen nimet ja osoitteet. Vastuuhenkilö näkee henkilön vain, jos hän saa antaa kaikki tämän henkilön ryhmät. Ryhmät voivat paljastaa uskontoon tai terveyteen liittyviä tietoja, joten niitä ei näytetä muille.',
     privacy_invited_retention:
       'Tili poistetaan käytöstä {inactive} päivän jälkeen ilman kirjautumista, ja se poistetaan {delete} päivää sen jälkeen. Jos annoit osoitteen, lähetämme viestin {warn} päivää ennen käytöstä poistamista. Kirjautuminen pitää tilin käytössä.',
     privacy_invited_retention_never: 'Tiliä ei poisteta käytöstä käyttämättömyyden vuoksi.',
@@ -896,6 +900,8 @@ const messages = {
     account_email_unavailable: 'Sähköpostiosoitetta ei voi lisätä tälle tilille.',
     account_email_add_first: 'Lisää ensin sähköpostiosoite.',
     account_email_add_link: 'Siirry sähköpostiosoitteeseen',
+    account_address_add_link: 'Lisää osoite',
+    account_mcp_link: 'Hallitse MCP-peitenimiä ja väliaikaisia viitteitä',
     account_email_passkey_first: 'Vahvista ensin avainkoodilla, ja lisää sitten osoite.',
     mail_user_email_subject: 'Vahvista sähköpostiosoitteesi',
     mail_user_email_body:
@@ -913,6 +919,8 @@ const messages = {
     delete_button: 'Poista tilini',
     delete_err_confirm: 'Rastita ruutu, jotta vahvistat tilin poiston.',
     delete_verify_first: 'Vahvista ensin, että olet sinä, ennen kuin poistat tilisi.',
+    delete_verify_pending:
+      'Kirjaudu ulos ja uudelleen sisään avainkoodilla. Sen jälkeen voit poistaa tilisi kymmenen minuutin ajan.',
     delete_done_title: 'Tilisi on poistettu',
     delete_done_body: 'Tilisi on poistettu, ja sinut on kirjattu ulos.',
     delete_done_agents: 'Myös agenttitilisi poistettiin.',
@@ -1443,6 +1451,8 @@ const messages = {
     account_email_unavailable: 'En e-postadress kan inte läggas till för det här kontot.',
     account_email_add_first: 'Lägg till en e-postadress först.',
     account_email_add_link: 'Gå till e-postadressen',
+    account_address_add_link: 'Lägg till en adress',
+    account_mcp_link: 'Hantera MCP-pseudonymer och tillfälliga referenser',
     account_email_passkey_first: 'Bekräfta först med din lösennyckel och lägg sedan till adressen.',
     mail_user_email_subject: 'Bekräfta din e-postadress',
     mail_user_email_body:
@@ -1459,6 +1469,8 @@ const messages = {
     delete_button: 'Radera mitt konto',
     delete_err_confirm: 'Bocka för rutan för att bekräfta att du vill radera ditt konto.',
     delete_verify_first: 'Bekräfta att det är du innan du raderar ditt konto.',
+    delete_verify_pending:
+      'Logga ut och logga in igen med din lösennyckel. Sedan kan du radera ditt konto inom tio minuter.',
     delete_done_title: 'Ditt konto är raderat',
     delete_done_body: 'Ditt konto har raderats, och du har loggats ut.',
     delete_done_agents: 'Dina agentkonton raderades också.',

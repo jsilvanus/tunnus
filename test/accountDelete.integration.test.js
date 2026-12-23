@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AGENT_EMAIL_SUFFIX } from '../src/agentRules.js';
+import * as passkeys from '../src/passkeys.js';
 import { createSubscription } from '../src/subjects/events.js';
 import { csrfToken, seal } from '../src/web/sealed.js';
-import { startTunnus } from './helpers/harness.js';
+import { createAuthenticator } from './helpers/authenticator.js';
+import { browser, startTunnus } from './helpers/harness.js';
 
 /**
  * Deleting your own account and the privacy notice for invited accounts (docs/invitations-plan.md,
@@ -393,5 +395,89 @@ describe('the session boundary of a recovery', () => {
     // Issued at the recovery's own time, as the cookie a recovery writes: accepted.
     const fresh = await call('/account', { cookie: `tunnus_account=${sealedAt(since)}` });
     expect(await fresh.text()).toContain('/account/logout"');
+  });
+});
+
+/**
+ * A passkey for a person, registered through the core functions as the account page would.
+ * @param {string} id
+ * @param {string} displayName
+ * @param {ReturnType<typeof createAuthenticator>} auth
+ */
+async function enrollPasskey(id, displayName, auth) {
+  // The passkey call types the address as a string; an invited person has none.
+  const who = { id, email: /** @type {any} */ (null), displayName };
+  const binding = `reg-${randomUUID()}`;
+  const opts = await passkeys.registrationOptions(t.pool, t.config, { binding, user: who });
+  if (!opts.ok) throw new Error(`registration refused: ${opts.reason}`);
+  const result = await passkeys.verifyRegistration(t.pool, t.config, {
+    binding,
+    user: who,
+    response: auth.register(opts.options),
+    name: 'My phone',
+  });
+  if (!result.ok) throw new Error(`registration failed: ${result.reason}`);
+}
+
+/**
+ * Sign a new browser in to /account with the passkey. Returns the browser and where it ended.
+ * @param {ReturnType<typeof createAuthenticator>} auth
+ */
+async function passkeySignIn(auth) {
+  const b = browser('en');
+  const options = JSON.parse(
+    (await b.go(`${t.issuer}/account/login/passkey/options`, { method: 'POST' })).body,
+  );
+  const done = await b.go(`${t.issuer}/account/login/passkey`, {
+    method: 'POST',
+    headers: { 'content-type': FORM },
+    body: new URLSearchParams({ response: JSON.stringify(auth.get(options)) }),
+  });
+  return { b, finalUrl: done.finalUrl };
+}
+
+describe('a pending person whose fresh proof has expired', () => {
+  it('sees the sign-out text and button, and no link to the passkey page', async () => {
+    const id = await person({ invited: true, pending: true });
+    const res = await call('/account/delete', { cookie: sessionOf(id, { fresh: false }).cookie });
+    const page = await res.text();
+    expect(res.status).toBe(200);
+    expect(page).toContain('Sign out and sign in again with your passkey');
+    expect(page).toContain(`${t.config.basePath}/account/logout`);
+    expect(page).not.toContain('/account/passkeys');
+    expect(page).not.toContain('/account/verify');
+    expect(page).not.toContain('name="confirm"');
+  });
+
+  it('signs out, signs in again with the passkey, and then deletes the account', async () => {
+    const id = await person({ invited: true, pending: true, name: 'Waiting Person' });
+    const auth = createAuthenticator({ rpId: 'localhost', origin: t.origin });
+    await enrollPasskey(id, 'Waiting Person', auth);
+
+    // The proof has expired: the browser holds the session cookie but no fresh proof.
+    const stale = sessionOf(id, { fresh: false });
+    const out = await call('/account/logout', {
+      method: 'POST',
+      cookie: stale.cookie,
+      body: { csrf: stale.csrf },
+    });
+    expect(out.status).toBe(303);
+
+    // Signing in again gives a new session and a fresh proof, so the form is offered.
+    const { b, finalUrl } = await passkeySignIn(auth);
+    expect(finalUrl.startsWith(`${t.issuer}/account`)).toBe(true);
+    const form = await b.go(`${t.issuer}/account/delete`);
+    expect(form.res.status).toBe(200);
+    expect(form.body).toContain('name="confirm"');
+    const csrf = /name="csrf" value="([^"]+)"/.exec(form.body)?.[1];
+    expect(csrf).toBeTruthy();
+
+    const done = await b.go(`${t.issuer}/account/delete`, {
+      method: 'POST',
+      headers: { 'content-type': FORM },
+      body: new URLSearchParams({ csrf: String(csrf), confirm: 'yes' }),
+    });
+    expect(done.body).toContain('Your account is deleted');
+    expect(await exists(id)).toBe(false);
   });
 });

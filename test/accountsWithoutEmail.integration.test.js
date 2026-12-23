@@ -457,9 +457,37 @@ describe('the account pages', () => {
     const { body } = await b.go(`${t.issuer}/account`);
     expect(body).toContain(tr('en', 'account_email_none'));
     expect(body).toContain(`${t.issuer}/account/email`.replace(t.origin, ''));
-    // TOTP and the agents section show one line, not an email check that cannot work.
-    expect(body).toContain(tr('en', 'account_email_add_first'));
+    // The address row links to adding one. No TOTP row and no "add an address first" line: TOTP
+    // needs the address, so neither is shown to a person without one.
+    expect(body).toContain(tr('en', 'account_address_add_link'));
+    expect(body).not.toContain(tr('en', 'account_email_add_first'));
+    expect(body).not.toContain(tr('en', 'account_totp_title'));
     expect(body).not.toContain('/account/verify"');
+  });
+
+  it('the account page keeps the TOTP row for a person with an address', async () => {
+    const who = await invited('totprow');
+    const auth = newAuth();
+    await enroll(who, auth);
+    // The address is set directly, with a fresh check, so the page is the one for a person with one.
+    await t.pool.query(
+      'UPDATE users SET email = $2, last_email_verified_at = now() WHERE id = $1',
+      [who.id, 'totprow@example.org'],
+    );
+    const b = await accountSignIn(auth);
+    const { body } = await b.go(`${t.issuer}/account`);
+    expect(body).toContain(tr('en', 'account_totp_title'));
+    expect(body).not.toContain(tr('en', 'account_address_add_link'));
+    expect(body).not.toContain(tr('en', 'account_email_add_first'));
+  });
+
+  it('the account page links to MCP pseudonyms with the translated text', async () => {
+    const who = await invited('mcplink');
+    const auth = newAuth();
+    await enroll(who, auth);
+    const b = await accountSignIn(auth);
+    const { body } = await b.go(`${t.issuer}/account`);
+    expect(body).toContain(tr('en', 'account_mcp_link'));
   });
 
   it('removing a passkey sends no notice mail to a person without an address', async () => {

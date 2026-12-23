@@ -82,8 +82,9 @@ export function privacyPage(ctx) {
         .join('')}</tbody></table>`
     : `<p>${tr('privacy_processors_none')}</p>`;
 
-  // Invited accounts (docs/invitations-plan.md): shown while invitations are on. The rules of the
-  // accounts made earlier apply even when they are off; the notice then still says what happens.
+  // Invited accounts (docs/invitations-plan.md): shown only while invitations are on. When they are
+  // off, this section is left out even if accounts made earlier remain; the controller's own notice
+  // must cover those.
   const invited = config.invites?.enabled === true ? invitedSection(ctx) : '';
 
   const body = `<h2>${tr('privacy_title')}</h2>

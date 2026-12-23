@@ -1285,9 +1285,11 @@ export function accountPage(ctx, p) {
   const statusText = p.totpEnabled
     ? t(locale, 'account_totp_enabled')
     : t(locale, 'account_totp_disabled');
-  let totpAction;
-  if (!p.freshEmail && p.email == null) {
-    totpAction = addEmailFirstLine(ctx, p.basePath);
+  // An account without an address has no TOTP (it needs the address), so neither the row nor the
+  // "add an address first" line is shown for it; the address row above already links to adding one.
+  let totpAction = '';
+  if (p.email == null) {
+    // No address: nothing to show here.
   } else if (!p.freshEmail) {
     totpAction = `<p>${esc(t(locale, 'account_totp_verify_first'))}</p>
 <form method="post" action="${esc(p.basePath)}/account/verify">
@@ -1539,7 +1541,7 @@ ${rows}
 <h3 style="margin-top:0">${esc(t(locale, 'account_apps_title'))}</h3>
 ${appNoticeBanner}
 ${appsContent}
-<p><a href="${esc(p.basePath)}/account/mcp-identities">Manage MCP pseudonyms and temporary references</a></p>
+<p><a href="${esc(p.basePath)}/account/mcp-identities">${esc(t(locale, 'account_mcp_link'))}</a></p>
 </div>`;
 
   let mcpIdentitiesSection = '';
@@ -1734,22 +1736,23 @@ ${userDetail}
     : '';
   const initials = profileInitials(p.displayName);
   const defaultProfileColor = profileColor(p.displayName);
+  // The avatar keeps its size in a flex row on phones (flex-shrink 0), or it turns into an oval.
   const profilePhotoHtml = p.profilePhoto
-    ? `<img src="${esc(p.profilePhoto)}" alt="${esc(p.displayName)}" width="128" height="128" style="object-fit:cover;border-radius:50%;border:1px solid #cbd5e1">`
-    : `<div role="img" aria-label="${esc(p.displayName)}" style="width:128px;height:128px;border-radius:50%;background:${defaultProfileColor};display:flex;align-items:center;justify-content:center;color:#fff;font-size:3rem;font-weight:700;letter-spacing:.05em;border:1px solid #cbd5e1">${esc(initials)}</div>`;
+    ? `<img src="${esc(p.profilePhoto)}" alt="${esc(p.displayName)}" width="128" height="128" style="flex-shrink:0;width:128px;height:128px;object-fit:cover;border-radius:50%;border:1px solid #cbd5e1">`
+    : `<div role="img" aria-label="${esc(p.displayName)}" style="flex-shrink:0;width:128px;height:128px;border-radius:50%;background:${defaultProfileColor};display:flex;align-items:center;justify-content:center;color:#fff;font-size:3rem;font-weight:700;letter-spacing:.05em;border:1px solid #cbd5e1">${esc(initials)}</div>`;
   const removeProfilePhoto = p.profilePhoto
     ? `<form method="post" action="${esc(p.basePath)}/account/profile-photo/remove" style="margin:.6rem 0 0">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
 <button class="secondary">${esc(t(locale, 'account_profile_photo_remove'))}</button>
 </form>`
     : '';
-  const profilePhotoSection = `<div style="display:flex;gap:1rem;align-items:flex-start;margin:1rem 0">
+  const profilePhotoSection = `<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;margin:1rem 0">
 ${profilePhotoHtml}
 <div>
 <strong>${esc(t(locale, 'account_profile_photo'))}</strong>
-<form method="post" action="${esc(p.basePath)}/account/profile-photo" enctype="multipart/form-data" style="margin-top:.5rem">
+<form method="post" action="${esc(p.basePath)}/account/profile-photo" enctype="multipart/form-data" style="margin-top:.5rem;max-width:100%">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
-<input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp" required style="width:auto;max-width:18rem">
+<input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp" required style="max-width:18rem">
 <button>${esc(t(locale, 'account_profile_photo_upload'))}</button>
 </form>
 <small style="color:#64748b">${esc(t(locale, 'account_profile_photo_help'))}</small>
@@ -1783,15 +1786,25 @@ ${inactiveNotice}
 ${p.emailNotice ? agentNotice(p.emailNotice) : ''}
 ${profileNotice}
 ${profilePhotoSection}
-<table>
+<style>
+.acct-table th{overflow-wrap:normal;word-break:normal}
+@media (max-width:600px){
+.acct-table,.acct-table tbody,.acct-table tr,.acct-table th,.acct-table td{display:block;width:100%}
+.acct-table tr{border-bottom:1px solid #ddd;padding:.3rem 0}
+.acct-table th,.acct-table td{border:0;padding:.1rem 0}
+.acct-table th{color:#475569;font-size:.85rem;padding-top:.4rem}
+.acct-table td{overflow-wrap:break-word}
+}
+</style>
+<table class="acct-table">
 <tr><th>${esc(t(locale, 'name'))}</th><td>${esc(p.displayName)}</td></tr>
-<tr><th>${esc(t(locale, 'email'))}</th><td>${p.email ? esc(p.email) : `${esc(t(locale, 'account_email_none'))}${p.canAddEmail ? ` · <a href="${esc(p.basePath)}/account/email">${esc(t(locale, 'account_email_add_link'))}</a>` : ''}`}</td></tr>
+<tr><th>${esc(t(locale, 'email'))}</th><td>${p.email ? esc(p.email) : `${esc(t(locale, 'account_email_none'))}${p.canAddEmail ? ` · <a href="${esc(p.basePath)}/account/email">${esc(t(locale, 'account_address_add_link'))}</a>` : ''}`}</td></tr>
 ${titleRow}
 ${phoneRow}
 ${statusRow}
 ${lifecycleRows}
 ${groupsRow}
-<tr><th>${esc(t(locale, 'account_totp_title'))}</th><td>${esc(statusText)}</td></tr>${p.passkeys ? `<tr><th>${esc(t(locale, 'passkeys_title'))}</th><td>${esc(String(p.passkeys.count))} · <a href="${esc(p.basePath)}/account/passkeys">${esc(t(locale, 'passkeys_manage'))}</a></td></tr>` : ''}
+${p.email == null ? '' : `<tr><th>${esc(t(locale, 'account_totp_title'))}</th><td>${esc(statusText)}</td></tr>`}${p.passkeys ? `<tr><th>${esc(t(locale, 'passkeys_title'))}</th><td>${esc(String(p.passkeys.count))} · <a href="${esc(p.basePath)}/account/passkeys">${esc(t(locale, 'passkeys_manage'))}</a></td></tr>` : ''}
 </table>
 ${p.secondPasskey ? secondPasskeyBlock(ctx, p.basePath) : ''}
 ${p.isActive !== false && p.agents ? accountAgentsSection(ctx, { basePath: p.basePath, csrf: p.csrf, items: p.agents.items, mayCreate: p.agents.mayCreate }) : ''}
