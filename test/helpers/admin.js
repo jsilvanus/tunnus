@@ -5,7 +5,7 @@ export const ADMIN_EMAIL = 'admin@example.org';
 
 /**
  * Start Tunnus with an admin user and a token for it.
- * @param {{ schema: string, env?: Record<string, string>, clients?: Record<string, any>[] }} opts
+ * @param {{ schema: string, env?: Record<string, string>, clients?: Record<string, any>[], hostname?: string }} opts
  */
 export async function startAdmin(opts) {
   const tunnus = await startTunnus(opts);

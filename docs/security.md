@@ -24,6 +24,23 @@ the follow-up list in [`TODO.md`](TODO.md). Operational settings are in
 - Every ID token and userinfo response says `email_verified: true`, because
   every account exists only through that proof. There is no unverified account
   state to report.
+- An account can have **no address** (`users.email` NULL) only when it joined by
+  invitation (`joined_by_invite`), is a person, and is not an admin. A database
+  check (`users_email_required_check`) enforces this, so no other kind of account
+  can lack an address. Such an account has no `email` and no `email_verified`
+  claim in ID tokens or userinfo; the claim is absent, not `null`.
+- A person without an address confirms one of their own from `/account/email`.
+  The address gets an emailed code (purpose `user_email`), which is single use,
+  expires after 10 minutes, and is limited to five wrong attempts. Requesting a
+  code needs a fresh proof (a recent passkey or email sign-in), and the request is
+  refused for admins and other staff (members of the `admin` group). A taken
+  address gets a random stored code and no mail, so the form does not reveal
+  which addresses are registered. Confirming writes the address only while it is
+  still NULL, and the claim becomes `true` at that point.
+- An account without an address cannot request a verification or resend code,
+  cannot be made an admin (`409 email_required`), cannot have TOTP enabled by an
+  admin (`409 email_required`), and cannot have its last passkey removed. Its
+  passkey shows the display name to the authenticator, not an address.
 - An admin can change a user's address through the admin API. The new address
   is **not** verified again: the claim stays `true` and the account is not asked
   to prove the new address. Admins must treat an address change as trusting the
@@ -242,6 +259,42 @@ Administrator actions on agents are audited as ordinary admin calls (`admin.upda
   an address moves. If an agent's address is moved to another agent, or a deleted agent's address
   is reused, the new holder can be linked to the old account in that app. Apps that link by email
   should check `account_type` and `sub` first.
+
+## Invited accounts
+
+Invited people may have no address and no staff role (see [`invitations-plan.md`](invitations-plan.md)
+and, for owners, [`invitations.md`](invitations.md)). This section says what the threats are and
+what limits them.
+
+- **A forwarded link.** A link is a bearer secret: whoever has it can join until it expires, is used
+  up or is revoked. It is 32 random bytes, stored only as an HMAC, shown once and never logged. A link
+  for one person is single-use and needs no approval, so a link forwarded before it is used gives the
+  account to the forwarder, with the link's groups. Links for several people wait for approval by
+  name, which is the check against a forwarded multi-use link. Keep links short-lived (`INVITE_DEFAULT_DAYS`,
+  `INVITE_MAX_DAYS`).
+- **A leader takes over an account.** A leader can make a sign-in link for a person they may help.
+  The limits: the leader must hold every group the person holds; no administrator, no member of the
+  group `admin`, and no account with an address (except a reactivation of an account disabled for
+  inactivity) can be the target; the link lasts 24 hours and works once; the person's old passkeys
+  are removed, their sessions and their agents' sessions end, and back-channel logouts are sent. The
+  link and its use are audited with ids only. The residual risk is the trust placed in the leader
+  role, so choose the leaders with that in mind, and review the audit trail.
+- **A shared phone.** A passkey on a shared device signs that device in. An account cookie lasts up to
+  an hour and cannot be revoked row by row. A recovery sets `sessions_valid_from`, so a cookie from
+  before it is refused. Known gap, open: an administrator removing passkeys or revoking a person's
+  sessions does not end an account cookie, which lasts until it expires. Tell people to sign out on
+  shared devices.
+- **Deleting your own account.** The page needs a fresh proof in the same browser (a passkey or an
+  emailed code, within ten minutes), the CSRF token, the same-origin check and a ticked box. A
+  stolen session without the fresh proof cannot delete the account. Administrators cannot use it. The
+  deletion is audited as `user.deleted_self` with the id only. Subscribers receive `user.deleted` with
+  reason `admin` (the contract documents only `admin` and `inactive`).
+- **Accounts left behind.** Invited accounts with no sign-in for the period are disabled, then
+  deleted (see [`deployment.md`](deployment.md#invitations)). Warnings go to an address only; a person
+  without one is visible to the leaders who may help them as a date. A disabled account's marker can
+  only be set by the inactivity rule, so an administrator's decision is never overridden by it.
+- **What is logged.** Names, addresses, purposes, links and codes are never logged or audited. Audit
+  rows and log lines carry ids and actions only.
 
 ## Other points
 

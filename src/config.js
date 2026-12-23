@@ -176,6 +176,48 @@ export function loadPasskeysConfig(env, issuer) {
 }
 
 /**
+ * Invitation settings (docs/invitations-plan.md). Off unless INVITES_ENABLED=true. A malformed
+ * number always stops start-up. The range rules and the requirements (passkeys, INVITE_GROUPS) are
+ * checked only when the feature is on, so a disabled instance with stale values still starts.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {boolean} passkeysEnabled
+ */
+export function loadInvitesConfig(env, passkeysEnabled) {
+  /** @param {string} name @param {number} fallback */
+  const num = (name, fallback) => {
+    const raw = env[name];
+    if (raw === undefined || raw === '') return fallback;
+    if (!/^\d+$/.test(raw.trim())) throw new Error(`${name} must be a whole number`);
+    return Number(raw.trim());
+  };
+  const enabled = env.INVITES_ENABLED === 'true';
+  const config = {
+    enabled,
+    groups: parseList(env.INVITE_GROUPS),
+    minAge: num('INVITE_MIN_AGE', 15),
+    defaultDays: num('INVITE_DEFAULT_DAYS', 7),
+    maxDays: num('INVITE_MAX_DAYS', 30),
+    maxUses: num('INVITE_MAX_USES', 100),
+    accountInactiveDays: num('INVITE_ACCOUNT_INACTIVE_DAYS', 365),
+    accountDeleteDays: num('INVITE_ACCOUNT_DELETE_DAYS', 30),
+    pendingDays: num('INVITE_PENDING_DAYS', 14),
+  };
+  if (!enabled) return config;
+
+  if (!passkeysEnabled) throw new Error('INVITES_ENABLED=true needs PASSKEYS_ENABLED=true');
+  if (config.groups.length === 0) throw new Error('INVITES_ENABLED=true needs INVITE_GROUPS');
+  if (config.minAge > 120) throw new Error('INVITE_MIN_AGE must be at most 120');
+  if (config.maxDays < 1) throw new Error('INVITE_MAX_DAYS must be at least 1');
+  if (config.defaultDays < 1 || config.defaultDays > config.maxDays)
+    throw new Error('INVITE_DEFAULT_DAYS must be at least 1 and at most INVITE_MAX_DAYS');
+  if (config.maxUses < 1) throw new Error('INVITE_MAX_USES must be at least 1');
+  if (config.accountDeleteDays < 1)
+    throw new Error('INVITE_ACCOUNT_DELETE_DAYS must be at least 1');
+  if (config.pendingDays < 1) throw new Error('INVITE_PENDING_DAYS must be at least 1');
+  return config;
+}
+
+/**
  * @typedef {{ name: string, purpose: string, location: string }} Processor
  */
 
@@ -333,6 +375,7 @@ export function loadConfig(env = process.env, io = {}) {
   const cimdAllowedHosts = parseList(env.CIMD_ALLOWED_HOSTS).map((h) => h.toLowerCase());
 
   const trustProxy = parseTrustProxy(env.TRUST_PROXY ?? 'false');
+  const passkeys = loadPasskeysConfig(env, issuer);
   return {
     issuer,
     basePath,
@@ -431,7 +474,9 @@ export function loadConfig(env = process.env, io = {}) {
     // Agent accounts (off by default); see loadAgentsConfig.
     agents: loadAgentsConfig(env),
     // Passkey sign-in (off by default); see loadPasskeysConfig.
-    passkeys: loadPasskeysConfig(env, issuer),
+    passkeys,
+    // Invitations (off by default); see loadInvitesConfig. Needs passkeys.
+    invites: loadInvitesConfig(env, passkeys.enabled),
     // Service scope families (print printers, new capabilities); see src/oidc/serviceScopes.js.
     serviceScopes: parseServiceScopesConfig(env.SERVICE_SCOPES),
     mcp: {

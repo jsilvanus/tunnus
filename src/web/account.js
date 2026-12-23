@@ -1,9 +1,17 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import express from 'express';
 import { isAccountUsable, loadUser } from '../accounts.js';
 import { audit } from '../audit.js';
 import { consume, getVerified, issueCode, verifyCode } from '../codes.js';
 import { isValidEmail } from '../emailAddress.js';
+import {
+  cancelUserEmailRequest,
+  confirmUserEmail,
+  mayAddUserEmail,
+  readPendingUserEmail,
+  requestUserEmail,
+  UserEmailError,
+} from '../userEmail.js';
 import {
   checkAgentEmailShape,
   confirmAgentEmail,
@@ -14,6 +22,7 @@ import {
 } from '../agentEmail.js';
 import { pickLocale, t } from '../i18n.js';
 import { refusedAsCrossSite } from './security.js';
+import { parseCookies, seal, unseal, validCsrf, csrfToken } from './sealed.js';
 import {
   AgentError,
   createAgent,
@@ -28,8 +37,10 @@ import {
   resumeAgent,
   setAgentGroups,
 } from '../agents.js';
-import { decryptWithKey, deriveSubkey, encryptWithKey } from '../oidc/keys.js';
 import { clientAcceptsAgents } from '../oidc/agentAccess.js';
+import { recordSignIn } from '../oidc/loginActivity.js';
+import { mayDeleteOwnAccount } from '../inviteRules.js';
+import { registerDeleteOwnRoutes } from './accountDelete.js';
 import { qrDataUrl } from '../qr.js';
 import {
   base32Decode,
@@ -41,14 +52,21 @@ import {
   verifyUserTotp,
 } from '../totp.js';
 import { sendInBackground } from './interactions.js';
-import { listPasskeys } from '../passkeys.js';
+import { listPasskeys, needsSecondPasskey } from '../passkeys.js';
+import { mayInvite } from '../invitations.js';
+import { listPendingJoinsFor } from '../inviteJoin.js';
+import { registerInvitationRoutes } from './invitations.js';
+import { COOKIE_PASSKEY, registerPasskeyRoutes, sendAccountLogin } from './passkeys.js';
 import {
+  ACCOUNT_SESSION_MS,
+  clearAccountCookie,
   COOKIE_FRESH,
-  COOKIE_PASSKEY,
+  COOKIE_INVITE_ACCEPT,
+  COOKIE_SESSION,
+  isFresh,
   markFresh,
-  registerPasskeyRoutes,
-  sendAccountLogin,
-} from './passkeys.js';
+  setAccountCookie,
+} from './accountSession.js';
 import {
   approveAgentLogin,
   clientLabelOf,
@@ -59,6 +77,8 @@ import {
   accountCodePage,
   accountPage,
   accountTotpSetupPage,
+  errorPage,
+  userEmailPage,
   agentApproveCodePage,
   agentApproveConfirmPage,
   agentApproveDonePage,
@@ -96,8 +116,6 @@ import {
 } from '../mcp/identity.js';
 
 const FRESH_EMAIL_MS = 10 * 60 * 1000;
-const ACCOUNT_SESSION_MS = 60 * 60 * 1000;
-const COOKIE_SESSION = 'tunnus_account';
 const COOKIE_CHALLENGE = 'tunnus_acct_chal';
 const COOKIE_SETUP = 'tunnus_totp_setup';
 const MAX_PROFILE_PHOTO_BYTES = 1024 * 1024;
@@ -185,75 +203,12 @@ function extractMultipartField(contentType, body, fieldName) {
   return null;
 }
 
-/** @param {string} header */
-function parseCookies(header) {
-  /** @type {Record<string, string>} */
-  const out = {};
-  for (const part of header.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    try {
-      out[k] = decodeURIComponent(v);
-    } catch {
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
 /**
- * @param {string} secret
- * @param {string} purpose
- * @param {unknown} value
+ * Staff: an administrator, by flag or by the admin group. Staff never get the address routes.
+ * @param {{ is_admin?: boolean, groups?: string[] }} user
  */
-function seal(secret, purpose, value) {
-  return encryptWithKey(JSON.stringify(value), deriveSubkey(secret, purpose));
-}
-
-/**
- * @param {string} secret
- * @param {string} purpose
- * @param {string | undefined} raw
- */
-function unseal(secret, purpose, raw) {
-  if (!raw) return null;
-  try {
-    const data = JSON.parse(decryptWithKey(raw, deriveSubkey(secret, purpose)));
-    if (
-      !data ||
-      typeof data !== 'object' ||
-      typeof data.exp !== 'number' ||
-      data.exp <= Date.now()
-    ) {
-      return null;
-    }
-    return data;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * @param {string} secret
- * @param {string} sid
- */
-function csrfToken(secret, sid) {
-  return createHmac('sha256', deriveSubkey(secret, 'account-csrf')).update(sid).digest('hex');
-}
-
-/**
- * @param {string} secret
- * @param {string} sid
- * @param {unknown} sent
- */
-function validCsrf(secret, sid, sent) {
-  if (typeof sent !== 'string') return false;
-  const expected = csrfToken(secret, sid);
-  return (
-    sent.length === expected.length && timingSafeEqual(Buffer.from(sent), Buffer.from(expected))
-  );
+function isStaffUser(user) {
+  return Boolean(user.is_admin) || (user.groups ?? []).includes('admin');
 }
 
 /**
@@ -270,8 +225,6 @@ function validCsrf(secret, sid, sent) {
 export function createAccountRouter({ config, pool, getProvider, mailer, callAdminApi, opsById }) {
   const router = express.Router();
   const form = express.urlencoded({ extended: false });
-  const cookiePath = `${config.basePath}/account`;
-  const secure = config.issuer.startsWith('https:');
   // Agent accounts are off unless AGENTS_ENABLED=true; a config without the section counts as off.
   const agentsEnabled = config.agents?.enabled === true;
 
@@ -293,20 +246,11 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
    * @param {string} value
    * @param {number} maxAgeSec
    */
-  const setCookie = (res, name, value, maxAgeSec) => {
-    res.cookie(name, value, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure,
-      path: cookiePath,
-      maxAge: maxAgeSec * 1000,
-    });
-  };
+  const setCookie = (res, name, value, maxAgeSec) =>
+    setAccountCookie(config, res, name, value, maxAgeSec);
 
   /** @param {any} res @param {string} name */
-  const clearCookie = (res, name) => {
-    res.clearCookie(name, { httpOnly: true, sameSite: 'lax', secure, path: cookiePath });
-  };
+  const clearCookie = (res, name) => clearAccountCookie(config, res, name);
 
   /**
    * The session behind the account cookie or an active OIDC provider session, whoever it belongs
@@ -347,6 +291,17 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     );
     const meta = rows[0];
     if (!meta) return null;
+    // A session cookie is sealed and lasts an hour, so it cannot be revoked row by row. Recovery
+    // sets sessions_valid_from (src/recovery.js); a cookie issued before it is refused here. Read
+    // on its own query so the meta query above keeps its shape.
+    if (acct) {
+      const { rows: validity } = await pool.query(
+        'SELECT sessions_valid_from FROM users WHERE id = $1',
+        [userId],
+      );
+      const since = validity[0]?.sessions_valid_from;
+      if (since && acct.exp - ACCOUNT_SESSION_MS < new Date(since).getTime()) return null;
+    }
 
     const freshEmail = Boolean(
       meta.last_email_verified_at &&
@@ -394,6 +349,17 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
   });
   router.use('/account', async (req, res, next) => {
     const acct = await sessionAccount(req, res);
+    // A person waiting for approval (docs/invitations-plan.md) may open the account page, the
+    // welcome page and sign out. Every other page goes to the welcome page, which says why.
+    if (acct?.user.pending_approval) {
+      // /delete: a pending person may withdraw (docs/invitations-plan.md, phase 5).
+      const open =
+        (req.method === 'GET' &&
+          (req.path === '/' || req.path === '/welcome' || req.path === '/delete')) ||
+        (req.method === 'POST' && (req.path === '/logout' || req.path === '/delete'));
+      if (open) return next();
+      return void res.redirect(303, `${config.basePath}/account/welcome`);
+    }
     if (acct?.user.account_type !== 'agent') return next();
     // The one exception: an agent may sign out, through the same form and CSRF as a person.
     if (req.method === 'POST' && req.path === '/logout') return next();
@@ -417,15 +383,55 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     ctxOf,
     setCookie,
     clearCookie,
-    seal: (purpose, value) => seal(config.keyEncryptionSecret, purpose, value),
-    unseal: (purpose, raw) => unseal(config.keyEncryptionSecret, purpose, raw),
-    parseCookies,
     csrfOk: (sid, sent) => validCsrf(config.keyEncryptionSecret, sid, sent),
-    names: { session: COOKIE_SESSION, challenge: COOKIE_CHALLENGE },
-    sessionMs: ACCOUNT_SESSION_MS,
+    names: { challenge: COOKIE_CHALLENGE },
     challengeMs: FRESH_EMAIL_MS,
   });
   const passkeysOn = config.passkeys?.enabled === true;
+  const invitesOn = config.invites?.enabled === true;
+
+  // Invitations (docs/invitations-plan.md, phase 2). After the agent guard and the passkey routes;
+  // every route answers 404 while INVITES_ENABLED is off.
+  registerInvitationRoutes(router, {
+    config,
+    pool,
+    form,
+    resolveAccount,
+    ctxOf,
+    csrfOk: (sid, sent) => validCsrf(config.keyEncryptionSecret, sid, sent),
+    seal: (purpose, value) => seal(config.keyEncryptionSecret, purpose, value),
+    unseal: (purpose, raw) => unseal(config.keyEncryptionSecret, purpose, raw),
+    hasFreshProof: (req, acct) =>
+      isFresh(config, parseCookies(String(req.headers.cookie ?? '')), acct.user.id),
+  });
+  /**
+   * Clear every sign-in cookie of the account pages, as sign-out does. Used after an account is
+   * deleted; the browser is signed out in every other way too.
+   * @param {any} res
+   */
+  const clearSignInCookies = (res) => {
+    clearCookie(res, COOKIE_SESSION);
+    clearCookie(res, COOKIE_CHALLENGE);
+    clearCookie(res, COOKIE_SETUP);
+    if (passkeysOn) {
+      clearCookie(res, COOKIE_FRESH);
+      clearCookie(res, COOKIE_PASSKEY);
+    }
+  };
+  // Own deletion (docs/invitations-plan.md, phase 5). Not gated by INVITES_ENABLED: accounts made
+  // earlier can still delete themselves. Only people who joined by invitation get the page.
+  registerDeleteOwnRoutes(router, {
+    config,
+    pool,
+    form,
+    resolveAccount,
+    ctxOf,
+    csrfOk: (sid, sent) => validCsrf(config.keyEncryptionSecret, sid, sent),
+    hasFreshProof: (req, acct) =>
+      isFresh(config, parseCookies(String(req.headers.cookie ?? '')), acct.user.id),
+    getProvider,
+    clearSignInCookies,
+  });
   /**
    * Mark this browser fresh for passkey changes after an emailed code. Only when passkeys are on.
    * @param {any} res
@@ -433,15 +439,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
    */
   const setFresh = (res, userId) => {
     if (!passkeysOn) return;
-    markFresh(
-      {
-        config,
-        setCookie,
-        seal: (purpose, value) => seal(config.keyEncryptionSecret, purpose, value),
-      },
-      res,
-      userId,
-    );
+    markFresh(config, res, userId);
   };
 
   router.get('/account', async (req, res) => {
@@ -449,6 +447,14 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     const acct = await resolveAccount(req, res);
     if (!acct) {
       return void sendAccountLogin(res, config, ctx);
+    }
+    // A link was accepted on the invitation page and the person has just signed in: finish it here.
+    if (
+      invitesOn &&
+      !acct.user.pending_approval &&
+      unseal(config.keyEncryptionSecret, 'invite-accept', acct.cookies[COOKIE_INVITE_ACCEPT])
+    ) {
+      return void res.redirect(303, `${config.basePath}/account/join`);
     }
     let mcp = null;
     let mcpIdentities = null;
@@ -639,10 +645,16 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       };
     }
 
+    const emailNotice =
+      req.query.email_notice === 'account_email_added' ? 'account_email_added' : '';
     const pageOptions = {
       basePath: config.basePath,
       email: acct.user.email,
-      displayName: acct.user.display_name || acct.user.email,
+      canAddEmail:
+        !acct.user.pending_approval && mayAddUserEmail(acct.user, isStaffUser(acct.user)),
+      pendingApproval: Boolean(acct.user.pending_approval),
+      emailNotice: emailNotice ? t(ctx.locale, emailNotice) : undefined,
+      displayName: acct.user.display_name || acct.user.email || '',
       title: acct.user.title || null,
       phoneNumber: acct.user.phone_number || null,
       profilePhoto:
@@ -666,6 +678,14 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       adminUsers,
       agents: agentsEnabled ? await accountAgentsView(acct.user.id) : null,
       passkeys: passkeysOn ? { count: (await listPasskeys(pool, acct.user.id)).length } : undefined,
+      secondPasskey: await needsSecondPasskey(pool, config, acct.user),
+      // Shown only to a person who may invite (docs/invitations-plan.md).
+      invitations:
+        invitesOn && (await mayInvite(pool, acct.user.id, config))
+          ? { pendingCount: (await listPendingJoinsFor({ pool, config }, acct.user.id)).length }
+          : undefined,
+      // Shown to a person who joined by invitation and may delete their own account.
+      deleteOwn: mayDeleteOwnAccount(acct.user),
     };
     res.send(accountPage(ctx, pageOptions));
   });
@@ -716,6 +736,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     'agents_email_domain',
     'agents_email_limited',
     'agents_email_wrong',
+    'account_email_add_first',
   ]);
 
   /** @param {any} req @param {'notice' | 'error'} name */
@@ -836,7 +857,8 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         return void res.status(403).send(agentErrorPage(req, 'agents_csrf_refused'));
       }
       if (fresh && !acct.freshEmail) {
-        return void res.redirect(303, `${errorTo(req)}?error=agents_verify_first`);
+        const key = acct.user.email === null ? 'account_email_add_first' : 'agents_verify_first';
+        return void res.redirect(303, `${errorTo(req)}?error=${key}`);
       }
       try {
         // `fn` returns null when it has already answered (a refused request).
@@ -931,6 +953,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           limitReached: agents.length >= config.agents.maxPerOwner,
           maxPerOwner: config.agents.maxPerOwner,
           freshEmail: acct.freshEmail,
+          hasEmail: acct.user.email !== null,
           notice: notice ? t(ctx.locale, notice) : undefined,
           error: error ? t(ctx.locale, error) : undefined,
         }),
@@ -1063,6 +1086,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           email: await readAgentEmail(pool, owner, agentIdOf(req)),
           assignable: await listAssignableGroups(pool, owner),
           freshEmail: acct.freshEmail,
+          hasEmail: acct.user.email !== null,
           defaultDays: config.agents.defaultDays,
           notice: notice ? t(ctx.locale, notice) : undefined,
           error: error ? t(ctx.locale, error) : undefined,
@@ -1087,6 +1111,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           limitReached: false,
           maxPerOwner: config.agents.maxPerOwner,
           freshEmail: acct.freshEmail,
+          hasEmail: acct.user.email !== null,
           error: t(ctx.locale, 'agents_cannot_create'),
         }),
       );
@@ -1364,7 +1389,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
 
     res.redirect(
       302,
-      `${config.basePath}/account?user_search=${encodeURIComponent(userSearch || uRows[0].email)}&admin_notice=${encodeURIComponent(`Added to group ${groupName}`)}`,
+      `${config.basePath}/account?user_search=${encodeURIComponent(userSearch || uRows[0].email || uRows[0].id)}&admin_notice=${encodeURIComponent(`Added to group ${groupName}`)}`,
     );
   });
 
@@ -1729,7 +1754,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         let email = text;
         if (userQuery.rows[0]) {
           const u = userQuery.rows[0];
-          displayName = u.display_name || u.email;
+          displayName = u.display_name || u.email || u.id;
           email = u.email;
           const subj = await ensureMcpIdentitySubjectForOwner(pool, {
             ownerUserId: acct.user.id,
@@ -2152,6 +2177,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         }),
         3600,
       );
+      await recordSignIn(pool, user.id);
       setFresh(res, user.id);
       await audit(pool, {
         actorUserId: user.id,
@@ -2188,6 +2214,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           }),
           3600,
         );
+        await recordSignIn(pool, totp.userId);
         await audit(pool, {
           actorUserId: totp.userId,
           action: 'account_login_totp',
@@ -2222,15 +2249,171 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     );
   });
 
+  // Confirming your own address (docs/invitations-plan.md, phase 1). Only an invited person with no
+  // address may do this, and only with a fresh passkey proof. Everyone else is sent back to the
+  // account page, so the routes reveal nothing more than that.
+  const emailUrl = `${config.basePath}/account/email`;
+  /**
+   * The answer keys of the address routes; translated on the page, never echoed.
+   * @param {unknown} err
+   */
+  const userEmailErrorKey = (err) => {
+    if (!(err instanceof UserEmailError)) return 'account_email_invalid';
+    /** @type {Record<string, string>} */
+    const byCode = {
+      invalid_email: 'account_email_invalid',
+      email_domain: 'account_email_domain',
+      not_found: 'account_email_unavailable',
+    };
+    return byCode[err.code] ?? 'account_email_invalid';
+  };
+
+  /**
+   * Guard for the address routes: the person's session, then (for POST) same origin and CSRF.
+   * Returns the account, or null after the answer was sent.
+   * @param {any} req
+   * @param {any} res
+   * @param {{ post: boolean }} opts
+   */
+  async function addressGuard(req, res, { post }) {
+    const acct = await resolveAccount(req, res);
+    if (!acct || !mayAddUserEmail(acct.user, isStaffUser(acct.user))) {
+      res.redirect(303, `${config.basePath}/account`);
+      return null;
+    }
+    if (post) {
+      if (refusedAsCrossSite(req, new URL(config.issuer).origin)) {
+        res.status(403).send(errorPage(ctxOf(req)));
+        return null;
+      }
+      if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body?.csrf)) {
+        res.status(403).send(errorPage(ctxOf(req)));
+        return null;
+      }
+    }
+    return acct;
+  }
+
+  /**
+   * True when this browser has a fresh passkey (or emailed) proof for this person.
+   * @param {any} req
+   * @param {any} acct
+   */
+  const hasFreshProof = (req, acct) =>
+    isFresh(config, parseCookies(String(req.headers.cookie ?? '')), acct.user.id);
+
+  router.get('/account/email', async (req, res) => {
+    if (!passkeysOn) return void res.redirect(303, `${config.basePath}/account`);
+    const acct = await addressGuard(req, res, { post: false });
+    if (!acct) return;
+    if (!hasFreshProof(req, acct))
+      return void res.redirect(303, `${config.basePath}/account/passkeys`);
+    const ctx = ctxOf(req);
+    const pending = await readPendingUserEmail(pool, acct.user.id);
+    const notice = req.query.notice === 'account_email_added' ? 'account_email_added' : '';
+    const error = [
+      'account_email_invalid',
+      'account_email_domain',
+      'account_email_limited',
+      'account_email_wrong',
+      'account_email_unavailable',
+    ].find((k) => k === req.query.error);
+    res.send(
+      userEmailPage(ctx, {
+        basePath: config.basePath,
+        csrf: acct.csrf,
+        pending,
+        notice: notice ? t(ctx.locale, notice) : undefined,
+        error: error ? t(ctx.locale, error) : undefined,
+      }),
+    );
+  });
+
+  router.post('/account/email', form, async (req, res) => {
+    if (!passkeysOn) return void res.redirect(303, `${config.basePath}/account`);
+    const acct = await addressGuard(req, res, { post: true });
+    if (!acct) return;
+    if (!hasFreshProof(req, acct))
+      return void res.redirect(303, `${config.basePath}/account/passkeys`);
+    try {
+      const result = await requestUserEmail({ pool, config }, acct.user.id, req.body?.email, {
+        ip: req.ip ?? null,
+      });
+      if (result.outcome === 'limited') {
+        return void res.redirect(303, `${emailUrl}?error=account_email_limited`);
+      }
+      await audit(pool, {
+        actorUserId: acct.user.id,
+        action: 'account_email_requested',
+        targetType: 'user',
+        targetId: acct.user.id,
+        ip: req.ip ?? null,
+      });
+      if (result.send) {
+        const { email, code } = result.send;
+        const locale = ctxOf(req).locale;
+        sendInBackground(pool, {
+          ip: req.ip ?? null,
+          kind: 'user_email_code',
+          send: async () => {
+            if (!mailer.sendUserEmailCode) throw new Error('mailer cannot send address codes');
+            await mailer.sendUserEmailCode(email, code, locale);
+          },
+        });
+      }
+      res.redirect(303, emailUrl);
+    } catch (err) {
+      if (!(err instanceof UserEmailError)) throw err;
+      res.redirect(303, `${emailUrl}?error=${userEmailErrorKey(err)}`);
+    }
+  });
+
+  router.post('/account/email/confirm', form, async (req, res) => {
+    if (!passkeysOn) return void res.redirect(303, `${config.basePath}/account`);
+    const acct = await addressGuard(req, res, { post: true });
+    if (!acct) return;
+    if (!hasFreshProof(req, acct))
+      return void res.redirect(303, `${config.basePath}/account/passkeys`);
+    const result = await confirmUserEmail({ pool, config }, acct.user.id, req.body?.code);
+    if (result.outcome !== 'ok') {
+      return void res.redirect(303, `${emailUrl}?error=account_email_wrong`);
+    }
+    await audit(pool, {
+      actorUserId: acct.user.id,
+      action: 'account_email_added',
+      targetType: 'user',
+      targetId: acct.user.id,
+      ip: req.ip ?? null,
+    });
+    res.redirect(303, `${config.basePath}/account?email_notice=account_email_added`);
+  });
+
+  router.post('/account/email/cancel', form, async (req, res) => {
+    if (!passkeysOn) return void res.redirect(303, `${config.basePath}/account`);
+    const acct = await addressGuard(req, res, { post: true });
+    if (!acct) return;
+    await cancelUserEmailRequest(pool, acct.user.id);
+    res.redirect(303, emailUrl);
+  });
+
   router.post('/account/verify', form, async (req, res) => {
     const acct = await resolveAccount(req, res);
-    if (!acct || !validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)) {
+    // No address, no emailed check: the passkey is the check for such an account.
+    if (
+      !acct ||
+      acct.user.email === null ||
+      !validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)
+    ) {
       return void res.redirect(303, `${config.basePath}/account`);
     }
     const ctx = ctxOf(req);
     const uid = `acct_${randomBytes(16).toString('base64url')}`;
     // After the code, go back to the passkey page: only this exact value is accepted.
-    const next = passkeysOn && req.body.next === 'passkeys' ? 'passkeys' : undefined;
+    const next =
+      (passkeysOn && req.body.next === 'passkeys' && 'passkeys') ||
+      (invitesOn && req.body.next === 'invitations' && 'invitations') ||
+      (req.body.next === 'delete' && 'delete') ||
+      undefined;
     const issued = await issueCode(pool, {
       secret: config.keyEncryptionSecret,
       limits: config.limits,
@@ -2302,10 +2485,12 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     );
     clearCookie(res, COOKIE_CHALLENGE);
     setFresh(res, acct.user.id);
-    res.redirect(
-      303,
-      `${config.basePath}/account${chal.next === 'passkeys' && passkeysOn ? '/passkeys' : ''}`,
-    );
+    const after =
+      (chal.next === 'passkeys' && passkeysOn && '/passkeys') ||
+      (chal.next === 'invitations' && invitesOn && '/invitations') ||
+      (chal.next === 'delete' && '/delete') ||
+      '';
+    res.redirect(303, `${config.basePath}/account${after}`);
   });
 
   router.post('/account/totp/start', form, async (req, res) => {
@@ -2449,6 +2634,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         [acct.oidcSession.uid ?? '', acct.oidcSession.jti ?? ''],
       );
       const oidcPath = config.basePath || '/';
+      const secure = config.issuer.startsWith('https:');
       res.clearCookie('_session', { httpOnly: true, sameSite: 'lax', secure, path: oidcPath });
       res.clearCookie('_session.sig', { httpOnly: true, sameSite: 'lax', secure, path: oidcPath });
     }

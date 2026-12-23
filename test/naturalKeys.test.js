@@ -139,6 +139,7 @@ describe('composite creation with natural keys', () => {
       description: 'Dev team',
       is_default: false,
       agents_allowed: null,
+      invitable: false,
       member_count: 2,
     });
     expect(insertedMembers).toEqual([

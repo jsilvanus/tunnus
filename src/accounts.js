@@ -37,7 +37,7 @@ export function isAccountUsable(user, now = new Date()) {
  * The group closure SQL: `all_group_edges` (implications, transitively) and `user_effective_groups`
  * for the user in $1. Same closure as USER_SELECT in src/admin/serialize.js.
  */
-const GROUP_CLOSURE_SQL = `WITH RECURSIVE all_group_edges AS (
+export const GROUP_CLOSURE_SQL = `WITH RECURSIVE all_group_edges AS (
        SELECT source_group_id, implied_group_id FROM group_implications
        UNION
        SELECT age.source_group_id, gi.implied_group_id
@@ -110,7 +110,7 @@ const OWNER_COLUMNS = [
  * Load an account with its groups. For a person the row is as before. An agent also gets
  * `groups` (see loadAgentGroups) and `owner: { id, name, active }`, where `active` is
  * isAccountActive for the owner's account.
- * @param {import('pg').Pool} pool
+ * @param {Queryable} pool
  * @param {string} id
  */
 export async function loadUser(pool, id) {
@@ -119,6 +119,7 @@ export async function loadUser(pool, id) {
      SELECT u.id, u.email, u.display_name, u.title, u.phone_number,
             u.profile_photo_id, u.profile_photo_mime, u.profile_photo_updated_at, u.status,
             u.activates_at, u.disables_at, u.disabled_at, u.account_type, u.owner_user_id,
+            u.joined_by_invite, u.pending_approval, u.is_admin,
             o.id AS owner_id, o.display_name AS owner_name, o.status AS owner_status,
             o.activates_at AS owner_activates_at, o.disables_at AS owner_disables_at,
             COALESCE(array_agg(DISTINCT g.name ORDER BY g.name) FILTER (WHERE g.name IS NOT NULL), '{}') AS groups
@@ -380,10 +381,11 @@ export function createFindAccount(
        */
       async claims(_use, scope) {
         if (user.account_type === 'agent') return agentClaims(user, scope);
+        // A person without an address has no email claims at all (not null): docs/invitations-plan.md.
+        const address = user.email ? { email: user.email, email_verified: true } : {};
         return {
           sub: id,
-          email: user.email,
-          email_verified: true,
+          ...address,
           name: user.display_name,
           picture:
             issuer && user.profile_photo_id && user.profile_photo_mime

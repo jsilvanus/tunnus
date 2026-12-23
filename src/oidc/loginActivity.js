@@ -31,3 +31,17 @@ export async function touchLastLogin(pool, accountId) {
     [accountId],
   );
 }
+
+/**
+ * Record a sign-in that does not go through an OIDC interaction: the account pages and the
+ * recovery link. Every sign-in counts for the inactivity rules (docs/invitations-plan.md, phase 5),
+ * so these routes write the same as finishLogin does, and clear the inactivity warning with it.
+ * @param {import('pg').Pool} pool
+ * @param {string} userId
+ */
+export function recordSignIn(pool, userId) {
+  return pool.query(
+    'UPDATE users SET last_login_at = now(), inactive_warned_at = NULL WHERE id = $1',
+    [userId],
+  );
+}

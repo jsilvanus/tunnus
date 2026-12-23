@@ -4,6 +4,8 @@
 import { AdminError } from './errors.js';
 import { decodeCursor } from './paging.js';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** @param {string} message */
 export const notFound = (message) => new AdminError(404, 'not_found', message);
 
@@ -25,6 +27,27 @@ export function cursorField(cursor, field) {
     ]);
   }
   return value;
+}
+
+/**
+ * The keyset position of a page sorted by email with people who have no address last
+ * (`ORDER BY email NULLS LAST, id`). Returns the mode the SQL switches on:
+ *   0: the first page; 1: after an address (also an old cursor that carries only `email`);
+ *   2: after a row with no address, by id.
+ * @param {string | undefined} cursor
+ * @returns {{ mode: 0 | 1 | 2, email: string | null, id: string | null }}
+ * @throws {AdminError} 400 invalid_request for a cursor this shape does not allow
+ */
+export function emailKeyset(cursor) {
+  if (cursor === undefined) return { mode: 0, email: null, id: null };
+  const obj = decodeCursor(cursor);
+  if (typeof obj.email === 'string') return { mode: 1, email: obj.email, id: null };
+  if (obj.email === null && typeof obj.id === 'string' && UUID_RE.test(obj.id)) {
+    return { mode: 2, email: null, id: obj.id.toLowerCase() };
+  }
+  throw new AdminError(400, 'invalid_request', 'Invalid request', [
+    { path: '/cursor', message: 'not a valid cursor' },
+  ]);
 }
 
 /**

@@ -291,6 +291,7 @@ describe('createAdminAuth with OAuth JWT', () => {
         phone_number: null,
         status: 'active',
         is_admin: true,
+        joined_by_invite: false,
         created_at: '2026-11-20T00:00:00.000Z',
         last_login_at: null,
         last_email_verified_at: null,

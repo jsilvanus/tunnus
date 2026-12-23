@@ -449,8 +449,8 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
               agentAction: asAgents.length ? undefined : agentAction,
               asAgentAction: `${base(d.uid)}/as-agent`,
               asAgents,
-              name: user.display_name || user.email,
-              email: user.email,
+              name: user.display_name || user.email || '',
+              email: user.email ?? '',
             }),
           );
         }
@@ -508,11 +508,12 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       if (!user || !isAccountUsable(user) || user.account_type !== 'person')
         return void (await failed('inactive'));
 
-      const { rows } = await pool.query('SELECT last_email_verified_at FROM users WHERE id = $1', [
-        user.id,
-      ]);
+      const { rows } = await pool.query(
+        'SELECT email, last_email_verified_at FROM users WHERE id = $1',
+        [user.id],
+      );
       const ctx = ctxOf(req);
-      if (needsEmailReverify({ last_email_verified_at: rows[0]?.last_email_verified_at }, config)) {
+      if (needsEmailReverify(rows[0] ?? {}, config)) {
         // One emailed code first; the /code route finishes the sign-in.
         await saveLoginChallenge(pool, d.uid, user.email);
         await issueAndSendEmailCode(req, d.uid, user.email, 'login', ctx.locale);

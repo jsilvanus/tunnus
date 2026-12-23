@@ -23,8 +23,10 @@ import { logger as defaultLogger } from './logger.js';
  * @typedef {{
  *   sendCode(to: string, code: string, link: string, locale: import('./i18n.js').Locale): Promise<void>,
  *   sendInactiveWarning(to: string, deleteOn: Date, locale: import('./i18n.js').Locale): Promise<void>,
+ *   sendInvitedInactiveWarning(to: string, disableOn: Date, locale: import('./i18n.js').Locale): Promise<void>,
  *   sendPasskeyNotice(to: string, kind: 'added' | 'removed', locale: import('./i18n.js').Locale): Promise<void>,
  *   sendAgentEmailCode?(to: string, code: string, agentName: string, locale: import('./i18n.js').Locale): Promise<void>,
+ *   sendUserEmailCode?(to: string, code: string, locale: import('./i18n.js').Locale): Promise<void>,
  *   send?(message: Message): Promise<void>,
  * }} Mailer
  */
@@ -127,6 +129,22 @@ export function buildAgentEmailMail(config, { code, agentName, locale }) {
 }
 
 /**
+ * Build the mail that confirms a person's own address (docs/invitations-plan.md, phase 1): subject,
+ * plain text and HTML. The code is in the text, never in a link. Built-in text, like the agent mail.
+ * @param {import('./config.js').Config} config
+ * @param {{ code: string, locale: import('./i18n.js').Locale }} p
+ * @returns {{ subject: string, text: string, html: string }}
+ */
+export function buildUserEmailMail(config, { code, locale }) {
+  const text = t(locale, 'mail_user_email_body', { code }) + mailFooter(config, locale);
+  const html = text
+    .split(/\n\n+/)
+    .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
+    .join('\n');
+  return { subject: t(locale, 'mail_user_email_subject'), text, html };
+}
+
+/**
  * Build the inactivity warning (subject, text). The deletion date is written as YYYY-MM-DD in UTC.
  * @param {import('./config.js').Config} config
  * @param {import('./i18n.js').Locale} locale
@@ -138,6 +156,23 @@ export function buildInactiveWarningMail(config, locale, deleteOn) {
   return {
     subject: t(locale, 'mail_inactive_subject', { brand }),
     text: t(locale, 'mail_inactive_body', { brand, date }) + mailFooter(config, locale),
+  };
+}
+
+/**
+ * Build the warning for an invited account that will be disabled for inactivity (docs/invitations-plan.md,
+ * phase 5). Plain text with its own wording: it says the account will be disabled and that signing
+ * in keeps it. No Brevo template, because the inactivity template speaks of deletion.
+ * @param {import('./config.js').Config} config
+ * @param {import('./i18n.js').Locale} locale
+ * @param {Date} disableOn
+ */
+export function buildInvitedInactiveMail(config, locale, disableOn) {
+  const brand = config.brand.name;
+  const date = disableOn.toISOString().slice(0, 10);
+  return {
+    subject: t(locale, 'mail_invited_inactive_subject', { brand }),
+    text: t(locale, 'mail_invited_inactive_body', { brand, date }) + mailFooter(config, locale),
   };
 }
 
@@ -258,6 +293,11 @@ export function createMailer(config, transport) {
       if (template !== undefined) message.template = template;
       await transport.send(message);
     },
+    async sendInvitedInactiveWarning(to, disableOn, locale) {
+      /** @type {Message} */
+      const message = { to, ...buildInvitedInactiveMail(config, locale, disableOn) };
+      await transport.send(message);
+    },
     async sendPasskeyNotice(to, kind, locale) {
       /** @type {Message} */
       const message = { to, ...buildPasskeyNoticeMail(config, kind, locale) };
@@ -266,6 +306,11 @@ export function createMailer(config, transport) {
     async sendAgentEmailCode(to, code, agentName, locale) {
       /** @type {Message} */
       const message = { to, ...buildAgentEmailMail(config, { code, agentName, locale }) };
+      await transport.send(message);
+    },
+    async sendUserEmailCode(to, code, locale) {
+      /** @type {Message} */
+      const message = { to, ...buildUserEmailMail(config, { code, locale }) };
       await transport.send(message);
     },
     async send(message) {

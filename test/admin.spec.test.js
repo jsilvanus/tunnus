@@ -46,6 +46,7 @@ describe('openapi.yaml and handlers', () => {
       display_name: 'Anna',
       status: 'active',
       is_admin: false,
+      joined_by_invite: false,
       created_at: '2026-11-01T10:00:00.000Z',
       last_login_at: null,
       last_email_verified_at: null,

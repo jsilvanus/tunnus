@@ -121,6 +121,14 @@ picked. The feature is off by default (`AGENTS_ENABLED`). Application developers
 read [`docs/agents-for-app-developers.md`](docs/agents-for-app-developers.md). Owners
 should read the "How to use" section of [`docs/agent-accounts-plan.md`](docs/agent-accounts-plan.md).
 
+## Invitations
+
+A team leader can invite people who are not on staff: the person opens a link, writes a name, creates
+a passkey and has an account, with no email address needed. Off by default (`INVITES_ENABLED`).
+Leaders, groups, approval, lost phones and the controller's duties are in
+[`docs/invitations.md`](docs/invitations.md); the design is in
+[`docs/invitations-plan.md`](docs/invitations-plan.md).
+
 ## Licence
 
 [EUPL-1.2](LICENSE).

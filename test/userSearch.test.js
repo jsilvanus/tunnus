@@ -53,6 +53,7 @@ describe('user directory and autofill account search', () => {
       phone_number: '+358401234567',
       status: 'active',
       is_admin: false,
+      joined_by_invite: false,
       created_at: '2026-11-20T00:00:00.000Z',
       last_login_at: null,
       last_email_verified_at: null,

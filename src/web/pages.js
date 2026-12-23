@@ -250,7 +250,7 @@ ${forms}
  */
 export function continuePage(ctx, p) {
   const { locale } = ctx;
-  const displayName = p.name || p.email;
+  const displayName = p.name || p.email || '';
   const anonForm = p.anonymousAction
     ? `\n<form method="post" action="${esc(p.anonymousAction)}"><button class="alt">${esc(t(locale, 'continue_anonymous'))}</button></form>`
     : '';
@@ -262,7 +262,7 @@ export function continuePage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'signin'),
-    `<p>${esc(p.email)}</p>
+    `${p.email ? `<p>${esc(p.email)}</p>` : ''}
 <div class="actions">
 <form method="post" action="${esc(p.continueAction)}"><button>${esc(t(locale, 'continue_as', { name: displayName }))}</button></form>
 <form method="post" action="${esc(p.otherAction)}"><button class="alt">${esc(t(locale, 'other_account'))}</button></form>${anonForm}${withAgents ? '' : agentSignInForm(ctx, p.agentAction)}${logoutForm}
@@ -630,6 +630,37 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
  */
 
 /**
+ * The page where a person without an address adds one (docs/invitations-plan.md, phase 1): the
+ * request form, or the code form while a request is pending.
+ * @param {Ctx} ctx
+ * @param {{ basePath: string, csrf: string, pending: string | null, notice?: string, error?: string }} p
+ */
+export function userEmailPage(ctx, p) {
+  const { locale } = ctx;
+  const base = esc(p.basePath);
+  const csrf = `<input type="hidden" name="csrf" value="${esc(p.csrf)}">`;
+  const body = p.pending
+    ? `<p>${esc(t(locale, 'account_email_pending_for', { email: p.pending }))}</p>
+<form method="post" action="${base}/account/email/confirm">${csrf}
+<label>${esc(t(locale, 'account_email_code'))}<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+<button>${esc(t(locale, 'account_email_confirm'))}</button></form>
+<form method="post" action="${base}/account/email/cancel" style="margin-top:.8rem">${csrf}
+<button class="alt">${esc(t(locale, 'account_cancel'))}</button></form>`
+    : `<p>${esc(t(locale, 'account_email_help'))}</p>
+<form method="post" action="${base}/account/email">${csrf}
+<label>${esc(t(locale, 'account_email_field'))}<input type="email" name="email" maxlength="254" autocomplete="email" required></label>
+<button>${esc(t(locale, 'account_email_request'))}</button></form>`;
+  return layout(
+    ctx,
+    t(locale, 'account_email_title'),
+    `<h2>${esc(t(locale, 'account_email_title'))}</h2>
+<p><a href="${base}/account">${esc(t(locale, 'passkeys_back'))}</a></p>
+${p.notice ? agentNotice(p.notice) : ''}${p.error ? agentError(p.error) : ''}
+${body}`,
+  );
+}
+
+/**
  * Agent accounts (docs/agent-accounts-plan.md, phase 3). Plain forms, no script.
  */
 const AGENT_STYLE = `<style>
@@ -707,11 +738,22 @@ ${rows}
 }
 
 /**
+ * For a person with no address: one line and a link to the address section, instead of an email
+ * check that cannot work.
+ * @param {Ctx} ctx
+ * @param {string} basePath
+ */
+function addEmailFirstLine(ctx, basePath) {
+  return `<p>${esc(t(ctx.locale, 'account_email_add_first'))} <a href="${esc(basePath)}/account/email">${esc(t(ctx.locale, 'account_email_add_link'))}</a></p>`;
+}
+
+/**
  * Plain verify-first block: agent changes need a fresh email code. Posts to the existing verify form.
  * @param {Ctx} ctx
- * @param {{ basePath: string, csrf: string }} p
+ * @param {{ basePath: string, csrf: string, hasEmail?: boolean }} p
  */
 function agentVerifyBlock(ctx, p) {
+  if (p.hasEmail === false) return addEmailFirstLine(ctx, p.basePath);
   return `<p>${esc(t(ctx.locale, 'agents_verify_first'))}</p>
 <form method="post" action="${esc(p.basePath)}/account/verify">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
@@ -723,7 +765,7 @@ function agentVerifyBlock(ctx, p) {
  * removal. Every form carries the owner's CSRF token; request, confirm and remove need a fresh
  * email of the owner (`verify`), so they show the verify block instead.
  * @param {Ctx} ctx
- * @param {{ basePath: string, csrf: string, agent: { id: string }, email?: { address: string | null, pending: string | null }, freshEmail: boolean }} p
+ * @param {{ basePath: string, csrf: string, agent: { id: string }, email?: { address: string | null, pending: string | null }, freshEmail: boolean, hasEmail?: boolean }} p
  * @param {boolean} verify
  */
 function agentEmailBox(ctx, p, verify) {
@@ -799,6 +841,7 @@ function agentGroupCheckboxes(ctx, assignable, ticked) {
  *   limitReached: boolean,
  *   maxPerOwner: number,
  *   freshEmail: boolean,
+ *   hasEmail?: boolean,
  *   notice?: string,
  *   error?: string,
  * }} p
@@ -876,6 +919,7 @@ ${createBox}
  *   email?: { address: string | null, pending: string | null },
  *   assignable: Array<{ id: number, name: string }>,
  *   freshEmail: boolean,
+ *   hasEmail?: boolean,
  *   defaultDays: number,
  *   notice?: string,
  *   error?: string,
@@ -1180,7 +1224,9 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  * @param {Ctx} ctx
  * @param {{
  *   basePath: string,
- *   email: string,
+ *   email: string | null,
+ *   canAddEmail?: boolean,
+ *   emailNotice?: string,
  *   displayName: string,
  *   title?: string | null,
  *   phoneNumber?: string | null,
@@ -1193,6 +1239,7 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  *   groups: string[],
  *   totpEnabled: boolean,
  *   freshEmail: boolean,
+ *   hasEmail?: boolean,
  *   csrf: string,
  *   apps?: Array<{
  *     clientId: string,
@@ -1218,6 +1265,10 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  *   } | null,
  *   agents?: { items: Array<{ name: string, state: string, disables_at: string | null }>, mayCreate: boolean } | null,
  *   passkeys?: { count: number },
+ *   secondPasskey?: boolean,
+ *   invitations?: { pendingCount: number },
+ *   deleteOwn?: boolean,
+ *   pendingApproval?: boolean,
  *   adminUsers?: {
  *     users: DirectoryUser[],
  *     selectedUser: DirectoryUser | null,
@@ -1234,8 +1285,12 @@ export function accountPage(ctx, p) {
   const statusText = p.totpEnabled
     ? t(locale, 'account_totp_enabled')
     : t(locale, 'account_totp_disabled');
-  let totpAction;
-  if (!p.freshEmail) {
+  // An account without an address has no TOTP (it needs the address), so neither the row nor the
+  // "add an address first" line is shown for it; the address row above already links to adding one.
+  let totpAction = '';
+  if (p.email == null) {
+    // No address: nothing to show here.
+  } else if (!p.freshEmail) {
     totpAction = `<p>${esc(t(locale, 'account_totp_verify_first'))}</p>
 <form method="post" action="${esc(p.basePath)}/account/verify">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
@@ -1486,7 +1541,7 @@ ${rows}
 <h3 style="margin-top:0">${esc(t(locale, 'account_apps_title'))}</h3>
 ${appNoticeBanner}
 ${appsContent}
-<p><a href="${esc(p.basePath)}/account/mcp-identities">Manage MCP pseudonyms and temporary references</a></p>
+<p><a href="${esc(p.basePath)}/account/mcp-identities">${esc(t(locale, 'account_mcp_link'))}</a></p>
 </div>`;
 
   let mcpIdentitiesSection = '';
@@ -1501,7 +1556,7 @@ ${appsContent}
     const userDatalistOptions = users
       .map(
         (u) =>
-          `<option value="${esc(u.email)}">${esc(u.display_name || u.email)} (${esc(u.email)})</option>`,
+          `<option value="${esc(u.email || u.id)}">${esc(u.display_name || u.email || u.id)}${u.email ? ` (${esc(u.email)})` : ''}</option>`,
       )
       .join('\n');
 
@@ -1602,7 +1657,7 @@ ${activeRefsTable}
     const userDatalistOptions = (adminUsers.users || [])
       .map(
         (u) =>
-          `<option value="${esc(u.email)}">${esc(u.display_name || u.email)} (${esc(u.email)})</option>`,
+          `<option value="${esc(u.email || u.id)}">${esc(u.display_name || u.email || u.id)}${u.email ? ` (${esc(u.email)})` : ''}</option>`,
       )
       .join('\n');
 
@@ -1632,7 +1687,7 @@ ${activeRefsTable}
         : `<li style="color:#666"><em>${esc(t(locale, 'account_admin_users_no_groups'))}</em></li>`;
 
       userDetail = `<div style="background:#f8f9fa;border:1px solid #ddd;border-radius:.4rem;padding:1rem;margin-top:1rem">
-<h4 style="margin:0 0 .5rem 0">${esc(u.display_name || u.email)} <small style="color:#666;font-weight:normal">(${esc(u.email)})</small></h4>
+<h4 style="margin:0 0 .5rem 0">${esc(u.display_name || u.email || u.id)} ${u.email ? `<small style="color:#666;font-weight:normal">(${esc(u.email)})</small>` : ''}</h4>
 <p style="margin:.3rem 0"><strong>${esc(t(locale, 'account_admin_users_groups'))}:</strong></p>
 <ul style="list-style:none;padding:0;margin:.5rem 0">
 ${groupItems}
@@ -1681,22 +1736,23 @@ ${userDetail}
     : '';
   const initials = profileInitials(p.displayName);
   const defaultProfileColor = profileColor(p.displayName);
+  // The avatar keeps its size in a flex row on phones (flex-shrink 0), or it turns into an oval.
   const profilePhotoHtml = p.profilePhoto
-    ? `<img src="${esc(p.profilePhoto)}" alt="${esc(p.displayName)}" width="128" height="128" style="object-fit:cover;border-radius:50%;border:1px solid #cbd5e1">`
-    : `<div role="img" aria-label="${esc(p.displayName)}" style="width:128px;height:128px;border-radius:50%;background:${defaultProfileColor};display:flex;align-items:center;justify-content:center;color:#fff;font-size:3rem;font-weight:700;letter-spacing:.05em;border:1px solid #cbd5e1">${esc(initials)}</div>`;
+    ? `<img src="${esc(p.profilePhoto)}" alt="${esc(p.displayName)}" width="128" height="128" style="flex-shrink:0;width:128px;height:128px;object-fit:cover;border-radius:50%;border:1px solid #cbd5e1">`
+    : `<div role="img" aria-label="${esc(p.displayName)}" style="flex-shrink:0;width:128px;height:128px;border-radius:50%;background:${defaultProfileColor};display:flex;align-items:center;justify-content:center;color:#fff;font-size:3rem;font-weight:700;letter-spacing:.05em;border:1px solid #cbd5e1">${esc(initials)}</div>`;
   const removeProfilePhoto = p.profilePhoto
     ? `<form method="post" action="${esc(p.basePath)}/account/profile-photo/remove" style="margin:.6rem 0 0">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
 <button class="secondary">${esc(t(locale, 'account_profile_photo_remove'))}</button>
 </form>`
     : '';
-  const profilePhotoSection = `<div style="display:flex;gap:1rem;align-items:flex-start;margin:1rem 0">
+  const profilePhotoSection = `<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;margin:1rem 0">
 ${profilePhotoHtml}
 <div>
 <strong>${esc(t(locale, 'account_profile_photo'))}</strong>
-<form method="post" action="${esc(p.basePath)}/account/profile-photo" enctype="multipart/form-data" style="margin-top:.5rem">
+<form method="post" action="${esc(p.basePath)}/account/profile-photo" enctype="multipart/form-data" style="margin-top:.5rem;max-width:100%">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
-<input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp" required style="width:auto;max-width:18rem">
+<input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp" required style="max-width:18rem">
 <button>${esc(t(locale, 'account_profile_photo_upload'))}</button>
 </form>
 <small style="color:#64748b">${esc(t(locale, 'account_profile_photo_help'))}</small>
@@ -1712,33 +1768,61 @@ ${removeProfilePhoto}
     lifecycleRows += `<tr><th>${esc(t(locale, 'account_disables_at'))}</th><td>${esc(new Date(p.disablesAt).toLocaleString(locale))}</td></tr>`;
   }
 
-  const inactiveNotice =
-    p.isActive === false
-      ? `<div style="background:#fff3cd;color:#856404;border:1px solid #ffeeba;padding:.8rem 1rem;border-radius:.4rem;margin:1rem 0">${esc(t(locale, 'account_inactive_notice'))}</div>`
+  // A person waiting for approval reads that instead of the disabled text (docs/invitations-plan.md).
+  const noticeKey = p.pendingApproval
+    ? 'account_pending_notice'
+    : p.isActive === false
+      ? 'account_inactive_notice'
       : '';
+  const inactiveNotice = noticeKey
+    ? `<div style="background:#fff3cd;color:#856404;border:1px solid #ffeeba;padding:.8rem 1rem;border-radius:.4rem;margin:1rem 0">${esc(t(locale, noticeKey))}</div>`
+    : '';
 
   return layout(
     ctx,
     t(locale, 'account_title'),
     `<h2>${esc(t(locale, 'account_title'))}</h2>
 ${inactiveNotice}
+${p.emailNotice ? agentNotice(p.emailNotice) : ''}
 ${profileNotice}
 ${profilePhotoSection}
-<table>
+<style>
+.acct-table th{overflow-wrap:normal;word-break:normal}
+@media (max-width:600px){
+.acct-table,.acct-table tbody,.acct-table tr,.acct-table th,.acct-table td{display:block;width:100%}
+.acct-table tr{border-bottom:1px solid #ddd;padding:.3rem 0}
+.acct-table th,.acct-table td{border:0;padding:.1rem 0}
+.acct-table th{color:#475569;font-size:.85rem;padding-top:.4rem}
+.acct-table td{overflow-wrap:break-word}
+}
+</style>
+<table class="acct-table">
 <tr><th>${esc(t(locale, 'name'))}</th><td>${esc(p.displayName)}</td></tr>
-<tr><th>${esc(t(locale, 'email'))}</th><td>${esc(p.email)}</td></tr>
+<tr><th>${esc(t(locale, 'email'))}</th><td>${p.email ? esc(p.email) : `${esc(t(locale, 'account_email_none'))}${p.canAddEmail ? ` · <a href="${esc(p.basePath)}/account/email">${esc(t(locale, 'account_address_add_link'))}</a>` : ''}`}</td></tr>
 ${titleRow}
 ${phoneRow}
 ${statusRow}
 ${lifecycleRows}
 ${groupsRow}
-<tr><th>${esc(t(locale, 'account_totp_title'))}</th><td>${esc(statusText)}</td></tr>${p.passkeys ? `<tr><th>${esc(t(locale, 'passkeys_title'))}</th><td>${esc(String(p.passkeys.count))} · <a href="${esc(p.basePath)}/account/passkeys">${esc(t(locale, 'passkeys_manage'))}</a></td></tr>` : ''}
+${p.email == null ? '' : `<tr><th>${esc(t(locale, 'account_totp_title'))}</th><td>${esc(statusText)}</td></tr>`}${p.passkeys ? `<tr><th>${esc(t(locale, 'passkeys_title'))}</th><td>${esc(String(p.passkeys.count))} · <a href="${esc(p.basePath)}/account/passkeys">${esc(t(locale, 'passkeys_manage'))}</a></td></tr>` : ''}
 </table>
+${p.secondPasskey ? secondPasskeyBlock(ctx, p.basePath) : ''}
 ${p.isActive !== false && p.agents ? accountAgentsSection(ctx, { basePath: p.basePath, csrf: p.csrf, items: p.agents.items, mayCreate: p.agents.mayCreate }) : ''}
+${
+  p.isActive !== false && p.invitations
+    ? `<div class="agent-box">
+<h3>${esc(t(locale, 'account_invitations_title'))}</h3>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'account_invitations_help'))}</p>
+${p.invitations.pendingCount ? `<p>${esc(t(locale, 'account_invitations_waiting', { count: String(p.invitations.pendingCount) }))}</p>` : ''}
+<p><a href="${esc(p.basePath)}/account/invitations">${esc(t(locale, 'account_invitations_manage'))}</a></p>
+</div>`
+    : ''
+}
 ${p.isActive !== false ? appsSection : ''}
 ${p.isActive !== false ? mcpSection : ''}
 ${p.isActive !== false ? mcpIdentitiesSection : ''}
 ${p.isActive !== false ? adminSection : ''}
+${p.deleteOwn ? `<p><a href="${esc(p.basePath)}/account/delete">${esc(t(locale, 'account_delete_link'))}</a></p>` : ''}
 <div class="actions" style="margin-top:1.5rem">
 ${totpAction}
 <form method="post" action="${esc(p.basePath)}/account/logout">
@@ -2063,13 +2147,13 @@ export function mcpIdentityPage(ctx, p) {
   const userOptions = p.users
     .map(
       (u) =>
-        `<option value="${esc(u.id)}">${esc(u.display_name || u.email)} · ${esc(u.email)}</option>`,
+        `<option value="${esc(u.id)}">${esc(u.display_name || u.email || u.id)}${u.email ? ` · ${esc(u.email)}` : ''}</option>`,
     )
     .join('');
   const userDatalistOptions = p.users
     .map(
       (u) =>
-        `<option value="${esc(u.email)}">${esc(u.display_name || u.email)} (${esc(u.email)})</option>`,
+        `<option value="${esc(u.email || u.id)}">${esc(u.display_name || u.email || u.id)}${u.email ? ` (${esc(u.email)})` : ''}</option>`,
     )
     .join('\n');
   const subjectOptions = p.subjects
@@ -2342,6 +2426,7 @@ const PASSKEY_NAME_MAX_CHARS = 60;
  * @param {Ctx} ctx
  * @param {{
  *   csrf: string,
+ *   hasEmail?: boolean,
  *   passkeys: PasskeyRow[],
  *   rpId: string,
  *   fresh: boolean,
@@ -2398,10 +2483,14 @@ ${other}${forms}</li>`;
 <p class="err" role="alert"></p>
 </div>`
       : '';
-    actions = `<p>${esc(t(locale, 'passkeys_verify_first'))}</p>
-<form method="post" action="${base}/account/verify">${csrf}
+    const emailVerify =
+      p.hasEmail === false
+        ? ''
+        : `<form method="post" action="${base}/account/verify">${csrf}
 <input type="hidden" name="next" value="passkeys">
-<button>${esc(t(locale, 'send_email_code'))}</button></form>
+<button>${esc(t(locale, 'send_email_code'))}</button></form>`;
+    actions = `<p>${esc(t(locale, 'passkeys_verify_first'))}</p>
+${emailVerify}
 ${passkeyVerify}`;
   } else {
     const limit = p.atLimit ? `<p class="err">${esc(t(locale, 'passkeys_limit'))}</p>` : '';
@@ -2433,4 +2522,20 @@ ${rows}
 ${actions}${signal}
 <script src="${base}/passkeys.js" defer></script>`,
   );
+}
+
+/**
+ * The prompt for a second passkey, shown to a person without an address who has only one. The
+ * account page and the welcome page both show it. A lost phone is handled by the person who
+ * invited them, who makes a new sign-in link (docs/invitations-plan.md, phase 4).
+ * @param {{ locale: import('../i18n.js').Locale }} ctx
+ * @param {string} basePath
+ */
+export function secondPasskeyBlock(ctx, basePath) {
+  const { locale } = ctx;
+  return `<div class="agent-box">
+<h3>${esc(t(locale, 'second_passkey_title'))}</h3>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'second_passkey_body'))}</p>
+<p><a href="${esc(basePath)}/account/passkeys">${esc(t(locale, 'passkeys_add'))}</a></p>
+</div>`;
 }

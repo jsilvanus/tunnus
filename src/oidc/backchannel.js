@@ -180,6 +180,23 @@ export async function dispatchBackchannelLogout({
 }
 
 /**
+ * The distinct clients that hold a live session, grant or token of an account. Read before the
+ * sessions are revoked, so the logouts can still name them.
+ * @param {import('pg').Pool | import('pg').PoolClient} db
+ * @param {string} userId
+ * @returns {Promise<string[]>}
+ */
+export async function sessionClientIds(db, userId) {
+  const { rows } = await db.query(
+    `SELECT DISTINCT payload->>'clientId' AS client_id
+       FROM oidc_payloads
+      WHERE payload->>'accountId' = $1 AND (expires_at IS NULL OR expires_at > now())`,
+    [userId],
+  );
+  return rows.map((r) => r.client_id).filter(Boolean);
+}
+
+/**
  * Dispatch backchannel logout and MCP revocation to ALL clients where the user has active grants,
  * sessions, or tokens, then revoke all sessions and admin tokens. With `revoke: false` the
  * logouts are sent and nothing is revoked (used before a deletion, which revokes in its own
@@ -192,6 +209,7 @@ export async function dispatchBackchannelLogout({
  *   events?: Record<string, any>,
  *   reason?: string,
  *   revoke?: boolean,
+ *   clientIds?: string[],
  * }} params
  * @returns {Promise<{ clientIds: string[], count: number }>}
  */
@@ -203,15 +221,10 @@ export async function dispatchAllBackchannelLogouts({
   events,
   reason = 'account_disabled',
   revoke = true,
+  clientIds: knownClientIds,
 }) {
-  const { rows } = await pool.query(
-    `SELECT DISTINCT payload->>'clientId' AS client_id
-       FROM oidc_payloads
-      WHERE payload->>'accountId' = $1 AND (expires_at IS NULL OR expires_at > now())`,
-    [userId],
-  );
-
-  const clientIds = rows.map((r) => r.client_id).filter(Boolean);
+  // The caller may pass the clients it read before it revoked the sessions (src/recovery.js).
+  const clientIds = knownClientIds ?? (await sessionClientIds(pool, userId));
 
   if (getProvider) {
     // In parallel, at most BACKCHANNEL_CONCURRENCY at a time: one slow client (up to its 5 s timeout)

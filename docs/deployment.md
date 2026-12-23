@@ -350,6 +350,52 @@ the rest of the sign-in, and no extra headers are required.
 Turning the feature off keeps stored passkeys in the database but refuses them.
 Turning it on again makes them work, as long as `PASSKEY_RP_ID` has not changed.
 
+## Invitations
+
+Invitations are off until `INVITES_ENABLED=true`. The design is in
+[`invitations-plan.md`](invitations-plan.md). They need passkeys: turning them on
+without `PASSKEYS_ENABLED=true` stops start-up, and so does turning them on
+without `INVITE_GROUPS`.
+
+| Variable                       | Default | Meaning                                                                          |
+| ------------------------------ | ------- | -------------------------------------------------------------------------------- |
+| `INVITES_ENABLED`              | `false` | Turns the feature on. Off stops new invitations, joining and recovery links      |
+| `INVITE_GROUPS`                | empty   | Members of these groups (effective groups count) may invite. Comma-separated     |
+| `INVITE_MIN_AGE`               | `15`    | Age the invited person confirms. `0` removes the question. At most `120`         |
+| `INVITE_DEFAULT_DAYS`          | `7`     | Default life of a link. At least 1 and at most `INVITE_MAX_DAYS`                 |
+| `INVITE_MAX_DAYS`              | `30`    | Longest life of a link, in days                                                  |
+| `INVITE_MAX_USES`              | `100`   | Highest number of people a leader may choose for one link                        |
+| `INVITE_ACCOUNT_INACTIVE_DAYS` | `365`   | An invited account is disabled after this many days without a sign-in. `0` never |
+| `INVITE_ACCOUNT_DELETE_DAYS`   | `30`    | Days from that disabling to deletion. At least 1                                 |
+| `INVITE_PENDING_DAYS`          | `14`    | A join nobody approved is removed after this many days. At least 1               |
+
+A group can be given through an invitation only when an administrator marks it
+`invitable` (in the admin API, or `tunnus-admin groups update --invitable`), and when no
+group it implies has a privileged name (`admin`, `admins`, `superuser`, `owner`, split on
+`/ . _ @ -`) or is one of `INVITE_GROUPS`.
+
+When the feature is off, a malformed number still stops start-up, but a value out of
+range does not, so a disabled instance keeps its old settings. Read the other
+requirements again before turning it on.
+
+Invited accounts follow their own inactivity rules, which run whether or not the feature is on:
+
+- An invited account with no sign-in for `INVITE_ACCOUNT_INACTIVE_DAYS` is disabled (`0` never).
+  An account with an address is warned `INACTIVE_USER_WARN_DAYS` before that, once.
+- An account disabled this way is deleted `INVITE_ACCOUNT_DELETE_DAYS` after the disabling. A
+  An administrator's disabling is never deleted by this rule.
+- A reactivated account gets a full new period from the reactivation.
+- The global rules (`INACTIVE_USER_DELETE_DAYS`, `INACTIVE_USER_WARN_DAYS`) skip invited accounts.
+
+People can delete their own invited account on `/account/delete`. Owners: see
+[`invitations.md`](invitations.md).
+
+```
+PASSKEYS_ENABLED=true
+INVITES_ENABLED=true
+INVITE_GROUPS=leaders
+```
+
 ## Required settings and secrets
 
 | Setting                                                                    | Notes                                                                                                                                                                                      |

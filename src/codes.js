@@ -27,7 +27,7 @@ const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), 
 
 /**
  * @typedef {{ perEmailPerHour: number, perIpPerHour: number, mailPerDay: number }} Limits
- * @typedef {'signup' | 'login' | 'agent_email'} CodePurpose
+ * @typedef {'signup' | 'login' | 'agent_email' | 'user_email'} CodePurpose
  */
 
 /**

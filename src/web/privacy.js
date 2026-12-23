@@ -3,6 +3,32 @@ import { LOCALES, pickLocale, t } from '../i18n.js';
 import { esc, layout } from './pages.js';
 
 /**
+ * The section on invited accounts: what is stored, why, who sees it, how long, and the own deletion.
+ * The retention sentence is built from the settings, so the notice matches what the cleanup does.
+ * @param {{ config: import('../config.js').Config, locale: import('../i18n.js').Locale }} ctx
+ */
+function invitedSection(ctx) {
+  const { config, locale } = ctx;
+  const tr = (/** @type {string} */ key, /** @type {Record<string, string>} */ vars = {}) =>
+    esc(t(locale, key, vars));
+  const { accountInactiveDays, accountDeleteDays } = config.invites;
+  const retention =
+    accountInactiveDays === 0
+      ? `<p>${tr('privacy_invited_retention_never')}</p>`
+      : `<p>${tr('privacy_invited_retention', {
+          inactive: String(accountInactiveDays),
+          delete: String(accountDeleteDays),
+          warn: String(config.retention.inactiveUserWarnDays),
+        })}</p>`;
+  return `<h3>${tr('privacy_invited_title')}</h3>
+<p>${tr('privacy_invited_stored')}</p>
+<p>${tr('privacy_invited_purpose', { brand: config.brand.name })}</p>
+<p>${tr('privacy_invited_who')}</p>
+${retention}
+<p>${tr('privacy_invited_rights')}</p>`;
+}
+
+/**
  * Privacy notice page, rendered from configuration: controller, data protection
  * officer, stored data, retention settings and processors. All configured text is
  * HTML-escaped.
@@ -56,6 +82,11 @@ export function privacyPage(ctx) {
         .join('')}</tbody></table>`
     : `<p>${tr('privacy_processors_none')}</p>`;
 
+  // Invited accounts (docs/invitations-plan.md): shown only while invitations are on. When they are
+  // off, this section is left out even if accounts made earlier remain; the controller's own notice
+  // must cover those.
+  const invited = config.invites?.enabled === true ? invitedSection(ctx) : '';
+
   const body = `<h2>${tr('privacy_title')}</h2>
 <h3>${tr('privacy_controller')}</h3>${controllerLines}
 ${dpo}
@@ -63,6 +94,7 @@ ${dpo}
 <h3>${tr('privacy_why')}</h3><p>${tr('privacy_why_body', { brand: brand.name })}</p>
 <h3>${tr('privacy_retention')}</h3><ul>${retentionItems.join('')}</ul>
 <h3>${tr('privacy_processors')}</h3>${processors}
+${invited}
 <h3>${tr('privacy_rights')}</h3><p>${tr('privacy_rights_body')}</p>${controller.contact ? `<p>${tr('privacy_contact', { contact: controller.contact })}</p>` : ''}`;
 
   return layout(ctx, t(locale, 'privacy_title'), body);

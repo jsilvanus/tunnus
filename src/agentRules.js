@@ -22,7 +22,18 @@ export function isGroupAllowedForAgents(name, agentsAllowed) {
   if (name === 'admin') return false;
   if (agentsAllowed === true) return true;
   if (agentsAllowed === false) return false;
-  return !name
+  return !hasPrivilegedPart(name);
+}
+
+/**
+ * True when a name has a privileged part: one of `admin`, `admins`, `superuser` or `owner` between
+ * the separators `/ . _ @ -`, case-insensitive. Used for agents (above) and for invitable groups
+ * (src/inviteRules.js).
+ * @param {string} name
+ * @returns {boolean}
+ */
+export function hasPrivilegedPart(name) {
+  return name
     .toLowerCase()
     .split(/[/._@-]/)
     .some((part) => PRIVILEGED_PARTS.has(part));
