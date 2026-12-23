@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
 
+/** Staged entries per user. A list this long is refused with a clear error, never cut. */
+export const MAX_STAGED = 200;
+
 /**
  * Canonical JSON: object keys sorted at every depth, no whitespace, undefined dropped. Two equal
  * values always give the same text, so a hash of it is stable across reads and writes.

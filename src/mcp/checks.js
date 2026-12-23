@@ -23,8 +23,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const REFERENCE = /^(pseudo|ref):/;
 const MAX_PAGES = 20;
-/** Staged entries per user: a list this long is refused, not silently cut. */
-export const MAX_STAGED = 200;
 
 /**
  * @typedef {{ operationId: string, command?: string, params?: any, body?: any, id: string }} Entry

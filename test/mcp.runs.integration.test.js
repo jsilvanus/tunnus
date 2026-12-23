@@ -5,12 +5,14 @@ import { clientOperations } from '../src/client/operations.js';
 import { entryHash, selectionValue } from '../src/mcp/entries.js';
 import {
   clearDbMcpCommitList,
+  executeDbMcpCommitList,
   getDbMcpState,
+  setDbMcpFixedTime,
   setDbMcpLock,
   stageDbMcpAction,
 } from '../src/mcp/dbState.js';
 import { removeDbMcpEntry, runDbMcpSelection } from '../src/mcp/commitRun.js';
-import { startAdmin } from './helpers/admin.js';
+import { ADMIN_EMAIL, startAdmin } from './helpers/admin.js';
 
 const spec = loadSpec();
 const opsById = new Map(clientOperations(spec).map((o) => [o.operationId, o]));
@@ -345,4 +347,87 @@ describe('selection values', () => {
     const item = { id: 'c-x-1', ...action('rotateKeys') };
     expect(selectionValue(item)).toBe(`c-x-1:${entryHash(item)}`);
   });
+});
+
+describe('locks, limits and the pool', () => {
+  it('the account a run is signed in with is refused however it is named', async () => {
+    for (const ref of [t.adminId.toUpperCase(), ADMIN_EMAIL]) {
+      await reset();
+      const self = await stage(action('deleteUser', { params: { userId: ref } }));
+      const result = await run({ selections: selectionsFor([self]) });
+      expect(result.status, ref).toBe('checks');
+      expect(result.checks[0].reasons, ref).toEqual([
+        'The account you are signed in with cannot be deleted by a run',
+      ]);
+    }
+    const { rowCount } = await t.pool.query('SELECT 1 FROM users WHERE id = $1', [t.adminId]);
+    expect(rowCount).toBe(1);
+  });
+
+  it('a row locked by another transaction answers busy at once and keeps no connection waiting', async () => {
+    await reset();
+    const holder = await t.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM mcp_state WHERE user_id = $1 FOR UPDATE', [t.adminId]);
+      const started = Date.now();
+      expect(await setDbMcpLock(t.pool, { userId: t.adminId, locked: true, waitMs: 300 })).toEqual({
+        ok: false,
+        busy: true,
+      });
+      expect(
+        await setDbMcpFixedTime(t.pool, { userId: t.adminId, minutes: 15, waitMs: 300 }),
+      ).toEqual({ ok: false, busy: true });
+      const exec = await executeDbMcpCommitList(t.pool, {
+        userId: t.adminId,
+        callApi: realCall,
+        opsById,
+      });
+      expect(exec).toMatchObject({ ok: false, busy: true });
+      expect(Date.now() - started).toBeLessThan(5000);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+    // Nothing was held back: the pool still serves, and the lock works once the row is free.
+    expect((await setDbMcpLock(t.pool, { userId: t.adminId, locked: true })).ok).toBe(true);
+    await setDbMcpLock(t.pool, { userId: t.adminId, locked: false });
+  });
+
+  it('a stage is refused with a clear reason at the 200-entry cap', async () => {
+    await reset();
+    const full = Array.from({ length: 200 }, (_, i) => ({
+      id: `c-full-${i}`,
+      operationId: 'rotateKeys',
+      params: {},
+      body: undefined,
+    }));
+    await t.pool.query('UPDATE mcp_state SET commit_list = $1::jsonb WHERE user_id = $2', [
+      JSON.stringify(full),
+      t.adminId,
+    ]);
+    const res = await stageDbMcpAction(t.pool, {
+      userId: t.adminId,
+      action: action('rotateKeys'),
+    });
+    expect(res).toEqual({ ok: false, reason: 'full' });
+    await reset();
+  });
+
+  it('deleting a user waits at most about two seconds for a row another transaction holds', async () => {
+    const victim = await t.api('POST', '/users', { body: { email: 'lock.victim@example.org' } });
+    expect(victim.status).toBeLessThan(300);
+    const holder = await t.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [victim.body.id]);
+      const started = Date.now();
+      const res = await t.api('DELETE', `/users/${victim.body.id}`);
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(Date.now() - started).toBeLessThan(8000);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+  }, 20000);
 });

@@ -10,10 +10,32 @@ export const WAIT_MS = 30_000;
 const RETRY_MIN_MS = 100;
 const RETRY_JITTER_MS = 150;
 /** Postgres `lock_not_available`: the row is locked by someone else right now. */
-const LOCK_NOT_AVAILABLE = '55P03';
+export const LOCK_NOT_AVAILABLE = '55P03';
 
 /** The value returned when the row stayed locked for `WAIT_MS`. */
 export const BUSY = Symbol('busy');
+
+/**
+ * Runs (web or MCP) at once. A run holds a pool connection for all of its API calls, so a few runs
+ * could take the whole pool; a run that cannot start answers busy instead of waiting.
+ */
+export const MAX_CONCURRENT_RUNS = 2;
+let runsInProgress = 0;
+
+/**
+ * Start a run if a slot is free. Returns the function that frees the slot, or null when all are busy.
+ * @returns {(() => void) | null}
+ */
+export function tryStartRun() {
+  if (runsInProgress >= MAX_CONCURRENT_RUNS) return null;
+  runsInProgress++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    runsInProgress--;
+  };
+}
 
 /**
  * @template T

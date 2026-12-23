@@ -1,7 +1,7 @@
 import { audit } from '../audit.js';
 import { checkEntries } from './checks.js';
 import { entryHash } from './entries.js';
-import { BUSY, withStateRow } from './stateRow.js';
+import { BUSY, tryStartRun, withStateRow } from './stateRow.js';
 
 /**
  * Web runs of selected staged entries (docs/cli-mcp.md, "Runs from the web").
@@ -46,7 +46,55 @@ import { BUSY, withStateRow } from './stateRow.js';
  * }} options
  * @returns {Promise<RunResult>}
  */
-export async function runDbMcpSelection(
+export async function runDbMcpSelection(pool, options) {
+  /** @type {RunResult} */
+  const empty = { status: 'empty', executed: [], failed: null, changed: [], checks: [], notRun: 0 };
+  if (!options.userId || options.selections.length === 0) return empty;
+  const release = tryStartRun();
+  if (!release) return { ...empty, status: 'busy' };
+  try {
+    return await runSelection(pool, options);
+  } finally {
+    release();
+  }
+}
+
+/**
+ * Whether a user reference names the account the run is signed in with. The reference may be an id in
+ * any case, an address, or a pseudo:/ref: value: it is resolved the way the API resolves it.
+ * @param {string | undefined} ref
+ * @param {{ actorUserId: string | null, callApi: any, getUserOp: any }} ctx
+ * @returns {Promise<boolean>}
+ */
+async function namesActor(ref, { actorUserId, callApi, getUserOp }) {
+  if (!actorUserId || typeof ref !== 'string' || ref.length === 0) return false;
+  const actor = actorUserId.toLowerCase();
+  if (ref.toLowerCase() === actor) return true;
+  if (!getUserOp) return false;
+  try {
+    const res = await callApi(getUserOp, { params: { userId: ref } });
+    return String(res.body?.id ?? '').toLowerCase() === actor;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * @param {import('pg').Pool} pool
+ * @param {{
+ *   userId: string,
+ *   selections: Selection[],
+ *   spec: any,
+ *   callApi: (op: any, args: { params: Record<string, unknown>, body?: unknown }) => Promise<{ status: number, body: any }>,
+ *   opsById: Map<string, any>,
+ *   describeItems?: (items: Entry[]) => Promise<any[]>,
+ *   ip?: string | null,
+ *   actorUserId?: string | null,
+ *   waitMs?: number,
+ * }} options
+ * @returns {Promise<RunResult>}
+ */
+async function runSelection(
   pool,
   {
     userId,
@@ -62,7 +110,6 @@ export async function runDbMcpSelection(
 ) {
   /** @type {RunResult} */
   const empty = { status: 'empty', executed: [], failed: null, changed: [], checks: [], notRun: 0 };
-  if (!userId || selections.length === 0) return empty;
   const selectedIds = new Set(selections.map((s) => s.id));
 
   /** @type {RunResult | null} */
@@ -100,16 +147,23 @@ export async function runDbMcpSelection(
       // 2. The checks over the selection alone. Deleting the account the run is signed in with is
       // refused here: it would need the row this run holds.
       const checks = await checkEntries(selectedItems, { spec, callApi });
-      const isSelfDelete = (/** @type {Entry} */ item) =>
-        item.operationId === 'deleteUser' &&
-        Boolean(actorUserId) &&
-        item.params?.userId === actorUserId;
+      const getUserOp = opsById.get('getUser');
+      /** @type {Set<string>} */
+      const selfDeletes = new Set();
+      for (const item of selectedItems) {
+        if (
+          item.operationId === 'deleteUser' &&
+          (await namesActor(item.params?.userId, { actorUserId, callApi, getUserOp }))
+        ) {
+          selfDeletes.add(item.id);
+        }
+      }
       const failures = selectedItems
         .map((item, i) => ({
           item,
           reasons: [
             ...checks[i].reasons,
-            ...(isSelfDelete(item)
+            ...(selfDeletes.has(item.id)
               ? ['The account you are signed in with cannot be deleted by a run']
               : []),
           ],

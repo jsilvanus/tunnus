@@ -18,6 +18,7 @@ import {
 } from '../client/mcpState.js';
 import { clientOperations } from '../client/operations.js';
 import { checkEntries } from './checks.js';
+import { MAX_STAGED } from './entries.js';
 import { sentencesFor } from './describe.js';
 import {
   mapIdentitySchema,
@@ -668,6 +669,9 @@ export function createMcpServer({
         );
       }
 
+      const fullMessage =
+        `The commit list is full (${MAX_STAGED} entries). Direct the user to ${resolvedAccountUrl} ` +
+        `to run or remove entries before staging more.`;
       let stagedId;
       if (stateStore?.stageAction) {
         const res = await stateStore.stageAction({ userId, action: actionPayload, actor });
@@ -675,11 +679,14 @@ export function createMcpServer({
           return errorResult(
             res.reason === 'busy'
               ? 'A run of the commit list is in progress. Try again in a moment.'
-              : `The commit list is currently locked against new entries. Direct the user to ${resolvedAccountUrl} to unlock the list.`,
+              : res.reason === 'full'
+                ? fullMessage
+                : `The commit list is currently locked against new entries. Direct the user to ${resolvedAccountUrl} to unlock the list.`,
           );
         }
         stagedId = res.staged.id;
       } else {
+        if (state.commitList.length >= MAX_STAGED) return errorResult(fullMessage);
         const staged = stageAction(state, actionPayload);
         await persistState(state);
         stagedId = staged.id;

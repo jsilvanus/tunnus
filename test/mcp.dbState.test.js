@@ -3,8 +3,6 @@ import {
   clearDbMcpCommitList,
   executeDbMcpCommitList,
   getDbMcpState,
-  setDbMcpFixedTime,
-  setDbMcpLock,
   stageDbMcpAction,
 } from '../src/mcp/dbState.js';
 
@@ -64,69 +62,6 @@ describe('mcp dbState (user-scoped)', () => {
     expect(stateA.commitList).toHaveLength(1);
     expect(stateA.commitList[0].id).toBe('c-1');
     expect(stateA.commitList[0].stagedBy?.userId).toBe(USER_A);
-  });
-
-  it('sets and cancels fixed time lease for user', async () => {
-    let updatedUntil = undefined;
-    let updatedUser = undefined;
-    const pool = {
-      query: async (/** @type {string} */ _sql, /** @type {any[]} */ params) => {
-        updatedUser = params[0];
-        updatedUntil = params[1];
-        return {
-          rows: [
-            {
-              user_id: updatedUser,
-              fixed_time_until: updatedUntil,
-              list_locked: false,
-              commit_list: [],
-              updated_at: new Date(),
-            },
-          ],
-        };
-      },
-    };
-    const res1 = await setDbMcpFixedTime(/** @type {any} */ (pool), {
-      minutes: 15,
-      userId: USER_A,
-    });
-    expect(res1.fixedTimeUntil).toBeTruthy();
-    expect(new Date(res1.fixedTimeUntil || '').getTime()).toBeGreaterThan(Date.now());
-    expect(updatedUser).toBe(USER_A);
-
-    const res2 = await setDbMcpFixedTime(/** @type {any} */ (pool), {
-      minutes: 0,
-      userId: USER_A,
-    });
-    expect(res2.fixedTimeUntil).toBe(null);
-  });
-
-  it('toggles list lock for user', async () => {
-    let lockedVal = undefined;
-    let targetUser = undefined;
-    const pool = {
-      query: async (/** @type {string} */ _sql, /** @type {any[]} */ params) => {
-        targetUser = params[0];
-        lockedVal = params[1];
-        return {
-          rows: [
-            {
-              user_id: targetUser,
-              fixed_time_until: null,
-              list_locked: lockedVal,
-              commit_list: [],
-              updated_at: new Date(),
-            },
-          ],
-        };
-      },
-    };
-    const r1 = await setDbMcpLock(/** @type {any} */ (pool), { locked: true, userId: USER_A });
-    expect(r1.listLocked).toBe(true);
-    expect(targetUser).toBe(USER_A);
-
-    const r2 = await setDbMcpLock(/** @type {any} */ (pool), { locked: false, userId: USER_A });
-    expect(r2.listLocked).toBe(false);
   });
 
   it('stages actions atomically when unlocked and records actor', async () => {
