@@ -281,7 +281,7 @@ describe('createAccountRouter MCP endpoints', () => {
       body: `csrf=${csrf}&action=enable`,
     });
     expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toContain('mcp_notice=15-minute');
+    expect(res.headers.get('location')).toContain('mcp_notice=lease_enabled');
   });
 
   it('allows admin to toggle list lock', async () => {

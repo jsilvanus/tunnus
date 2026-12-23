@@ -91,7 +91,7 @@ import {
   mcpIdentityPage,
 } from './pages.js';
 import { getDbMcpState, setDbMcpFixedTime, setDbMcpLock } from '../mcp/dbState.js';
-import { registerChangesRoutes } from './changes.js';
+import { registerChangesRoutes, unavailableAdminApi } from './changes.js';
 import { afterSignInPath, changesPath } from './changesReturn.js';
 import { getFixedTimeRemainingMs, isFixedTimeRunning } from '../client/mcpState.js';
 import {
@@ -1920,29 +1920,25 @@ export function createAccountRouter({
     }
     const action = String(req.body.action ?? '');
     if (action === 'enable') {
-      await setDbMcpFixedTime(pool, { minutes: 15, userId: acct.user.id });
+      const out = await setDbMcpFixedTime(pool, { minutes: 15, userId: acct.user.id });
+      if (!out.ok) return void res.redirect(302, `${changesPath(config)}?mcp_error=busy`);
       await audit(pool, {
         action: 'mcp.lease_enabled',
         actorUserId: acct.user.id,
         ip: req.ip ?? null,
         details: { minutes: 15 },
       });
-      return void res.redirect(
-        302,
-        `${changesPath(config)}?mcp_notice=${encodeURIComponent('15-minute window enabled')}`,
-      );
+      return void res.redirect(302, `${changesPath(config)}?mcp_notice=lease_enabled`);
     }
     if (action === 'cancel') {
-      await setDbMcpFixedTime(pool, { minutes: 0, userId: acct.user.id });
+      const out = await setDbMcpFixedTime(pool, { minutes: 0, userId: acct.user.id });
+      if (!out.ok) return void res.redirect(302, `${changesPath(config)}?mcp_error=busy`);
       await audit(pool, {
         action: 'mcp.lease_cancelled',
         actorUserId: acct.user.id,
         ip: req.ip ?? null,
       });
-      return void res.redirect(
-        302,
-        `${changesPath(config)}?mcp_notice=${encodeURIComponent('Window cancelled')}`,
-      );
+      return void res.redirect(302, `${changesPath(config)}?mcp_notice=lease_cancelled`);
     }
     res.redirect(302, changesPath(config));
   });
@@ -1957,7 +1953,8 @@ export function createAccountRouter({
       return void res.status(403).send('Forbidden: admin only');
     }
     const locked = req.body.locked === 'true';
-    await setDbMcpLock(pool, { locked, userId: acct.user.id });
+    const out = await setDbMcpLock(pool, { locked, userId: acct.user.id });
+    if (!out.ok) return void res.redirect(302, `${changesPath(config)}?mcp_error=busy`);
     await audit(pool, {
       action: locked ? 'mcp.list_locked' : 'mcp.list_unlocked',
       actorUserId: acct.user.id,
@@ -1972,7 +1969,7 @@ export function createAccountRouter({
     form,
     resolveAccount,
     ctxOf,
-    callAdminApi: callAdminApi ?? (async () => ({ ok: false, error: 'Admin API not available' })),
+    callAdminApi: callAdminApi ?? unavailableAdminApi(),
     opsById: opsById ?? new Map(),
     spec,
   });

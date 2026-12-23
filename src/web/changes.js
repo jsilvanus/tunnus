@@ -12,6 +12,19 @@ import { esc, layout } from './pages.js';
 import { sendAccountLogin } from './passkeys.js';
 import { validCsrf } from './sealed.js';
 import { rememberChangesReturn } from './changesReturn.js';
+import { recallRun, rememberRun } from './runResults.js';
+
+/**
+ * The admin API is needed to run anything. Where it is not wired, a run must fail loudly: an answer
+ * that looks like a result would hide the fault.
+ */
+export function unavailableAdminApi() {
+  return /** @type {(op?: unknown, args?: unknown) => Promise<never>} */ (
+    async () => {
+      throw new Error('Admin API not available');
+    }
+  );
+}
 
 /**
  * The Changes page (`<base>/account/changes`): the staged commit list, checked, with one Run for the
@@ -28,6 +41,22 @@ const NOTICE_KEYS = new Set([
   'changes_busy',
   'changes_nothing_selected',
 ]);
+
+/**
+ * The fixed keys the `mcp_notice` and `mcp_error` query values may take, and the message each one
+ * shows. Any other value is ignored: a redirect never carries arbitrary text.
+ * @type {Record<string, string>}
+ */
+export const MCP_NOTICE_TEXT = {
+  lease_enabled: 'account_mcp_notice_lease_enabled',
+  lease_cancelled: 'account_mcp_notice_lease_cancelled',
+  cleared: 'account_mcp_notice_cleared',
+};
+/** @type {Record<string, string>} */
+export const MCP_ERROR_TEXT = {
+  click_run: 'account_mcp_error_click_run',
+  busy: 'account_mcp_error_busy',
+};
 
 /**
  * Destructive by the API spec, or by the name rules the account page always used.
@@ -197,6 +226,8 @@ export function registerChangesRoutes(router, deps) {
         : null;
     const view = await loadView(deps, acct, ctx, { ticked });
     const notice = typeof req.query.notice === 'string' ? req.query.notice : '';
+    const mcpNotice = typeof req.query.mcp_notice === 'string' ? req.query.mcp_notice : '';
+    const mcpError = typeof req.query.mcp_error === 'string' ? req.query.mcp_error : '';
     res.set('Cache-Control', 'no-store');
     res.send(
       changesPage(ctx, {
@@ -204,9 +235,9 @@ export function registerChangesRoutes(router, deps) {
         csrf: acct.csrf,
         basePath: base,
         notice: NOTICE_KEYS.has(notice) ? notice : undefined,
-        mcpNotice: typeof req.query.mcp_notice === 'string' ? req.query.mcp_notice : undefined,
-        mcpError: typeof req.query.mcp_error === 'string' ? req.query.mcp_error : undefined,
-        run: null,
+        mcpNotice: Object.hasOwn(MCP_NOTICE_TEXT, mcpNotice) ? mcpNotice : undefined,
+        mcpError: Object.hasOwn(MCP_ERROR_TEXT, mcpError) ? mcpError : undefined,
+        run: recallRun(acct.user.id, req.query.run),
       }),
     );
   });
@@ -259,19 +290,9 @@ export function registerChangesRoutes(router, deps) {
         actorUserId: acct.user.id,
       });
     }
-    const view = await loadView(deps, acct, ctx);
-    res.set('Cache-Control', 'no-store');
-    res.send(
-      changesPage(ctx, {
-        ...view,
-        csrf: acct.csrf,
-        basePath: base,
-        notice: undefined,
-        mcpNotice: undefined,
-        mcpError: undefined,
-        run,
-      }),
-    );
+    // POST/redirect/GET: the result is shown by the page the redirect opens (see runResults.js).
+    const token = rememberRun(acct.user.id, run);
+    res.redirect(303, back(`?run=${token}`));
   });
 
   router.post('/account/changes/remove', form, async (req, res) => {
@@ -295,13 +316,11 @@ export function registerChangesRoutes(router, deps) {
   router.post('/account/mcp/commit', form, async (req, res) => {
     const acct = await staffPost(req, res);
     if (!acct) return;
-    res.redirect(
-      303,
-      back(`?mcp_error=${encodeURIComponent('Tick the changes you want to run, then press Run.')}`),
-    );
+    res.redirect(303, back('?mcp_error=click_run'));
   });
 
-  router.post('/account/changes/clear', form, async (req, res) => {
+  /** @param {any} req @param {any} res */
+  const clearList = async (req, res) => {
     const acct = await staffPost(req, res);
     if (!acct) return;
     const out = await clearDbMcpCommitList(pool, { userId: acct.user.id });
@@ -311,8 +330,11 @@ export function registerChangesRoutes(router, deps) {
       actorUserId: acct.user.id,
       ip: req.ip ?? null,
     });
-    res.redirect(303, back(`?mcp_notice=${encodeURIComponent('Commit list cleared')}`));
-  });
+    res.redirect(303, back('?mcp_notice=cleared'));
+  };
+  router.post('/account/changes/clear', form, clearList);
+  // The clear button of a page open before the Changes page existed.
+  router.post('/account/mcp/clear', form, clearList);
 }
 
 /**
@@ -363,11 +385,16 @@ export function changesPage(ctx, p) {
 <button class="secondary">${esc(tr('account_mcp_clear_list'))}</button></form>`
       : '';
 
-  const notices = [p.notice ? tr(p.notice) : '', p.mcpNotice ?? '']
+  const notices = [
+    p.notice ? tr(p.notice) : '',
+    p.mcpNotice ? tr(MCP_NOTICE_TEXT[p.mcpNotice]) : '',
+  ]
     .filter(Boolean)
     .map((text) => `<p class="notice ok-box">${esc(text)}</p>`)
     .join('');
-  const errors = p.mcpError ? `<p class="notice err-box">${esc(p.mcpError)}</p>` : '';
+  const errors = p.mcpError
+    ? `<p class="notice err-box">${esc(tr(MCP_ERROR_TEXT[p.mcpError]))}</p>`
+    : '';
 
   const runResult = p.run ? renderRunResult(tr, p.run) : '';
 

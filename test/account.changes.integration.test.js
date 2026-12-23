@@ -94,6 +94,23 @@ function get(path, userId) {
   });
 }
 
+/**
+ * A run through the page: POST, then the page its redirect opens. The redirect carries a token only.
+ * @param {string} userId @param {Record<string, string | string[]>} fields
+ */
+async function runPage(userId, fields) {
+  const posted = await post('/account/changes/run', userId, fields);
+  expect(posted.status).toBe(303);
+  const location = posted.headers.get('location') ?? '';
+  expect(location).toMatch(/\/account\/changes\?run=[A-Za-z0-9_-]{16,64}$/);
+  // The redirect already carries the base path of the issuer.
+  const page = await fetch(new URL(location, t.issuer), {
+    headers: { cookie: session(userId).cookie },
+    redirect: 'manual',
+  });
+  return { status: page.status, text: () => page.text() };
+}
+
 const selectionFor = (/** @type {any} */ item) => `${item.id}:${entryHash(item)}`;
 
 let adminId = '';
@@ -186,7 +203,7 @@ describe('Changes page view and run', () => {
   it('runs the ticked selection, removes it from the list and reports what ran', async () => {
     await reset();
     const entry = await stage(action('createGroup', { body: { name: 'changes-ran' } }));
-    const res = await post('/account/changes/run', adminId, {
+    const res = await runPage(adminId, {
       select: selectionFor(entry),
     });
     expect(res.status).toBe(200);
@@ -207,7 +224,7 @@ describe('Changes page view and run', () => {
          FROM jsonb_array_elements(commit_list) e) WHERE user_id = $1`,
       [adminId, entry.id],
     );
-    const res = await post('/account/changes/run', adminId, { select: ticked });
+    const res = await runPage(adminId, { select: ticked });
     expect(await res.text()).not.toContain('Ran ');
     expect(await groupExists('changes-changed')).toBe(false);
     expect(await groupExists('changes-other')).toBe(false);
@@ -221,7 +238,7 @@ describe('Changes page view and run', () => {
     await t.pool.query(`UPDATE mcp_state SET commit_list = '[]'::jsonb WHERE user_id = $1`, [
       adminId,
     ]);
-    const res = await post('/account/changes/run', adminId, { select: ticked });
+    const res = await runPage(adminId, { select: ticked });
     expect(await res.text()).not.toContain('Ran ');
     expect(await groupExists('changes-removed')).toBe(false);
   });
@@ -232,7 +249,7 @@ describe('Changes page view and run', () => {
     const member = await stage(
       action('grantMembership', { params: { userId: adminId, groupId: 'changes-dep' } }),
     );
-    const res = await post('/account/changes/run', adminId, {
+    const res = await runPage(adminId, {
       select: selectionFor(member),
     });
     expect(await res.text()).not.toContain('Ran 1 change');
@@ -248,7 +265,7 @@ describe('Changes page view and run', () => {
     const entry = await stage(action('createGroup', { body: { name: 'changes-early' } }));
     await get('/account/changes', adminId);
     await stage(action('createGroup', { body: { name: 'changes-late' } }));
-    const res = await post('/account/changes/run', adminId, {
+    const res = await runPage(adminId, {
       select: selectionFor(entry),
     });
     expect(await res.text()).toContain('Ran 1 change');
@@ -276,5 +293,48 @@ describe('Changes page view and run', () => {
     expect(res.headers.get('location')).toContain('/account/changes?mcp_error=');
     expect(await groupExists('changes-old-button')).toBe(false);
     await reset();
+  });
+});
+
+describe('after a run: the redirect shows its result, and only to its account', () => {
+  it('a reload of the page the redirect opens shows the same result', async () => {
+    await reset();
+    const entry = await stage(action('createGroup', { body: { name: 'changes-reload' } }));
+    const first = await runPage(adminId, { select: selectionFor(entry) });
+    expect(await first.text()).toContain('Ran 1 change');
+    await reset();
+  });
+
+  it('an unknown or stale result token shows no run', async () => {
+    const res = await get('/account/changes?run=not-a-real-token-value', adminId);
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain('Ran ');
+  });
+
+  it('the clear button redirects with a fixed key, and the old clear path still works', async () => {
+    await reset();
+    await stage(action('createGroup', { body: { name: 'changes-clear-me' } }));
+    const res = await post('/account/changes/clear', adminId);
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toContain('mcp_notice=cleared');
+    expect((await getDbMcpState(t.pool, adminId)).commitList).toHaveLength(0);
+
+    await stage(action('createGroup', { body: { name: 'changes-clear-old' } }));
+    const old = await post('/account/mcp/clear', adminId);
+    expect(old.status).toBe(303);
+    expect(old.headers.get('location')).toContain('/account/changes?mcp_notice=cleared');
+    expect((await getDbMcpState(t.pool, adminId)).commitList).toHaveLength(0);
+    const page = await get('/account/changes?mcp_notice=cleared', adminId);
+    expect(await page.text()).toContain('Commit list cleared');
+  });
+
+  it('a notice that is not a fixed key shows no text from the URL', async () => {
+    const page = await get(
+      '/account/changes?mcp_notice=%3Cb%3Ehello%3C%2Fb%3E&mcp_error=%3Ci%3Ex',
+      adminId,
+    );
+    const html = await page.text();
+    expect(html).not.toContain('<b>hello</b>');
+    expect(html).not.toContain('<i>x</i>');
   });
 });
