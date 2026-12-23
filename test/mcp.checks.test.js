@@ -26,6 +26,7 @@ function fakeApi(seed = {}) {
   ];
   const groupNames = seed.groups ?? ['choir'];
   const memberships = seed.memberships ?? {};
+  /** @type {string[]} */
   const calls = [];
   /** @type {(op: any, args: { params: Record<string, unknown> }) => Promise<{ status: number, body: any }>} */
   const callApi = async (op, { params }) => {

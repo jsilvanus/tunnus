@@ -1,0 +1,249 @@
+import { audit } from '../audit.js';
+import { checkEntries } from './checks.js';
+import { entryHash } from './entries.js';
+import { BUSY, withStateRow } from './stateRow.js';
+
+/**
+ * Web runs of selected staged entries (docs/cli-mcp.md, "Runs from the web").
+ *
+ * One transaction holds the user's `mcp_state` row (SELECT ... FOR UPDATE) from the first check to
+ * the last call, so nothing else can change the list meanwhile. Stage, remove and clear wait for the
+ * row (src/mcp/stateRow.js); they join the list after the run, and are never run by it.
+ *
+ * Rules, in order:
+ *  1. Every selected id must still be on the list with the same hash. Otherwise nothing runs.
+ *  2. The checks run over the selected entries only, in list order. If one fails, nothing runs.
+ *  3. The selected entries run in list order and stop at the first failure. The entries that
+ *     succeeded leave the list; the failed one and everything unselected or not reached stay.
+ *  4. A run that ran at least one call leaves the list unlocked. A run does not need the lock.
+ */
+
+/**
+ * @typedef {{ id: string, operationId: string, command?: string, params?: any, body?: any }} Entry
+ * @typedef {{ id: string, hash: string }} Selection
+ * @typedef {{
+ *   status: 'ran' | 'partial' | 'changed' | 'checks' | 'empty' | 'failed' | 'busy',
+ *   executed: Array<{ id: string, operationId: string, prepared: any }>,
+ *   failed: { id: string, prepared: any, error: string } | null,
+ *   changed: string[],
+ *   checks: Array<{ id: string, number: number, prepared: any, reasons: string[] }>,
+ *   notRun: number,
+ * }} RunResult
+ */
+
+/**
+ * @param {import('pg').Pool} pool
+ * @param {{
+ *   userId: string,
+ *   selections: Selection[],
+ *   spec: any,
+ *   callApi: (op: any, args: { params: Record<string, unknown>, body?: unknown }) => Promise<{ status: number, body: any }>,
+ *   opsById: Map<string, any>,
+ *   describeItems?: (items: Entry[]) => Promise<any[]>,
+ *   ip?: string | null,
+ *   actorUserId?: string | null,
+ *   waitMs?: number,
+ * }} options
+ * @returns {Promise<RunResult>}
+ */
+export async function runDbMcpSelection(
+  pool,
+  {
+    userId,
+    selections,
+    spec,
+    callApi,
+    opsById,
+    describeItems,
+    ip = null,
+    actorUserId = null,
+    waitMs,
+  },
+) {
+  /** @type {RunResult} */
+  const empty = { status: 'empty', executed: [], failed: null, changed: [], checks: [], notRun: 0 };
+  if (!userId || selections.length === 0) return empty;
+  const selectedIds = new Set(selections.map((s) => s.id));
+
+  /** @type {RunResult | null} */
+  let decided = null;
+  /** @type {{ result: RunResult, selectedItems: Entry[] } | null} */
+  let finished = null;
+
+  const outcome = await withStateRow(
+    pool,
+    userId,
+    async (client) => {
+      const { rows } = await client.query('SELECT commit_list FROM mcp_state WHERE user_id = $1', [
+        userId,
+      ]);
+      const list = /** @type {Entry[]} */ (
+        Array.isArray(rows[0]?.commit_list) ? rows[0].commit_list : []
+      );
+      const byId = new Map(list.map((item) => [item.id, item]));
+
+      // 1. The selection must still match the list.
+      const changed = selections
+        .filter((s) => {
+          const item = byId.get(s.id);
+          return !item || entryHash(item) !== s.hash;
+        })
+        .map((s) => s.id);
+      if (changed.length > 0) {
+        decided = { ...empty, status: 'changed', changed };
+        return null;
+      }
+
+      // Selected entries, in list order.
+      const selectedItems = list.filter((item) => selectedIds.has(item.id));
+
+      // 2. The checks over the selection alone. Deleting the account the run is signed in with is
+      // refused here: it would need the row this run holds.
+      const checks = await checkEntries(selectedItems, { spec, callApi });
+      const isSelfDelete = (/** @type {Entry} */ item) =>
+        item.operationId === 'deleteUser' &&
+        Boolean(actorUserId) &&
+        item.params?.userId === actorUserId;
+      const failures = selectedItems
+        .map((item, i) => ({
+          item,
+          reasons: [
+            ...checks[i].reasons,
+            ...(isSelfDelete(item)
+              ? ['The account you are signed in with cannot be deleted by a run']
+              : []),
+          ],
+        }))
+        .filter((f) => f.reasons.length > 0);
+      if (failures.length > 0) {
+        const fullIndex = new Map(list.map((item, i) => [item.id, i]));
+        // The same checks over the whole list: a failure that a left-out entry would fix is named.
+        const full = await checkEntries(list, { spec, callApi });
+        const failed = await Promise.all(
+          failures.map(async ({ item, reasons: own }) => {
+            const at = fullIndex.get(item.id) ?? 0;
+            const reasons = [...own];
+            if (full[at]?.ok) {
+              for (const dep of full[at].dependsOn) {
+                const depItem = list[dep];
+                if (depItem && !selectedIds.has(depItem.id)) {
+                  reasons.push(`needs entry #${dep + 1}, which is not selected`);
+                }
+              }
+            }
+            const prepared = describeItems ? (await describeItems([item]))[0] : null;
+            return { id: item.id, number: at + 1, prepared, reasons };
+          }),
+        );
+        decided = { ...empty, status: 'checks', checks: failed };
+        return null;
+      }
+
+      // 3. Run them, in order, while holding the row.
+      const prepared = describeItems
+        ? await describeItems(selectedItems)
+        : selectedItems.map(() => null);
+      /** @type {RunResult['executed']} */
+      const executed = [];
+      /** @type {RunResult['failed']} */
+      let failedRun = null;
+      /** @type {Set<string>} */
+      const succeeded = new Set();
+      for (let i = 0; i < selectedItems.length; i++) {
+        const item = selectedItems[i];
+        const op = opsById.get(item.operationId);
+        try {
+          if (!op) throw new Error(`Unknown operation ${item.operationId}`);
+          await callApi(op, { params: item.params ?? {}, body: item.body });
+          succeeded.add(item.id);
+          executed.push({ id: item.id, operationId: item.operationId, prepared: prepared[i] });
+        } catch (err) {
+          failedRun = {
+            id: item.id,
+            prepared: prepared[i],
+            error: err instanceof Error ? err.message : String(err),
+          };
+          break;
+        }
+      }
+
+      // 4. Leave out what succeeded; unlock when something ran.
+      const remaining = list.filter((item) => !succeeded.has(item.id));
+      if (succeeded.size > 0) {
+        await client.query(
+          'UPDATE mcp_state SET commit_list = $1::jsonb, list_locked = false, updated_at = now() WHERE user_id = $2',
+          [JSON.stringify(remaining), userId],
+        );
+      }
+      const notRun = selectedItems.length - executed.length - (failedRun ? 1 : 0);
+      const status = failedRun ? (executed.length > 0 ? 'partial' : 'failed') : 'ran';
+      finished = {
+        result: { status, executed, failed: failedRun, changed: [], checks: [], notRun },
+        selectedItems,
+      };
+      return null;
+    },
+    { waitMs },
+  );
+
+  if (outcome === BUSY) return { ...empty, status: 'busy' };
+  if (decided) return /** @type {RunResult} */ (decided);
+  if (!finished) return empty;
+  const { result, selectedItems } = /** @type {{ result: RunResult, selectedItems: Entry[] }} */ (
+    finished
+  );
+  await audit(pool, {
+    action: 'mcp.commit_run',
+    actorUserId,
+    ip,
+    details: {
+      selected: selectedItems.length,
+      executed: result.executed.length,
+      executedIds: result.executed.map((e) => e.id),
+      failedId: result.failed?.id ?? null,
+      status: result.status,
+    },
+  });
+  return result;
+}
+
+/**
+ * Remove one entry. Waits for a run in progress (without holding a connection).
+ * @param {import('pg').Pool} pool
+ * @param {{ userId: string, entryId: string, ip?: string | null, waitMs?: number }} options
+ * @returns {Promise<{ ok: true, removed: Entry } | { ok: false, reason: 'not_found' | 'busy' }>}
+ */
+export async function removeDbMcpEntry(pool, { userId, entryId, ip = null, waitMs }) {
+  /** @type {Entry | null} */
+  let removed = null;
+  const outcome = await withStateRow(
+    pool,
+    userId,
+    async (client) => {
+      const { rows } = await client.query('SELECT commit_list FROM mcp_state WHERE user_id = $1', [
+        userId,
+      ]);
+      const list = /** @type {Entry[]} */ (
+        Array.isArray(rows[0]?.commit_list) ? rows[0].commit_list : []
+      );
+      const hit = list.find((item) => item.id === entryId);
+      if (!hit) return false;
+      removed = hit;
+      await client.query(
+        'UPDATE mcp_state SET commit_list = $1::jsonb, updated_at = now() WHERE user_id = $2',
+        [JSON.stringify(list.filter((item) => item.id !== entryId)), userId],
+      );
+      return true;
+    },
+    { waitMs },
+  );
+  if (outcome === BUSY) return { ok: false, reason: 'busy' };
+  if (!outcome || !removed) return { ok: false, reason: 'not_found' };
+  await audit(pool, {
+    action: 'mcp.entry_removed',
+    actorUserId: userId,
+    ip,
+    details: { entryId, operationId: /** @type {Entry} */ (removed).operationId },
+  });
+  return { ok: true, removed };
+}

@@ -133,17 +133,10 @@ describe('mcp dbState (user-scoped)', () => {
     let currentLocked = false;
     /** @type {any[]} */
     const list = [];
-    const pool = {
-      query: async (/** @type {string} */ sql, /** @type {any[]} */ params) => {
-        if (sql.includes('commit_list = commit_list ||')) {
-          if (currentLocked) return { rows: [] }; // WHERE list_locked = false matched nothing
-          const newItem = JSON.parse(params[0])[0];
-          list.push(newItem);
-          return { rows: [{ user_id: params[1] }] };
-        }
-        return { rows: [] };
-      },
-    };
+    const pool = fakeStatePool({
+      locked: () => currentLocked,
+      onAppend: (/** @type {any} */ item) => list.push(item),
+    });
 
     const action1 = {
       operationId: 'createUser',
@@ -179,16 +172,34 @@ describe('mcp dbState (user-scoped)', () => {
     expect(list).toHaveLength(1);
   });
 
-  it('clears commit list in database for specific user', async () => {
-    let clearedUser = null;
-    const pool = {
-      query: async (/** @type {string} */ sql, /** @type {any[]} */ params) => {
-        if (sql.includes("commit_list = '[]'::jsonb")) {
-          clearedUser = params[0];
-        }
-        return { rows: [] };
+  it('a stage waits without a connection while the row is held, then gives up as busy', async () => {
+    const pool = fakeStatePool({ held: true });
+    const res = await stageDbMcpAction(/** @type {any} */ (pool), {
+      userId: USER_A,
+      action: {
+        operationId: 'createUser',
+        command: 'users create',
+        summary: '',
+        method: 'post',
+        path: '/users',
+        params: {},
+        body: {},
       },
-    };
+      waitMs: 0,
+    });
+    expect(res).toEqual({ ok: false, reason: 'busy' });
+    // Every attempt released its connection.
+    expect(pool.open).toBe(0);
+  });
+
+  it('clears commit list in database for specific user', async () => {
+    /** @type {any} */
+    let clearedUser = null;
+    const pool = fakeStatePool({
+      onQuery: (/** @type {string} */ sql, /** @type {any[]} */ params) => {
+        if (sql.includes("commit_list = '[]'::jsonb")) clearedUser = params[0];
+      },
+    });
     await clearDbMcpCommitList(/** @type {any} */ (pool), { userId: USER_A });
     expect(clearedUser).toBe(USER_A);
   });
@@ -298,3 +309,45 @@ describe('mcp dbState (user-scoped)', () => {
     expect(userStates.has(USER_B)).toBe(true);
   });
 });
+
+/**
+ * A pool whose connections answer the statements the state helpers send. `locked`: the list is
+ * locked; `held`: another transaction holds the row, so FOR UPDATE NOWAIT fails.
+ * @param {{ locked?: () => boolean, held?: boolean, onAppend?: (item: any) => void, onQuery?: (sql: string, params: any[]) => void }} [options]
+ */
+function fakeStatePool({ locked = () => false, held = false, onAppend, onQuery } = {}) {
+  const pool = {
+    open: 0,
+    /** @returns {Promise<any>} */
+    connect: async () => {
+      pool.open++;
+      return {
+        query: async (/** @type {string} */ sql, /** @type {any[]} */ params = []) => {
+          if (sql.includes('FOR UPDATE NOWAIT')) {
+            if (held) throw Object.assign(new Error('locked'), { code: '55P03' });
+            return { rows: [{ user_id: params[0] }] };
+          }
+          if (sql.startsWith('SELECT list_locked')) {
+            return { rows: [{ list_locked: locked() }] };
+          }
+          if (sql.includes('commit_list = commit_list ||')) {
+            if (locked()) return { rows: [] };
+            onAppend?.(JSON.parse(params[0])[0]);
+            return { rows: [{ user_id: params[1] }] };
+          }
+          onQuery?.(sql, params);
+          return { rows: [] };
+        },
+        release: () => {
+          pool.open--;
+        },
+      };
+    },
+    /** @param {string} sql @param {any[]} [params] */
+    query: async (sql, params = []) => {
+      onQuery?.(sql, params);
+      return { rows: [] };
+    },
+  };
+  return pool;
+}

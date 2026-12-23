@@ -450,6 +450,9 @@ export function createMcpServer({
         `Direct the user to ${resolvedAccountUrl} to unlock the list first.`;
       if (stateStore?.clearCommitList) {
         const res = await stateStore.clearCommitList({ userId, refuseLocked: true });
+        if (res?.busy) {
+          return errorResult('A run of the commit list is in progress. Try again in a moment.');
+        }
         if (res?.ok === false) return errorResult(lockedMessage);
       } else {
         const state = await getState();
