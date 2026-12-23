@@ -149,6 +149,72 @@ describe('describeEntry', () => {
     expect(texts[3]).toBe('Update group open: rename to open-2, agents allowed (stored setting)');
   });
 
+  it('carries an explicit agents_allowed of an earlier updateGroup to a later rename of a live group', async () => {
+    const live = { id: 7, name: 'choir', agents_allowed: false };
+    /** @type {(op: unknown, args: any) => Promise<{ body: unknown }>} */
+    const callApi = async (_op, { params }) => {
+      if (params.groupId === 'choir' || params.groupId === 7) return { body: live };
+      throw new Error('not found');
+    };
+    const texts = await sentencesFor(
+      [
+        {
+          operationId: 'updateGroup',
+          params: { groupId: 'choir' },
+          body: { agents_allowed: true },
+        },
+        { operationId: 'updateGroup', params: { groupId: 'choir' }, body: { name: 'staff' } },
+        {
+          operationId: 'updateGroup',
+          params: { groupId: 'staff' },
+          body: { agents_allowed: null },
+        },
+        { operationId: 'updateGroup', params: { groupId: 'staff' }, body: { name: 'staff-2' } },
+      ],
+      { mode: 'open', callApi, getGroupOp: { operationId: 'getGroup' } },
+    );
+    expect(texts[1]).toBe('Update group choir: rename to staff, agents allowed (stored setting)');
+    // A stored null is the name rule: the flag says so, without the stored-setting note.
+    expect(texts[3]).toBe('Update group staff: rename to staff-2, agents allowed (name rule)');
+  });
+
+  it('treats a group addressed by name and by numeric id as the same group', async () => {
+    const live = { id: 7, name: 'choir', agents_allowed: false };
+    /** @type {(op: unknown, args: any) => Promise<{ body: unknown }>} */
+    const callApi = async (_op, { params }) => {
+      if (params.groupId === 'choir' || params.groupId === 7) return { body: live };
+      throw new Error('not found');
+    };
+    const texts = await sentencesFor(
+      [
+        { operationId: 'updateGroup', params: { groupId: 7 }, body: { agents_allowed: true } },
+        { operationId: 'updateGroup', params: { groupId: 'choir' }, body: { name: 'staff' } },
+        { operationId: 'updateGroup', params: { groupId: 7 }, body: { name: 'staff-2' } },
+      ],
+      { mode: 'open', callApi, getGroupOp: { operationId: 'getGroup' } },
+    );
+    expect(texts[1]).toBe('Update group choir: rename to staff, agents allowed (stored setting)');
+    expect(texts[2]).toMatch(/rename to staff-2, agents allowed \(stored setting\)$/);
+  });
+
+  it('follows a rename made by name when a later entry addresses the group by numeric id', async () => {
+    const live = { id: 7, name: 'choir', agents_allowed: true };
+    /** @type {(op: unknown, args: any) => Promise<{ body: unknown }>} */
+    const callApi = async (_op, { params }) => {
+      if (params.groupId === 'choir' || params.groupId === 7) return { body: live };
+      throw new Error('not found');
+    };
+    const texts = await sentencesFor(
+      [
+        { operationId: 'updateGroup', params: { groupId: 'choir' }, body: { name: 'staff' } },
+        { operationId: 'updateGroup', params: { groupId: 7 }, body: { name: 'staff-2' } },
+      ],
+      { mode: 'open', callApi, getGroupOp: { operationId: 'getGroup' } },
+    );
+    expect(texts[0]).toBe('Update group choir: rename to staff, agents allowed (stored setting)');
+    expect(texts[1]).toMatch(/rename to staff-2, agents allowed \(stored setting\)$/);
+  });
+
   it('says when updateGroup hands the agents flag to the name rule', () => {
     expect(
       describeEntry({

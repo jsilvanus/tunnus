@@ -726,8 +726,10 @@ export function storedFlagOfCreate(body) {
 /**
  * The agents flag each group rename's group has now, by entry index: only for an updateGroup that
  * renames without giving agents_allowed. A group that cannot be read has no entry (nothing is said).
- * A group that an earlier entry of the same list creates is not live yet: its flag is the one that
- * entry stores (false when it gives none), and a rename or a later entry carries it on.
+ * The list is followed from its start: a group an earlier entry creates has the flag that entry
+ * stores (false when it gives none), an earlier updateGroup that gives agents_allowed (null
+ * included) sets the flag of its group, and a rename or a later entry carries it on. A group is
+ * the same whether the list addresses it by name or by numeric id: both resolve to the live name.
  * @param {any[]} items
  * @param {{ callApi?: any, getGroupOp?: any }} options
  * @returns {Promise<Map<number, boolean | null>>}
@@ -735,46 +737,76 @@ export function storedFlagOfCreate(body) {
 async function storedAgentsFor(items, options) {
   /** @type {Map<number, boolean | null>} */
   const out = new Map();
-  /** Groups created by an earlier entry (by name), with the flag that entry stores. */
-  /** @type {Map<string, boolean | null>} */
-  const made = new Map();
+  /** The flag of each group by its name, as the list leaves it (a group not read has no entry). @type {Map<string, boolean | null>} */
+  const flags = new Map();
+  /** A ref (a name or a numeric id) of a live group to the name that group has now. @type {Map<string, string>} */
+  const names = new Map();
+
+  /** One read of a live group: its name, id and flag, or null when it is not read. */
+  /** @param {string} ref */
+  const live = async (ref) => {
+    if (!options.callApi || !options.getGroupOp) return null;
+    try {
+      const res = await options.callApi(options.getGroupOp, {
+        params: { groupId: /^\d+$/.test(ref) ? Number(ref) : ref },
+        internal: true,
+      });
+      const body = res?.body ?? {};
+      if (typeof body.name !== 'string') return null;
+      return { id: body.id, name: body.name, flag: body.agents_allowed };
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * The name a ref names now. A group the list created or renamed is known; a live group is read
+   * once, and that read also records its numeric id and flag.
+   * @param {string} ref
+   */
+  const nameOf = async (ref) => {
+    if (names.has(ref)) return /** @type {string} */ (names.get(ref));
+    if (flags.has(ref)) return ref;
+    const found = await live(ref);
+    if (!found) return ref;
+    names.set(ref, found.name);
+    if (found.id !== undefined) names.set(String(found.id), found.name);
+    const flag = found.flag;
+    if (!flags.has(found.name) && (flag === true || flag === false || flag === null))
+      flags.set(found.name, flag);
+    return found.name;
+  };
+
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const body = item.body ?? {};
     const ref = String(item.params?.groupId ?? '');
     if (item.operationId === 'createGroup' && typeof body.name === 'string') {
-      made.set(body.name, storedFlagOfCreate(body));
+      names.delete(body.name);
+      flags.set(body.name, storedFlagOfCreate(body));
       continue;
     }
     if (item.operationId === 'deleteGroup') {
-      made.delete(ref);
+      const name = await nameOf(ref);
+      flags.delete(name);
+      names.delete(ref);
+      for (const [r, n] of names) if (n === name) names.delete(r);
       continue;
     }
     if (item.operationId !== 'updateGroup') continue;
+    const name = await nameOf(ref);
     const explicit = body.agents_allowed !== undefined;
-    const wasMade = made.has(ref);
-    const earlier = made.get(ref);
-    if (wasMade) {
-      const stored = explicit ? body.agents_allowed : earlier;
-      made.delete(ref);
-      made.set(body.name !== undefined ? String(body.name) : ref, stored ?? null);
-    }
-    if (body.name === undefined || explicit) continue;
-    if (wasMade) {
-      if (earlier === true || earlier === false || earlier === null) out.set(i, earlier);
-      continue;
-    }
-    if (!options.callApi || !options.getGroupOp) continue;
-    try {
-      const res = await options.callApi(options.getGroupOp, {
-        params: { groupId: item.params?.groupId },
-        internal: true,
-      });
-      const flag = res?.body?.agents_allowed;
-      if (flag === true || flag === false || flag === null) out.set(i, flag);
-    } catch {
-      // Not read: nothing is said about agents.
-    }
+    if (explicit) flags.set(name, body.agents_allowed);
+    if (body.name === undefined) continue;
+    if (!explicit && flags.has(name)) out.set(i, /** @type {boolean | null} */ (flags.get(name)));
+    // The rename: the flag, and every ref to this group, follow the new name.
+    const next = String(body.name);
+    if (next === name) continue;
+    const flag = flags.get(name);
+    flags.delete(name);
+    if (flag !== undefined) flags.set(next, flag);
+    names.delete(name);
+    for (const [r, n] of names) if (n === name) names.set(r, next);
   }
   return out;
 }
