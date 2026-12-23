@@ -2,7 +2,7 @@
 
 Status: **built** (Tunnus 0.15.0, off by default). Code only; deploy is handled outside this repository.
 
-Purpose: services that keep records about a person under a Tunnus subject (the `sub`, which is the user id) need to know whether that subject still exists, and to be told when it is removed. Nothing here returns personal data.
+Purpose: services that keep records about a person under a Tunnus subject (the `sub`, which is the user id) need to know whether that subject still exists, and to be told when it is removed. Only the names endpoint (section 1b) returns personal data, and it has its own scope.
 
 ## 1. Subject lookup
 
@@ -27,6 +27,26 @@ Results come in request order. Only `sub` and `status` are returned: no names, e
 - Errors: `400 invalid_request` (bad or oversized batch), `429 rate_limited` with `Retry-After` (per client, default 60 requests a minute, `SUBJECT_LOOKUP_RATE_PER_MINUTE`), `401 unauthorized` (no, invalid or expired token; unknown or disabled client), `403 forbidden` with `WWW-Authenticate: Bearer error="insufficient_scope"` (token lacks `subject:lookup`).
 
 Client record (deploy work): `grant_types: ["client_credentials"]`, `scope: ["subject:lookup"]`, `allowed_resources: ["<lookup resource>"]`, secret auth.
+
+## 1b. Display names
+
+`POST {issuer}/api/v1/subjects/names`
+
+For a service that shows who made something but must not store names: it keeps the `sub` (or its own id for it) and asks for the name when it shows it.
+
+- Auth, request body, batch size, errors and rate limit are those of the lookup, with the scope `subject:name` instead of `subject:lookup`. `subject:lookup` alone does not give names.
+- Response `200` (`Cache-Control: no-store`), in request order. `name` is the display name, or `null` for an unknown id. No e-mail address, status or groups.
+
+```json
+{
+  "results": [
+    { "sub": "…uuid…", "name": "Maija Meikäläinen" },
+    { "sub": "…uuid…", "name": null }
+  ]
+}
+```
+
+The service must not write the names to disk; a short cache in memory is fine. To enable: add `subject:name` to the client's `scope`, for example `"scope": "subject:lookup subject:name"`.
 
 ## 2. `user.deleted` events
 

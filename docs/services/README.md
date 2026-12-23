@@ -32,6 +32,7 @@ Rules that apply to every row: hostnames, IPs, secrets and real group names are 
 | `mail`                                    | `mail:read`                                                                               | the mail service's MCP URL                        | built                                         |
 | Pi to VPS                                 | `relay:lifecycle`, `relay:captions:write`, `events:read`, `publish:read`, `publish:write` | relay, pigateway, piprogram                       | piecosystem PR 36                             |
 | `subject` (lookup)                        | `subject:lookup`                                                                          | Tunnus lookup endpoint (`/api/v1/subjects`)       | built, 0.15.0, see [subjects.md](subjects.md) |
+| `subject` (names)                         | `subject:name`                                                                            | Tunnus names endpoint (`/api/v1/subjects/names`)  | built, see [subjects.md](subjects.md)         |
 
 Decided: `fleet:*` is for fffleet's own roles; the relay-facing scopes use the `media:` prefix (`media:flash`, `media:probe`, `media:read`, `media:admin`, `media:jobs`; service type `fleet`, path `/api/v1/fleet`).
 

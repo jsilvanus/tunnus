@@ -79,6 +79,26 @@ describe.skipIf(!process.env.DATABASE_URL)('POST /api/v1/subjects/lookup (databa
     return `${head}.${nodeSign('RSA-SHA256', Buffer.from(head), key).toString('base64url')}`;
   }
 
+  it('returns display names only with subject:name', async () => {
+    const unknown = '00000000-0000-4000-8000-000000000000';
+    const ask = (/** @type {string} */ scope) =>
+      request(app)
+        .post('/api/v1/subjects/names')
+        .set('Authorization', `Bearer ${token({ scope })}`)
+        .send({ subjects: [disabledId, unknown, activeId] });
+    const denied = await ask('subject:lookup');
+    expect(denied.status).toBe(403);
+    expect(denied.headers['www-authenticate']).toContain('scope="subject:name"');
+    const res = await ask('subject:name');
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body.results).toEqual([
+      { sub: disabledId, name: 'Off' },
+      { sub: unknown, name: null },
+      { sub: activeId, name: 'On' },
+    ]);
+  });
+
   it('answers 401 without a token', async () => {
     const res = await request(app)
       .post('/api/v1/subjects/lookup')

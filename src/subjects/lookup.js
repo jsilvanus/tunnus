@@ -6,6 +6,8 @@ import { isAccountActive } from '../accounts.js';
 
 /** Scope a service client needs (see src/oidc/serviceScopes.js). */
 export const LOOKUP_SCOPE = 'subject:lookup';
+/** Scope for reading display names. Separate from the lookup, which returns no personal data. */
+export const NAME_SCOPE = 'subject:name';
 /** Largest batch one request may ask about. */
 export const MAX_LOOKUP_BATCH = 500;
 /** Default requests per client per minute (SUBJECT_LOOKUP_RATE_PER_MINUTE overrides). */
@@ -46,10 +48,27 @@ export async function lookupSubjects(pool, subjects) {
 }
 
 /**
- * POST /api/v1/subjects/lookup. Body `{ "subjects": ["<sub>", ...] }` (1 to 500 ids).
- * Requires a Tunnus access token from a client_credentials grant whose resource is
- * `lookupResource` and whose scope includes `subject:lookup`. The token's client must still be
- * enabled.
+ * Display name of each subject, for a service that shows who made something. Nothing else about
+ * the person is returned. Unknown ids get `null`.
+ * @param {import('pg').Pool} pool
+ * @param {string[]} subjects
+ * @returns {Promise<{ sub: string, name: string | null }[]>} in the order of `subjects`
+ */
+export async function nameSubjects(pool, subjects) {
+  const { rows } = await pool.query(
+    'SELECT id, display_name FROM users WHERE id = ANY($1::uuid[])',
+    [[...new Set(subjects)]],
+  );
+  const byId = new Map(rows.map((r) => [String(r.id), String(r.display_name)]));
+  return subjects.map((sub) => ({ sub, name: byId.get(sub.toLowerCase()) ?? null }));
+}
+
+/**
+ * POST /api/v1/subjects/lookup and POST /api/v1/subjects/names. Body
+ * `{ "subjects": ["<sub>", ...] }` (1 to 500 ids). Both require a Tunnus access token from a
+ * client_credentials grant whose resource is `lookupResource`; the scope must include
+ * `subject:lookup` or `subject:name` respectively. The token's client must still be enabled.
+ * The two share one rate limit.
  *
  * @param {{
  *   pool: import('pg').Pool,
@@ -102,7 +121,12 @@ export function createSubjectLookupRouter({
     return cachedJwks;
   };
 
-  router.post('/api/v1/subjects/lookup', jsonBody, async (req, res, next) => {
+  /**
+   * @param {string} scope the scope the token needs
+   * @param {(pool: import('pg').Pool, subjects: string[]) => Promise<object[]>} answer
+   * @returns {import('express').RequestHandler}
+   */
+  const batchHandler = (scope, answer) => async (req, res, next) => {
     try {
       const header = req.headers.authorization ?? '';
       const match = /^Bearer\s+(\S+)$/i.exec(header);
@@ -116,12 +140,12 @@ export function createSubjectLookupRouter({
         issuer,
         audience: lookupResource,
         getJwks,
-        requiredScope: LOOKUP_SCOPE,
+        requiredScope: scope,
       });
       if (!verified.ok) {
         if (verified.reason === 'missing_scope') {
-          res.set('WWW-Authenticate', `Bearer error="insufficient_scope", scope="${LOOKUP_SCOPE}"`);
-          return void sendError(res, 403, 'forbidden', 'Token lacks subject:lookup');
+          res.set('WWW-Authenticate', `Bearer error="insufficient_scope", scope="${scope}"`);
+          return void sendError(res, 403, 'forbidden', `Token lacks ${scope}`);
         }
         res.set('WWW-Authenticate', 'Bearer error="invalid_token"');
         return void sendError(res, 401, 'unauthorized', 'Invalid or expired token');
@@ -158,13 +182,16 @@ export function createSubjectLookupRouter({
         );
       }
 
-      const results = await lookupSubjects(pool, subjects);
+      const results = await answer(pool, subjects);
       res.set('Cache-Control', 'no-store');
       res.json({ results });
     } catch (err) {
       next(err);
     }
-  });
+  };
+
+  router.post('/api/v1/subjects/lookup', jsonBody, batchHandler(LOOKUP_SCOPE, lookupSubjects));
+  router.post('/api/v1/subjects/names', jsonBody, batchHandler(NAME_SCOPE, nameSubjects));
 
   return router;
 }
