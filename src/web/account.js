@@ -53,6 +53,7 @@ import {
   verifyUserTotp,
 } from '../totp.js';
 import { sendInBackground } from './interactions.js';
+import { isStaffUser } from './staff.js';
 import { listPasskeys, needsSecondPasskey } from '../passkeys.js';
 import { mayInvite } from '../invitations.js';
 import { listPendingJoinsFor } from '../inviteJoin.js';
@@ -89,13 +90,9 @@ import {
   agentsListPage,
   mcpIdentityPage,
 } from './pages.js';
-import {
-  clearDbMcpCommitList,
-  executeDbMcpCommitList,
-  getDbMcpState,
-  setDbMcpFixedTime,
-  setDbMcpLock,
-} from '../mcp/dbState.js';
+import { getDbMcpState, setDbMcpFixedTime, setDbMcpLock } from '../mcp/dbState.js';
+import { registerChangesRoutes } from './changes.js';
+import { afterSignInPath, changesPath } from './changesReturn.js';
 import { getFixedTimeRemainingMs, isFixedTimeRunning } from '../client/mcpState.js';
 import {
   dispatchBackchannelLogout,
@@ -205,14 +202,6 @@ function extractMultipartField(contentType, body, fieldName) {
 }
 
 /**
- * Staff: an administrator, by flag or by the admin group. Staff never get the address routes.
- * @param {{ is_admin?: boolean, groups?: string[] }} user
- */
-function isStaffUser(user) {
-  return Boolean(user.is_admin) || (user.groups ?? []).includes('admin');
-}
-
-/**
  * Self-service account pages (`<issuer>/account`) for viewing profile and managing TOTP.
  * @param {{
  *   config: import('../config.js').Config,
@@ -221,9 +210,18 @@ function isStaffUser(user) {
  *   mailer: import('../mail.js').Mailer,
  *   callAdminApi?: (op: any, args: any, user: any) => Promise<any>,
  *   opsById?: Map<string, any>,
+ *   spec?: any,
  * }} deps
  */
-export function createAccountRouter({ config, pool, getProvider, mailer, callAdminApi, opsById }) {
+export function createAccountRouter({
+  config,
+  pool,
+  getProvider,
+  mailer,
+  callAdminApi,
+  opsById,
+  spec,
+}) {
   const router = express.Router();
   const form = express.urlencoded({ extended: false });
   // Agent accounts are off unless AGENTS_ENABLED=true; a config without the section counts as off.
@@ -1910,6 +1908,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     res.redirect(302, `${config.basePath}/account?app_notice=${encodeURIComponent(notice)}`);
   });
 
+  // Lease and lock controls: they live on the Changes page and come back there.
   router.post('/account/mcp/lease', form, async (req, res) => {
     const acct = await resolveAccount(req, res);
     if (!acct) return void res.redirect(302, `${config.basePath}/account`);
@@ -1930,7 +1929,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       });
       return void res.redirect(
         302,
-        `${config.basePath}/account?mcp_notice=15-minute lease enabled`,
+        `${changesPath(config)}?mcp_notice=${encodeURIComponent('15-minute window enabled')}`,
       );
     }
     if (action === 'cancel') {
@@ -1940,9 +1939,12 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         actorUserId: acct.user.id,
         ip: req.ip ?? null,
       });
-      return void res.redirect(302, `${config.basePath}/account?mcp_notice=Lease cancelled`);
+      return void res.redirect(
+        302,
+        `${changesPath(config)}?mcp_notice=${encodeURIComponent('Window cancelled')}`,
+      );
     }
-    res.redirect(302, `${config.basePath}/account`);
+    res.redirect(302, changesPath(config));
   });
 
   router.post('/account/mcp/lock', form, async (req, res) => {
@@ -1961,69 +1963,18 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       actorUserId: acct.user.id,
       ip: req.ip ?? null,
     });
-    res.redirect(302, `${config.basePath}/account`);
+    res.redirect(302, changesPath(config));
   });
 
-  router.post('/account/mcp/clear', form, async (req, res) => {
-    const acct = await resolveAccount(req, res);
-    if (!acct) return void res.redirect(302, `${config.basePath}/account`);
-    if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)) {
-      return void res.status(403).send('Invalid CSRF token');
-    }
-    if (!isStaffUser(acct.user)) {
-      return void res.status(403).send('Forbidden: admin only');
-    }
-    await clearDbMcpCommitList(pool, { userId: acct.user.id });
-    await audit(pool, {
-      action: 'mcp.list_cleared',
-      actorUserId: acct.user.id,
-      ip: req.ip ?? null,
-    });
-    res.redirect(302, `${config.basePath}/account?mcp_notice=Commit list cleared`);
-  });
-
-  router.post('/account/mcp/commit', form, async (req, res) => {
-    const acct = await resolveAccount(req, res);
-    if (!acct) return void res.redirect(302, `${config.basePath}/account`);
-    if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf)) {
-      return void res.status(403).send('Invalid CSRF token');
-    }
-    // Running a commit list is the admin API itself: an active is_admin, read fresh. The admin group
-    // alone is not enough, and the session's user object can be stale.
-    if (!(await activeAdminById(pool, acct.user.id)).ok) {
-      return void res.status(403).send('Forbidden: admin only');
-    }
-    const state = await getDbMcpState(pool, acct.user.id);
-    if (!state.listLocked) {
-      return void res.redirect(
-        302,
-        `${config.basePath}/account?mcp_error=Commit list must be locked before execution`,
-      );
-    }
-    if (!callAdminApi || !opsById) {
-      return void res.redirect(
-        302,
-        `${config.basePath}/account?mcp_error=Admin API execution not available`,
-      );
-    }
-    const result = await executeDbMcpCommitList(pool, {
-      callApi: (op, args) => callAdminApi(op, args, acct.user),
-      opsById,
-      userId: acct.user.id,
-      ip: req.ip ?? null,
-    });
-    if (!result.ok) {
-      return void res.redirect(
-        302,
-        `${config.basePath}/account?mcp_error=${encodeURIComponent(result.error)}`,
-      );
-    }
-    res.redirect(
-      302,
-      `${config.basePath}/account?mcp_notice=${encodeURIComponent(
-        `Successfully executed ${result.executed.length} action(s).`,
-      )}`,
-    );
+  registerChangesRoutes(router, {
+    config,
+    pool,
+    form,
+    resolveAccount,
+    ctxOf,
+    callAdminApi: callAdminApi ?? (async () => ({ ok: false, error: 'Admin API not available' })),
+    opsById: opsById ?? new Map(),
+    spec,
   });
 
   router.post('/account/login', form, async (req, res) => {
@@ -2183,7 +2134,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
         targetId: user.id,
         ip: req.ip,
       });
-      return void res.redirect(303, `${config.basePath}/account`);
+      return void res.redirect(303, afterSignInPath(config, req, res));
     }
 
     if (chal.email) {
@@ -2219,7 +2170,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
           targetId: totp.userId,
           ip: req.ip,
         });
-        return void res.redirect(303, `${config.basePath}/account`);
+        return void res.redirect(303, afterSignInPath(config, req, res));
       }
       if (totp.reason !== 'not_eligible') {
         await audit(pool, {

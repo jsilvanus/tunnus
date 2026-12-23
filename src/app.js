@@ -207,6 +207,7 @@ export async function createApp({ config, pool, mailer }, options = {}) {
       mailer,
       callAdminApi,
       opsById,
+      spec,
     }),
   );
   router.use(createMailRelayRouter({ pool, token: config.mailRelayToken, mailer }));
@@ -262,7 +263,7 @@ export async function createApp({ config, pool, mailer }, options = {}) {
         identityPool: pool,
         stateStore: mcpDbStore,
         issuer: config.issuer,
-        accountUrl: `${config.issuer}/account`,
+        accountUrl: `${config.issuer}/account/changes`,
         resolveTokenUser: async (token) => {
           const found = await findActiveToken(pool, token);
           if (!found.ok) return { ok: false, reason: found.reason };
