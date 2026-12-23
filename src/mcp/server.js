@@ -18,6 +18,7 @@ import {
 } from '../client/mcpState.js';
 import { clientOperations } from '../client/operations.js';
 import { checkEntries } from './checks.js';
+import { sentencesFor } from './describe.js';
 import {
   mapIdentitySchema,
   mapOperationInput,
@@ -60,7 +61,7 @@ export function redactStagedIdentity(value) {
  * @param {{ cli?: boolean }} [options] `cli: false` leaves out the CLI (the hosted server's list is not
  *   the CLI's local state file).
  */
-export function serverInstructions(accountUrl = '/account', { cli = true } = {}) {
+export function serverInstructions(accountUrl = '/account/changes', { cli = true } = {}) {
   return (
     'Tunnus admin API. Each tool is one operation of the admin API. Mutative actions are staged ' +
     'into a commit list unless a 15-minute fixed-time window is active. ' +
@@ -333,7 +334,8 @@ export function createMcpServer({
   const operations = clientOperations(spec);
   const opsById = new Map(operations.map((o) => [o.operationId, o]));
 
-  const resolvedAccountUrl = accountUrl || (issuer ? `${issuer}/account` : '/account');
+  const resolvedAccountUrl =
+    accountUrl || (issuer ? `${issuer}/account/changes` : '/account/changes');
 
   /** @returns {Promise<import('../client/mcpState.js').McpState>} */
   const getState = async () => {
@@ -387,7 +389,15 @@ export function createMcpServer({
       const state = await getState();
       const remainingSeconds = Math.round(getFixedTimeRemainingMs(state) / 1000);
       const running = isFixedTimeRunning(state);
-      const commitList =
+      // One readable sentence per entry. Restricted modes never show names or emails (see describe.js).
+      const sentences = await sentencesFor(state.commitList, {
+        locale: 'en',
+        mode: identityMode,
+        callApi: identityMode === 'open' ? callApi : undefined,
+        getUserOp: opsById.get('getUser'),
+        representUser: representIdentityUser,
+      });
+      const listed =
         identityMode === 'open'
           ? state.commitList
           : await Promise.all(
@@ -430,6 +440,7 @@ export function createMcpServer({
                 };
               }),
             );
+      const commitList = listed.map((item, i) => ({ ...item, sentence: sentences[i] }));
       const data = {
         mode: state.mode ?? (running ? 'direct' : 'commit-list'),
         fixedTimeRunning: running,
@@ -671,13 +682,21 @@ export function createMcpServer({
         stagedId = staged.id;
       }
 
+      const [sentence] = await sentencesFor([{ id: stagedId, ...actionPayload }], {
+        locale: 'en',
+        mode: identityMode,
+        callApi: identityMode === 'open' ? callApi : undefined,
+        getUserOp: opsById.get('getUser'),
+        representUser: representIdentityUser,
+      });
       const structured = {
         staged: true,
         id: stagedId,
         operationId: tool.name,
         command: tool.operation.command,
+        sentence,
         message:
-          `Action staged to commit list (${stagedId}): ${tool.operation.command}. ` +
+          `Action staged to commit list (${stagedId}): ${sentence} (${tool.operation.command}). ` +
           `Direct the user to ${resolvedAccountUrl} to review and commit staged actions or enable a 15-minute direct execution window${cliStage}.`,
       };
       return {
