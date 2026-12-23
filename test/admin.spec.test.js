@@ -61,15 +61,34 @@ describe('openapi.yaml and handlers', () => {
 });
 
 describe('paging', () => {
+  const SECRET = 'paging-test-key-encryption-secret-0123456789';
+
   it('round-trips a cursor', () => {
-    const cursor = encodeCursor({ id: '42' });
-    expect(decodeCursor(cursor)).toEqual({ id: '42' });
+    const cursor = encodeCursor({ id: '42' }, SECRET);
+    expect(decodeCursor(cursor, SECRET)).toEqual({ id: '42' });
+  });
+
+  it('seals the cursor: no plain JSON or sort-key text in it', () => {
+    const cursor = encodeCursor({ email: 'person@example.org', id: '42' }, SECRET);
+    const raw = Buffer.from(cursor, 'base64url');
+    expect(raw.includes(Buffer.from('person@example.org'))).toBe(false);
+    expect(() => JSON.parse(raw.toString('utf8'))).toThrow();
+  });
+
+  it('refuses a cursor sealed under another secret', () => {
+    const cursor = encodeCursor({ id: '42' }, 'another-key-encryption-secret-0123456789');
+    expect(() => decodeCursor(cursor, SECRET)).toThrow(AdminError);
   });
 
   it('rejects a bad cursor with 400 invalid_request', () => {
-    for (const bad of ['not json', Buffer.from('[1]').toString('base64url'), '%%%']) {
+    for (const bad of [
+      'not json',
+      Buffer.from('[1]').toString('base64url'),
+      Buffer.from(JSON.stringify({ id: '1' })).toString('base64url'),
+      '%%%',
+    ]) {
       try {
-        decodeCursor(bad);
+        decodeCursor(bad, SECRET);
         expect.unreachable();
       } catch (err) {
         expect(err).toBeInstanceOf(AdminError);
@@ -81,10 +100,10 @@ describe('paging', () => {
 
   it('shapes a page from limit + 1 rows', () => {
     const rows = [{ id: 1 }, { id: 2 }, { id: 3 }];
-    const first = page(rows, 2, (r) => ({ id: String(r.id) }));
+    const first = page(rows, 2, (r) => ({ id: String(r.id) }), SECRET);
     expect(first.items).toEqual([{ id: 1 }, { id: 2 }]);
-    expect(decodeCursor(/** @type {string} */ (first.next_cursor))).toEqual({ id: '2' });
-    const last = page(rows.slice(0, 2), 2, (r) => ({ id: String(r.id) }));
+    expect(decodeCursor(/** @type {string} */ (first.next_cursor), SECRET)).toEqual({ id: '2' });
+    const last = page(rows.slice(0, 2), 2, (r) => ({ id: String(r.id) }), SECRET);
     expect(last.next_cursor).toBeNull();
   });
 });

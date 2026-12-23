@@ -16,11 +16,12 @@ export const conflict = (message) => new AdminError(409, 'conflict', message);
  * The sort-key field of an opaque cursor, which must be a string.
  * @param {string} cursor
  * @param {string} field
+ * @param {string} secret config.keyEncryptionSecret
  * @returns {string}
  * @throws {AdminError} 400 when the cursor carries no such field
  */
-export function cursorField(cursor, field) {
-  const value = decodeCursor(cursor)[field];
+export function cursorField(cursor, field, secret) {
+  const value = decodeCursor(cursor, secret)[field];
   if (typeof value !== 'string') {
     throw new AdminError(400, 'invalid_request', 'Invalid request', [
       { path: '/cursor', message: 'not a valid cursor' },
@@ -35,12 +36,13 @@ export function cursorField(cursor, field) {
  *   0: the first page; 1: after an address (also an old cursor that carries only `email`);
  *   2: after a row with no address, by id.
  * @param {string | undefined} cursor
+ * @param {string} secret config.keyEncryptionSecret
  * @returns {{ mode: 0 | 1 | 2, email: string | null, id: string | null }}
  * @throws {AdminError} 400 invalid_request for a cursor this shape does not allow
  */
-export function emailKeyset(cursor) {
+export function emailKeyset(cursor, secret) {
   if (cursor === undefined) return { mode: 0, email: null, id: null };
-  const obj = decodeCursor(cursor);
+  const obj = decodeCursor(cursor, secret);
   if (typeof obj.email === 'string') return { mode: 1, email: obj.email, id: null };
   if (obj.email === null && typeof obj.id === 'string' && UUID_RE.test(obj.id)) {
     return { mode: 2, email: null, id: obj.id.toLowerCase() };

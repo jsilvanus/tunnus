@@ -144,18 +144,39 @@ export async function stageDbMcpAction(pool, { userId, action, actor = null }) {
 }
 
 /**
+ * Empty the staged list. `refuseLocked` (the MCP tool) clears only while the list is unlocked, in
+ * one UPDATE, so a lock set by the web page cannot be overtaken. The web "Clear list" button clears
+ * a locked list too.
  * @param {import('pg').Pool} pool
- * @param {{ userId: string }} options
- * @returns {Promise<void>}
+ * @param {{ userId: string, refuseLocked?: boolean }} options
+ * @returns {Promise<{ ok: boolean }>}
  */
-export async function clearDbMcpCommitList(pool, { userId }) {
-  if (!userId) return;
-  await pool.query(
-    `UPDATE mcp_state
-     SET commit_list = '[]'::jsonb, updated_at = now()
-     WHERE user_id = $1`,
-    [userId],
-  );
+export async function clearDbMcpCommitList(pool, { userId, refuseLocked = false }) {
+  if (!userId) return { ok: true };
+  if (!refuseLocked) {
+    await pool.query(
+      `UPDATE mcp_state
+       SET commit_list = '[]'::jsonb, updated_at = now()
+       WHERE user_id = $1`,
+      [userId],
+    );
+    return { ok: true };
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { rowCount } = await pool.query(
+      `UPDATE mcp_state
+       SET commit_list = '[]'::jsonb, updated_at = now()
+       WHERE user_id = $1 AND list_locked = false`,
+      [userId],
+    );
+    if (rowCount) return { ok: true };
+    const { rows } = await pool.query('SELECT list_locked FROM mcp_state WHERE user_id = $1', [
+      userId,
+    ]);
+    if (!rows[0]) return { ok: true };
+    if (rows[0].list_locked) return { ok: false };
+  }
+  return { ok: false };
 }
 
 /**

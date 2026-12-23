@@ -18,6 +18,7 @@ const TOKEN = /^tun_[A-Za-z0-9_-]{43}$/;
  *   authorizationServerUrl: string,
  *   resourceMetadataUrl: string,
  *   verifyToken: (token: string) => Promise<{ ok: true, sub: string, claims: Record<string, any> } | { ok: false, reason: string }>,
+ *   isActiveAdmin: (userId: string, token: string) => Promise<boolean>,
  * }} McpOAuthOptions
  */
 
@@ -34,7 +35,8 @@ function sendError(res, status, code, message) {
 /**
  * Express app serving the MCP endpoint at `POST /mcp` (stateless Streamable HTTP). Each request's
  * admin token (or OAuth JWT when `oauth` is configured) is passed to the admin API for that
- * request; nothing is stored. Other methods get 405.
+ * request; nothing is stored. A `tun_` token is refused unless `resolveTokenUser` verifies it.
+ * Other methods get 405.
  * @param {{
  *   spec: any,
  *   url: string,
@@ -106,29 +108,28 @@ export function createMcpHttpApp({
     if (!token) return void sendUnauthorized(res);
 
     if (TOKEN.test(token)) {
-      if (resolveTokenUser) {
-        try {
-          const found = await resolveTokenUser(token);
-          if (!found.ok) return void sendUnauthorized(res, 'invalid_token');
-          res.locals.token = token;
-          res.locals.user = found.user;
-          res.locals.identityScope = {
-            ownerUserId: found.user.id,
-            authKind: 'admin_token',
-            authClientKey: /** @type {{ id: string }} */ (found.token).id,
-          };
-          res.locals.actor = {
-            userId: found.user.id,
-            email: found.user.email,
-            label: found.token?.label || found.label || 'token',
-          };
-          return void next();
-        } catch {
-          return void sendUnauthorized(res, 'invalid_token');
-        }
+      // A tun_ token is only ever accepted once verified by resolveTokenUser. Without it, or when it
+      // refuses or throws, the request is refused here and the token is never passed on.
+      if (!resolveTokenUser) return void sendUnauthorized(res, 'invalid_token');
+      try {
+        const found = await resolveTokenUser(token);
+        if (!found.ok) return void sendUnauthorized(res, 'invalid_token');
+        res.locals.token = token;
+        res.locals.user = found.user;
+        res.locals.identityScope = {
+          ownerUserId: found.user.id,
+          authKind: 'admin_token',
+          authClientKey: /** @type {{ id: string }} */ (found.token).id,
+        };
+        res.locals.actor = {
+          userId: found.user.id,
+          email: found.user.email,
+          label: found.token?.label || found.label || 'token',
+        };
+        return void next();
+      } catch {
+        return void sendUnauthorized(res, 'invalid_token');
       }
-      res.locals.token = token;
-      return void next();
     }
 
     if (!oauth) return void sendUnauthorized(res);
@@ -137,6 +138,11 @@ export function createMcpHttpApp({
       const verified = await oauth.verifyToken(token);
       if (!verified.ok) return void sendUnauthorized(res, 'invalid_token');
       if (typeof verified.claims?.client_id !== 'string' || !verified.claims.client_id) {
+        return void sendUnauthorized(res, 'invalid_token');
+      }
+      // The same admin check the admin API applies to OAuth tokens, read fresh. A missing check
+      // throws here and refuses the request (fail closed).
+      if (!(await oauth.isActiveAdmin(verified.sub, token))) {
         return void sendUnauthorized(res, 'invalid_token');
       }
       res.locals.identityScope = {

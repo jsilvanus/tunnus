@@ -18,11 +18,12 @@ const invalidCursor = () =>
 /**
  * The keyset position of a page sorted by (created_at, id) descending. Null for the first page.
  * @param {string | undefined} cursor
+ * @param {string} secret config.keyEncryptionSecret
  * @returns {{ createdAt: string, id: string } | null}
  */
-function keysetOf(cursor) {
+function keysetOf(cursor, secret) {
   if (cursor === undefined) return null;
-  const obj = decodeCursor(cursor);
+  const obj = decodeCursor(cursor, secret);
   const createdAt = obj.created_at;
   if (typeof createdAt !== 'string' || Number.isNaN(Date.parse(createdAt))) throw invalidCursor();
   if (typeof obj.id !== 'string' || !UUID_RE.test(obj.id)) throw invalidCursor();
@@ -37,12 +38,17 @@ export const handlers = {
    */
   async listInvitations(ctx) {
     const { limit } = ctx.query;
-    const after = keysetOf(ctx.query.cursor);
+    const after = keysetOf(ctx.query.cursor, ctx.config.keyEncryptionSecret);
     const rows = await listAllInvitations(ctx.pool, { limit: limit + 1, after });
-    const result = page(rows, limit, (row) => ({
-      created_at: new Date(row.created_at).toISOString(),
-      id: row.id,
-    }));
+    const result = page(
+      rows,
+      limit,
+      (row) => ({
+        created_at: new Date(row.created_at).toISOString(),
+        id: row.id,
+      }),
+      ctx.config.keyEncryptionSecret,
+    );
     return {
       body: {
         items: result.items.map(invitationJson),

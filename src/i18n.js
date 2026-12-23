@@ -295,6 +295,8 @@ const messages = {
     account_mcp_lock_required_to_commit:
       'Lock the list before committing to ensure no new actions are added during review.',
     account_mcp_destructive: 'Destructive',
+    account_mcp_admin_required_to_run:
+      'Running changes needs full administrator rights (membership of the admin group is not enough).',
     account_admin_users_title: 'Manage Users & Groups',
     account_admin_users_search_placeholder: 'Find person by name or email...',
     account_admin_users_find: 'Find',
@@ -840,6 +842,8 @@ const messages = {
     account_mcp_lock_required_to_commit:
       'Lukitse lista ennen suoritusta varmistaaksesi, ettei uusia toimintoja lisätä tarkastuksen aikana.',
     account_mcp_destructive: 'Tuhoava',
+    account_mcp_admin_required_to_run:
+      'Muutosten suorittaminen vaatii täydet ylläpitäjäoikeudet (pelkkä admin-ryhmän jäsenyys ei riitä).',
     account_admin_users_title: 'Käyttäjien ja ryhmien hallinta',
     account_admin_users_search_placeholder: 'Hae henkilöä nimellä tai sähköpostilla...',
     account_admin_users_find: 'Hae',
@@ -1391,6 +1395,8 @@ const messages = {
     account_mcp_lock_required_to_commit:
       'Lås listan före utförande för att säkerställa att inga nya åtgärder läggs till under granskningen.',
     account_mcp_destructive: 'Destruktiv',
+    account_mcp_admin_required_to_run:
+      'Att köra ändringar kräver fullständiga administratörsrättigheter (medlemskap i admin-gruppen räcker inte).',
     account_admin_users_title: 'Hantera användare och grupper',
     account_admin_users_search_placeholder: 'Sök person efter namn eller e-post...',
     account_admin_users_find: 'Sök',

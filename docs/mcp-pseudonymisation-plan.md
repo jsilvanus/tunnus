@@ -1,6 +1,6 @@
 # MCP identity pseudonymisation: implementation plan
 
-**Status:** initial implementation added in this PR; automated validation still required  
+**Status:** implemented; hosted MCP endpoint covered by app-level tests (0.17.1 fixed the double projection on `/mcp`, audit `details` redaction, and the locked-list clear). Manual validation against a real client still required  
 **Target:** Tunnus account UI, PostgreSQL, admin API/MCP boundary  
 **Related design:** [CLI and MCP](cli-mcp.md), [admin API](admin-api.md), [MCP centralisation](mcp-centralization-plan.md)
 

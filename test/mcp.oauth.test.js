@@ -112,6 +112,8 @@ describe('createMcpHttpApp with OAuth', () => {
       authorizationServerUrl: ISSUER,
       resourceMetadataUrl: RESOURCE_METADATA_URL,
       verifyToken,
+      // The subject is not a row in this test; the admin check has its own tests.
+      isActiveAdmin: async () => true,
     },
   });
 
@@ -163,7 +165,7 @@ describe('createMcpHttpApp with OAuth', () => {
     );
   });
 
-  it('accepts a valid OAuth JWT and a static tun_ token', async () => {
+  it('accepts a valid OAuth JWT and refuses an unverified static tun_ token', async () => {
     const jwt = signJwt(validClaims(), k1.privateKey, 'k1');
     const initBody = JSON.stringify({
       jsonrpc: '2.0',
@@ -186,6 +188,7 @@ describe('createMcpHttpApp with OAuth', () => {
     });
     expect(withJwt.status).toBe(200);
 
+    // No resolveTokenUser is configured here, so the tun_ token is not verified and is refused.
     const staticToken = `tun_${'a'.repeat(43)}`;
     const withStatic = await fetch(`${base}/mcp`, {
       method: 'POST',
@@ -196,7 +199,10 @@ describe('createMcpHttpApp with OAuth', () => {
       },
       body: initBody,
     });
-    expect(withStatic.status).toBe(200);
+    expect(withStatic.status).toBe(401);
+    expect(withStatic.headers.get('www-authenticate')).toBe(
+      `Bearer resource_metadata="${RESOURCE_METADATA_URL}", scope="mcp", error="invalid_token"`,
+    );
   });
 });
 

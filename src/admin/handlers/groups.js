@@ -98,7 +98,10 @@ export const handlers = {
    */
   async listGroups(ctx) {
     const { name, prefix, limit } = ctx.query;
-    const after = ctx.query.cursor === undefined ? null : cursorField(ctx.query.cursor, 'name');
+    const after =
+      ctx.query.cursor === undefined
+        ? null
+        : cursorField(ctx.query.cursor, 'name', ctx.config.keyEncryptionSecret);
     const { rows } = await ctx.pool.query(
       `${GROUP_SELECT}
         WHERE ($1::text IS NULL OR g.name = $1)
@@ -109,7 +112,7 @@ export const handlers = {
         LIMIT $4`,
       [name ?? null, prefix ?? null, after, limit + 1],
     );
-    const result = page(rows, limit, (row) => ({ name: row.name }));
+    const result = page(rows, limit, (row) => ({ name: row.name }), ctx.config.keyEncryptionSecret);
     return {
       body: {
         items: result.items.map((row) => groupJson(row, ctx.config.defaultGroups)),
@@ -309,7 +312,7 @@ export const handlers = {
     const target = await resolveGroup(ctx.pool, ctx.params.groupId);
     const groupId = Number(target.id);
     const { limit } = ctx.query;
-    const after = emailKeyset(ctx.query.cursor);
+    const after = emailKeyset(ctx.query.cursor, ctx.config.keyEncryptionSecret);
     const { rows } = await ctx.pool.query(
       `${MEMBERSHIP_SELECT}
         WHERE ug.group_id = $1
@@ -320,7 +323,12 @@ export const handlers = {
         LIMIT $5`,
       [groupId, after.mode, after.email, after.id, limit + 1],
     );
-    const result = page(rows, limit, (row) => ({ email: row.email, id: row.user_id }));
+    const result = page(
+      rows,
+      limit,
+      (row) => ({ email: row.email, id: row.user_id }),
+      ctx.config.keyEncryptionSecret,
+    );
     return {
       body: { items: result.items.map(membershipJson), next_cursor: result.next_cursor },
     };

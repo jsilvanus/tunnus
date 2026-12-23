@@ -227,6 +227,87 @@ export async function representMcpUser(pool, scope, userId, mode, options = {}) 
   return `ref:${handle}`;
 }
 
+const AUDIT_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+/**
+ * An address in free text: letters of any script, digits, and the local-part marks an address can
+ * carry (dot, underscore, percent, plus, hyphen, apostrophes). Used for audit details and error text.
+ */
+export const EMAIL_ADDRESS_PATTERN = /[\p{L}\p{N}._%+'\u2019-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/giu;
+/**
+ * Keys that name a user in audit details (`user_id`, `actor_user_id`, `owner_user_id`, `granted_by`,
+ * `created_by`, and any other `*_by` writer), in snake_case or camelCase.
+ */
+const USER_ID_KEY = /(user_?id|_by|[a-z]By)$/i;
+
+/**
+ * Restricted modes: replace every user id and address in free-form audit details (nested objects
+ * and arrays too) with the caller's representation of that user. Under a user-identifying key
+ * (see USER_ID_KEY) the value is always replaced, even when the user no longer exists; then it is
+ * REDACTED_MCP_USER. An address or id in free text that is not a user's is left alone unless it is
+ * an address, which becomes REDACTED_MCP_USER. Other ids (groups, tokens) are kept.
+ * Only strings are changed; numbers are left as they are.
+ * @param {import('pg').Pool} pool
+ * @param {ReturnType<typeof scopeOf>} scope
+ * @param {'pseudo_ref' | 'ref_only'} mode
+ * @param {unknown} details
+ * @returns {Promise<unknown>}
+ */
+export async function projectAuditDetails(pool, scope, mode, details) {
+  /** @type {Set<string>} */
+  const ids = new Set();
+  /** @type {Set<string>} */
+  const emails = new Set();
+  const collect = (/** @type {unknown} */ value, /** @type {string | null} */ key) => {
+    if (typeof value === 'string') {
+      for (const m of value.matchAll(AUDIT_UUID)) ids.add(m[0].toLowerCase());
+      for (const m of value.matchAll(EMAIL_ADDRESS_PATTERN)) emails.add(m[0].toLowerCase());
+      if (key !== null && USER_ID_KEY.test(key)) {
+        // A user-identifying value that is neither an id nor an address is still redacted below.
+        if (value) ids.add(value.toLowerCase());
+      }
+    } else if (Array.isArray(value)) value.forEach((item) => collect(item, key));
+    else if (value && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) collect(v, k);
+    }
+  };
+  collect(details, null);
+  if (ids.size === 0 && emails.size === 0) return details;
+
+  // Ids are looked up as uuid, so only well-formed ids are queried.
+  const validIds = [...ids].filter((id) => UUID_PATTERN.test(id));
+  const { rows } = await pool.query(
+    'SELECT id, lower(email) AS email FROM users WHERE id = ANY($1::uuid[]) OR lower(email) = ANY($2::text[])',
+    [validIds, [...emails]],
+  );
+  /** @type {Map<string, string>} */
+  const replacement = new Map();
+  for (const row of rows) {
+    const value = await representMcpUser(pool, scope, row.id, mode);
+    replacement.set(row.id.toLowerCase(), value);
+    if (row.email) replacement.set(row.email, value);
+  }
+  for (const email of emails) {
+    if (!replacement.has(email)) replacement.set(email, REDACTED_MCP_USER);
+  }
+  /** @param {string} token */
+  const swap = (/** @type {string} */ token) => replacement.get(token.toLowerCase()) ?? token;
+  /** @type {(value: unknown, key: string | null) => any} */
+  const walk = (value, key) => {
+    if (typeof value === 'string') {
+      if (key !== null && USER_ID_KEY.test(key)) {
+        return replacement.get(value.toLowerCase()) ?? REDACTED_MCP_USER;
+      }
+      return value.replace(AUDIT_UUID, swap).replace(EMAIL_ADDRESS_PATTERN, swap);
+    }
+    if (Array.isArray(value)) return value.map((item) => walk(item, key));
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, k)]));
+    }
+    return value;
+  };
+  return walk(details, null);
+}
+
 /**
  * List owner-visible identity subjects, pseudonyms, and refs.
  * @param {import('pg').Pool} pool

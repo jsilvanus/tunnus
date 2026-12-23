@@ -1254,6 +1254,7 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  *     fixedTimeRunning: boolean,
  *     remainingMinutes: number,
  *     listLocked: boolean,
+ *     canRunChanges: boolean,
  *     commitList: any[],
  *     notice?: string,
  *     error?: string,
@@ -1333,13 +1334,18 @@ export function accountPage(ctx, p) {
       ? `<span style="display:inline-block;padding:.2rem .4rem;border-radius:.25rem;font-size:.8rem;font-weight:600;background:#d4edda;color:#155724">${esc(t(locale, 'account_mcp_active'))} (${mcp.remainingMinutes} min)</span>`
       : `<span style="display:inline-block;padding:.2rem .4rem;border-radius:.25rem;font-size:.8rem;font-weight:600;background:#fff3cd;color:#856404">${esc(t(locale, 'account_mcp_inactive'))}</span>`;
 
-    const directAction = mcp.fixedTimeRunning
-      ? `<form method="post" action="${esc(p.basePath)}/account/mcp/lease" style="display:inline">
+    // Running changes needs full administrator rights. Without them the lease and commit controls
+    // are hidden (the admin API would refuse them with a bare 403), and a notice says why.
+    const canRun = mcp.canRunChanges === true;
+    const directAction = !canRun
+      ? `<p style="font-size:.85rem;color:#856404;background:#fff3cd;padding:.5rem;border-radius:.3rem;margin:.5rem 0 0">${esc(t(locale, 'account_mcp_admin_required_to_run'))}</p>`
+      : mcp.fixedTimeRunning
+        ? `<form method="post" action="${esc(p.basePath)}/account/mcp/lease" style="display:inline">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
 <input type="hidden" name="action" value="cancel">
 <button class="alt" style="padding:.3rem .6rem;font-size:.85rem">${esc(t(locale, 'account_mcp_cancel_lease'))}</button>
 </form>`
-      : `<form method="post" action="${esc(p.basePath)}/account/mcp/lease" style="display:inline">
+        : `<form method="post" action="${esc(p.basePath)}/account/mcp/lease" style="display:inline">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
 <input type="hidden" name="action" value="enable">
 <button style="padding:.3rem .6rem;font-size:.85rem">${esc(t(locale, 'account_mcp_enable_15m'))}</button>
@@ -1410,7 +1416,14 @@ ${rows}
     }
 
     let commitControls = '';
-    if (mcp.commitList.length > 0) {
+    if (mcp.commitList.length > 0 && !canRun) {
+      commitControls = `<div style="display:flex;gap:.5rem;margin-top:.8rem;align-items:center">
+<form method="post" action="${esc(p.basePath)}/account/mcp/clear">
+<input type="hidden" name="csrf" value="${esc(p.csrf)}">
+<button class="secondary" style="padding:.5rem">${esc(t(locale, 'account_mcp_clear_list'))}</button>
+</form>
+</div>`;
+    } else if (mcp.commitList.length > 0) {
       if (mcp.listLocked) {
         commitControls = `<div style="display:flex;gap:.5rem;margin-top:.8rem;align-items:center">
 <form method="post" action="${esc(p.basePath)}/account/mcp/commit">

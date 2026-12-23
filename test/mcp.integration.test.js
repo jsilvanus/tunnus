@@ -16,12 +16,30 @@ const spec = loadSpec();
 let httpServer;
 let base = '';
 
+/**
+ * Verifies a tun_ token the way bin/tunnus-mcp.js --http does: GET /me on the admin API.
+ * @param {string} token
+ */
+async function verifyAgainstAdminApi(token) {
+  const res = await fetch(`${t.issuer}/admin/api/v1/me`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return { ok: /** @type {const} */ (false), reason: 'invalid_token' };
+  const body = /** @type {any} */ (await res.json());
+  return {
+    ok: /** @type {const} */ (true),
+    user: { id: body.user.id, email: body.user.email },
+    token: { id: body.token.id, label: body.token.label },
+  };
+}
+
 beforeAll(async () => {
   t = await startAdmin({ schema: 'mcp_it' });
   httpServer = http.createServer(
     createMcpHttpApp({
       spec,
       url: t.issuer,
+      resolveTokenUser: verifyAgainstAdminApi,
       state: {
         mode: 'commit-list',
         fixedTimeUntil: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
@@ -230,15 +248,74 @@ describe('MCP over Streamable HTTP', () => {
     await client.close();
   });
 
-  it('passes an unknown but well-formed token to the admin API, which refuses it', async () => {
-    const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
-      requestInit: { headers: { authorization: `Bearer tun_${'b'.repeat(43)}` } },
+  it('refuses an unknown but well-formed token at the door, before any tool call', async () => {
+    const res = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: `Bearer tun_${'b'.repeat(43)}`,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
     });
-    const client = new Client({ name: 'integration', version: '0.0.0' });
-    await client.connect(transport);
-    const result = await client.callTool({ name: 'getMe', arguments: {} });
-    expect(result.isError).toBe(true);
-    expect(text(result)).toMatch(/^unauthorized: /);
-    await client.close();
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toBe('Bearer');
+  });
+});
+
+describe('tun_ tokens without verification', () => {
+  /** @type {http.Server} */
+  let unverified;
+  /** @type {http.Server} */
+  let throwing;
+  let unverifiedBase = '';
+  let throwingBase = '';
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+  const headers = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+  };
+  const staticToken = `tun_${'c'.repeat(43)}`;
+
+  beforeAll(async () => {
+    unverified = http.createServer(createMcpHttpApp({ spec, url: 'http://127.0.0.1:1' }));
+    throwing = http.createServer(
+      createMcpHttpApp({
+        spec,
+        url: 'http://127.0.0.1:1',
+        resolveTokenUser: async () => {
+          throw new Error('admin API unreachable');
+        },
+      }),
+    );
+    for (const server of [unverified, throwing]) {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+    }
+    unverifiedBase = `http://127.0.0.1:${/** @type {any} */ (unverified.address()).port}`;
+    throwingBase = `http://127.0.0.1:${/** @type {any} */ (throwing.address()).port}`;
+  });
+  afterAll(async () => {
+    await new Promise((resolve) => unverified.close(resolve));
+    await new Promise((resolve) => throwing.close(resolve));
+  });
+
+  it('answers 401 when no resolveTokenUser is configured, and never passes the token on', async () => {
+    const res = await fetch(`${unverifiedBase}/mcp`, {
+      method: 'POST',
+      headers: { ...headers, authorization: `Bearer ${staticToken}` },
+      body,
+    });
+    expect(res.status).toBe(401);
+    expect((await res.json()).error.code).toBe('unauthorized');
+  });
+
+  it('answers 401 when resolveTokenUser throws', async () => {
+    const res = await fetch(`${throwingBase}/mcp`, {
+      method: 'POST',
+      headers: { ...headers, authorization: `Bearer ${staticToken}` },
+      body,
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toBe('Bearer');
   });
 });
