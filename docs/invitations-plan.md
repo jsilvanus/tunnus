@@ -63,16 +63,36 @@ Migration 032, joining:
 - `invitation_joins (id uuid, invitation_id, user_id, state 'pending' | 'approved', created_at, decided_by, decided_at)`, unique on (invitation, user), cascading.
 - `passkey_challenges.purpose` also allows `invite` and `recover`.
 
-Migration 033, recovery: `recovery_links (id uuid, token_hash UNIQUE, user_id, created_by, expires_at, used_at, created_at)`, cascading.
+Migration 033, recovery: `recovery_links (id uuid, token_hash UNIQUE, user_id, created_by, expires_at, used_at, created_at)`, cascading, and `users.sessions_valid_from timestamptz` (see the phase 4 decisions).
 
-Migration 034, retention: `users.inactive_disabled_at timestamptz`, `users.retention_from timestamptz`.
+Migration 034, retention: `users.inactive_disabled_at timestamptz`, `users.retention_from timestamptz`. Check: `inactive_disabled_at` is set only on a `disabled` account.
+
+## Phase 4 decisions
+
+Settled while building phase 4 (recovery, second passkey, reactivation):
+
+- **Who may be recovered or reactivated** is one rule in `src/recovery.js`, checked when a link is made, when it is opened, and again when it is used. The target must have joined by invitation, have no address, not be an administrator or in the group `admin`, be active and not waiting for approval, and not be the leader. The leader must be allowed to invite and must hold every group the target holds. A target with no groups is recoverable only by the person who invited them.
+- **Reactivation** additionally requires the account to be `disabled` with `inactive_disabled_at` set. Administrators' disabling and enabling clear that marker, so a leader can never undo an administrator's decision. Phase 5 writes the marker when it disables for inactivity; phase 4 tests set it directly.
+- **Tokens** are 32 random bytes, stored only as an HMAC (subkey `recovery-token`). A link lasts 24 hours by the database clock and works once. Making a new link deletes earlier unused links for the same person.
+- **Use is one transaction:** lock the person, then the link; re-check the rule; mark the link used; delete the person's passkeys; store the new one; end the person's browser sessions and agent sessions. Two people opening one link: exactly one succeeds. A failed passkey uses nothing.
+- **Old account cookies.** The sealed `tunnus_account` cookie carries no server-side session row and used to stay valid for up to an hour after recovery. Recovery now sets `users.sessions_valid_from`, and `sessionAccount` refuses a cookie issued before it. The comparison is strict, at millisecond precision.
+- **Logouts** for the person's OIDC clients are read before the revocation, then sent after commit, with reason `account_recovered`.
+- **Last passkey** cannot be removed; the account page says so (`passkeys_err_last`).
+- **Second passkey prompt:** shown on the welcome and account pages to a person without an address who has exactly one passkey.
+- **Cleanup** deletes recovery links that were used, or expired more than a day ago. The count is logged, not added to the `cleanup` CLI result, so that output keeps its shape.
+- **Audit** (ids only): `recovery_link_created`, `recovery_link_used`, `user_reactivated`.
+
+Open, found while building phase 4 and not changed:
+
+- An administrator removing passkeys, or revoking a person's sessions, does not end their account cookie. The cookie stays valid for up to an hour.
+- `sessionAccount` does not re-check the account status for a cookie session.
 
 ## Phases
 
 1. Accounts without an address, and confirming your own address on the account page.
 2. Invitations: settings, `invitable`, the leader's pages, link and QR code.
 3. Joining: the page, account and passkey in one transaction, approval, existing accounts.
-4. Recovery link, second passkey prompt, reactivation.
+4. Recovery link, second passkey prompt, reactivation (see the phase 4 decisions).
 5. Retention, deleting your own account, privacy notice, security notes.
 
 ## Privacy

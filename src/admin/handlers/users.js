@@ -509,6 +509,9 @@ export const handlers = {
                   -- Enabling a person who waits for approval (docs/invitations-plan.md) also clears the
                   -- wait: the database allows the flag only while the account is disabled.
                   pending_approval = CASE WHEN $4 = 'active' THEN false ELSE pending_approval END,
+                  -- An administrator's status change replaces an inactivity disabling, so a leader
+                  -- can never reactivate an account an administrator has decided on (src/recovery.js).
+                  inactive_disabled_at = CASE WHEN $4 IS NOT NULL THEN NULL ELSE inactive_disabled_at END,
                   admin_locked = CASE
                     WHEN account_type <> 'agent' THEN false
                     WHEN $4 = 'disabled' THEN true

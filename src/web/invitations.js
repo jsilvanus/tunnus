@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { isAccountUsable } from '../accounts.js';
+import { needsSecondPasskey } from '../passkeys.js';
 import { mayAddUserEmail } from '../userEmail.js';
 import { t } from '../i18n.js';
 import { qrDataUrl } from '../qr.js';
@@ -37,6 +38,7 @@ import {
 import { refusedAsCrossSite } from './security.js';
 import { parseCookies, unseal as unsealSecret } from './sealed.js';
 import { clearAccountCookie, COOKIE_INVITE_ACCEPT } from './accountSession.js';
+import { registerPeopleRoutes } from './recoverPeople.js';
 
 /**
  * The leader's invitation pages (docs/invitations-plan.md, phase 2): /account/invitations. Every
@@ -271,6 +273,18 @@ export function registerInvitationRoutes(router, deps) {
     },
   );
 
+  // People who may be recovered or reactivated (docs/invitations-plan.md, phase 4). Registered before
+  // the /:id route, which would otherwise take "people" for an invitation id.
+  registerPeopleRoutes(router, {
+    config,
+    pool,
+    form,
+    ctxOf,
+    leaderOf,
+    leaderPost,
+    hasFreshProof,
+  });
+
   router.get('/account/invitations/:id', async (/** @type {any} */ req, /** @type {any} */ res) => {
     const acct = await leaderOf(req, res);
     if (!acct) return;
@@ -487,6 +501,7 @@ export function registerInvitationRoutes(router, deps) {
         pending: Boolean(acct.user.pending_approval),
         inviter: rows[0]?.display_name ?? null,
         canAddEmail: mayAddUserEmail(acct.user, false),
+        secondPasskey: await needsSecondPasskey(pool, config, acct.user),
       }),
     );
   });

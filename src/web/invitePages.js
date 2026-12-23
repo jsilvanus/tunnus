@@ -1,5 +1,5 @@
 import { t } from '../i18n.js';
-import { esc, layout } from './pages.js';
+import { esc, layout, secondPasskeyBlock } from './pages.js';
 
 /**
  * Pages of the leader's invitations (docs/invitations-plan.md, phase 2). Kept apart from pages.js,
@@ -8,7 +8,7 @@ import { esc, layout } from './pages.js';
 
 /** @typedef {{ config: import('../config.js').Config, locale: import('../i18n.js').Locale }} Ctx */
 
-const STYLE = `<style>
+export const STYLE = `<style>
 .inv-box{border:1px solid #cbd5e1;border-radius:.4rem;padding:.8rem 1rem;margin:1rem 0}
 .inv-box h3{margin:.2rem 0 .6rem}
 .inv-muted{color:#475569;font-size:.9rem}
@@ -25,7 +25,7 @@ const STYLE = `<style>
  * @param {Ctx} ctx
  * @param {unknown} date
  */
-function dateOf(ctx, date) {
+export function dateOf(ctx, date) {
   if (!date) return '—';
   return new Date(/** @type {string} */ (date)).toLocaleDateString(ctx.locale, {
     day: 'numeric',
@@ -156,6 +156,7 @@ ${groupBoxes}
     `${STYLE}
 <h2>${esc(t(locale, 'invitations_title'))}</h2>
 <p><a href="${base}/account">${esc(t(locale, 'invitations_back'))}</a></p>
+<p><a href="${base}/account/invitations/people">${esc(t(locale, 'people_link_from_invitations'))}</a></p>
 ${p.notice ? `<p class="inv-notice">${esc(p.notice)}</p>` : ''}${p.error ? `<p class="inv-error">${esc(p.error)}</p>` : ''}
 <div class="inv-box">
 <h3>${esc(t(locale, 'invitations_new_title'))}</h3>
@@ -206,7 +207,7 @@ ${resultScript(ctx, p.link)}`,
  * @param {Ctx} ctx
  * @param {string} link
  */
-function resultScript(ctx, link) {
+export function resultScript(ctx, link) {
   const { locale } = ctx;
   const texts = JSON.stringify({
     copied: t(locale, 'invitations_result_copied'),
@@ -519,7 +520,7 @@ export function joinDonePage(ctx, p) {
  * The page after a new account is made: ready, or waiting for approval. It is the only page a
  * person waiting for approval may open besides the account page.
  * @param {Ctx} ctx
- * @param {{ basePath: string, pending: boolean, inviter: string | null, canAddEmail: boolean }} p
+ * @param {{ basePath: string, pending: boolean, inviter: string | null, canAddEmail: boolean, secondPasskey?: boolean }} p
  */
 export function welcomePage(ctx, p) {
   const { locale } = ctx;
@@ -542,6 +543,7 @@ export function welcomePage(ctx, p) {
 <h2>${esc(t(locale, 'welcome_title'))}</h2>
 <h3>${esc(t(locale, 'welcome_next_title'))}</h3>
 <p>${esc(t(locale, 'welcome_next_body'))}</p>
+${p.secondPasskey ? secondPasskeyBlock(ctx, p.basePath) : ''}
 ${
   p.canAddEmail
     ? `<h3>${esc(t(locale, 'welcome_add_email'))}</h3>

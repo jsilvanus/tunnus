@@ -478,6 +478,39 @@ const messages = {
     invitations_err_join_forbidden: 'You may not decide this request.',
     invitations_err_join_decided: 'This request was already decided.',
     invitations_verify_approve: 'Confirm that it is you before you approve or reject a person.',
+    people_title: 'Accounts you can recover',
+    people_help:
+      'These people joined by invitation and cannot sign in with a passkey they still have. A new sign-in link gives them a new passkey. Their old passkeys stop working when they use it. Hand the link over in person, or by a number you know. An account that was disabled for inactivity can be made active again.',
+    people_col_state: 'State',
+    people_state_active: 'Active',
+    people_state_inactive: 'Disabled for inactivity',
+    people_recover_button: 'New sign-in link',
+    people_reactivate_button: 'Reactivate account',
+    people_none: 'There is no one you may recover or reactivate.',
+    people_link_from_invitations: 'Recover or reactivate people',
+    people_notice_reactivated: 'The account is active again.',
+    people_err_forbidden: 'You may not do that for this person.',
+    people_verify: "Confirm first that it is you before you change a person's access.",
+    recovery_link_title: 'Sign-in link',
+    recovery_link_for: 'For {name}',
+    recovery_link_warning:
+      'When this person uses the link, their old passkeys stop working. Give the link only to the person it is for: hand it over in person, or send it to a number you know.',
+    recovery_link_expires: 'The link is valid for 24 hours and works once.',
+    recovery_link_replaces:
+      'A new link replaces any earlier link for this person that was not used yet.',
+    recovery_link_back: 'Back to the list of people',
+    recover_title: 'New passkey',
+    recover_for: 'New passkey for {name}',
+    recover_help:
+      'Your old passkeys stop working as soon as you add a new one. Use a device you have with you now.',
+    recover_passkey_title: 'Create a new passkey',
+    recover_passkey_help:
+      'Create the new passkey on the device you use now. Your old passkeys are removed at the same time.',
+    recover_back: 'Back',
+    second_passkey_title: 'Add a second passkey',
+    second_passkey_body:
+      'Add a second passkey on another device, for example a computer or a tablet. If you lose this phone, you can still sign in with the other device. If you lose both, ask the person who invited you for a new sign-in link.',
+    passkeys_err_last: 'The last passkey of this account cannot be removed. Add another one first.',
   },
   fi: {
     agent_signin_button: 'Kirjaudu agenttina',
@@ -957,6 +990,38 @@ const messages = {
     invitations_err_join_decided: 'Tästä pyynnöstä on jo päätetty.',
     invitations_verify_approve:
       'Vahvista ensin, että olet sinä, ennen kuin hyväksyt tai hylkäät henkilön.',
+    people_title: 'Tilit, joihin voit palauttaa pääsyn',
+    people_help:
+      'Nämä henkilöt liittyivät kutsulla, eikä heillä ole avainkoodia, jolla voisivat kirjautua. Uusi kirjautumislinkki antaa heille uuden avainkoodin. Vanhat avainkoodit lakkaavat toimimasta, kun linkki käytetään. Anna linkki käsin tai tunnetulle numerolle. Passiivisuuden vuoksi käytöstä poistettu tili voidaan ottaa taas käyttöön.',
+    people_col_state: 'Tila',
+    people_state_active: 'Aktiivinen',
+    people_state_inactive: 'Pois käytöstä passiivisuuden vuoksi',
+    people_recover_button: 'Uusi kirjautumislinkki',
+    people_reactivate_button: 'Ota tili käyttöön',
+    people_none: 'Ei henkilöitä, joille voit palauttaa pääsyn tai ottaa tilin käyttöön.',
+    people_link_from_invitations: 'Palauta pääsy tai ota tili käyttöön',
+    people_notice_reactivated: 'Tili on taas käytössä.',
+    people_err_forbidden: 'Et voi tehdä tätä tälle henkilölle.',
+    people_verify: 'Vahvista ensin, että olet sinä, ennen kuin muutat henkilön pääsyä.',
+    recovery_link_title: 'Kirjautumislinkki',
+    recovery_link_for: 'Henkilölle {name}',
+    recovery_link_warning:
+      'Kun henkilö käyttää linkin, hänen vanhat avainkoodinsa lakkaavat toimimasta. Anna linkki vain sille henkilölle, jolle se on tehty: anna se käsin tai lähetä tunnetulle numerolle.',
+    recovery_link_expires: 'Linkki on voimassa 24 tuntia ja toimii kerran.',
+    recovery_link_replaces: 'Uusi linkki korvaa tämän henkilön aiemmat käyttämättömät linkit.',
+    recovery_link_back: 'Takaisin henkilöihin',
+    recover_title: 'Uusi avainkoodi',
+    recover_for: 'Uusi avainkoodi: {name}',
+    recover_help:
+      'Vanhat avainkoodisi lakkaavat toimimasta heti, kun lisäät uuden. Käytä laitetta, jonka sinulla on nyt mukana.',
+    recover_passkey_title: 'Luo uusi avainkoodi',
+    recover_passkey_help:
+      'Luo uusi avainkoodi laitteella, jota käytät nyt. Vanhat avainkoodisi poistetaan samalla.',
+    recover_back: 'Takaisin',
+    second_passkey_title: 'Lisää toinen avainkoodi',
+    second_passkey_body:
+      'Lisää toinen avainkoodi toisella laitteella, esimerkiksi tietokoneella tai tabletilla. Jos menetät tämän puhelimen, voit kirjautua toisella laitteella. Jos menetät molemmat, pyydä kutsujaltasi uutta kirjautumislinkkiä.',
+    passkeys_err_last: 'Tämän tilin viimeistä avainkoodia ei voi poistaa. Lisää ensin toinen.',
   },
   sv: {
     agent_signin_button: 'Logga in som agent',
@@ -1441,8 +1506,50 @@ const messages = {
     invitations_err_join_decided: 'Det här beslutet är redan fattat.',
     invitations_verify_approve:
       'Bekräfta först att det är du innan du godkänner eller avslår en person.',
+    people_title: 'Konton du kan återställa',
+    people_help:
+      'Dessa personer anslöt med en inbjudan och kan inte logga in med en passnyckel de har kvar. En ny inloggningslänk ger dem en ny passnyckel. Deras gamla passnycklar slutar fungera när länken används. Lämna länken personligen eller via ett nummer du känner igen. Ett konto som inaktiverats på grund av inaktivitet kan göras aktivt igen.',
+    people_col_state: 'Status',
+    people_state_active: 'Aktiv',
+    people_state_inactive: 'Inaktiverad på grund av inaktivitet',
+    people_recover_button: 'Ny inloggningslänk',
+    people_reactivate_button: 'Aktivera kontot',
+    people_none: 'Det finns ingen du kan återställa eller aktivera.',
+    people_link_from_invitations: 'Återställ eller aktivera personer',
+    people_notice_reactivated: 'Kontot är aktivt igen.',
+    people_err_forbidden: 'Du kan inte göra detta för den här personen.',
+    people_verify: 'Bekräfta först att det är du innan du ändrar en persons åtkomst.',
+    recovery_link_title: 'Inloggningslänk',
+    recovery_link_for: 'För {name}',
+    recovery_link_warning:
+      'När personen använder länken slutar hens gamla passnycklar att fungera. Ge länken bara till personen den är gjord för: lämna den personligen eller skicka den till ett nummer du känner igen.',
+    recovery_link_expires: 'Länken gäller i 24 timmar och fungerar en gång.',
+    recovery_link_replaces: 'En ny länk ersätter personens tidigare länkar som inte använts.',
+    recovery_link_back: 'Tillbaka till listan över personer',
+    recover_title: 'Ny passnyckel',
+    recover_for: 'Ny passnyckel: {name}',
+    recover_help:
+      'Dina gamla passnycklar slutar fungera så snart du lägger till en ny. Använd en enhet som du har med dig nu.',
+    recover_passkey_title: 'Skapa en ny passnyckel',
+    recover_passkey_help:
+      'Skapa den nya passnyckeln på enheten du använder nu. Dina gamla passnycklar tas bort samtidigt.',
+    recover_back: 'Tillbaka',
+    second_passkey_title: 'Lägg till en andra passnyckel',
+    second_passkey_body:
+      'Lägg till en andra passnyckel på en annan enhet, till exempel en dator eller surfplatta. Om du tappar den här telefonen kan du fortfarande logga in med den andra enheten. Om du tappar båda ber du den som bjöd in dig om en ny inloggningslänk.',
+    passkeys_err_last:
+      'Den sista passnyckeln på kontot kan inte tas bort. Lägg till en annan först.',
   },
 };
+
+/**
+ * Every key a locale defines. Tests use it to check that the locales match.
+ * @param {Locale} locale
+ * @returns {string[]}
+ */
+export function messageKeys(locale) {
+  return Object.keys(messages[locale]);
+}
 
 /**
  * Translate a key, replacing `{name}` placeholders.

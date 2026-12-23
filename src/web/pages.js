@@ -1265,6 +1265,7 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  *   } | null,
  *   agents?: { items: Array<{ name: string, state: string, disables_at: string | null }>, mayCreate: boolean } | null,
  *   passkeys?: { count: number },
+ *   secondPasskey?: boolean,
  *   invitations?: { pendingCount: number },
  *   pendingApproval?: boolean,
  *   adminUsers?: {
@@ -1791,6 +1792,7 @@ ${lifecycleRows}
 ${groupsRow}
 <tr><th>${esc(t(locale, 'account_totp_title'))}</th><td>${esc(statusText)}</td></tr>${p.passkeys ? `<tr><th>${esc(t(locale, 'passkeys_title'))}</th><td>${esc(String(p.passkeys.count))} · <a href="${esc(p.basePath)}/account/passkeys">${esc(t(locale, 'passkeys_manage'))}</a></td></tr>` : ''}
 </table>
+${p.secondPasskey ? secondPasskeyBlock(ctx, p.basePath) : ''}
 ${p.isActive !== false && p.agents ? accountAgentsSection(ctx, { basePath: p.basePath, csrf: p.csrf, items: p.agents.items, mayCreate: p.agents.mayCreate }) : ''}
 ${
   p.isActive !== false && p.invitations
@@ -2505,4 +2507,20 @@ ${rows}
 ${actions}${signal}
 <script src="${base}/passkeys.js" defer></script>`,
   );
+}
+
+/**
+ * The prompt for a second passkey, shown to a person without an address who has only one. The
+ * account page and the welcome page both show it. A lost phone is handled by the person who
+ * invited them, who makes a new sign-in link (docs/invitations-plan.md, phase 4).
+ * @param {{ locale: import('../i18n.js').Locale }} ctx
+ * @param {string} basePath
+ */
+export function secondPasskeyBlock(ctx, basePath) {
+  const { locale } = ctx;
+  return `<div class="agent-box">
+<h3>${esc(t(locale, 'second_passkey_title'))}</h3>
+<p class="agent-muted" style="margin-top:0">${esc(t(locale, 'second_passkey_body'))}</p>
+<p><a href="${esc(basePath)}/account/passkeys">${esc(t(locale, 'passkeys_add'))}</a></p>
+</div>`;
 }

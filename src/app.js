@@ -5,6 +5,7 @@ import { PassThrough } from 'node:stream';
 import express from 'express';
 import { createInteractionRouter } from './web/interactions.js';
 import { createInviteRouter } from './web/invite.js';
+import { createRecoverRouter } from './web/recover.js';
 import { createAccountRouter } from './web/account.js';
 import { createProviderHolder } from './oidc/providerHolder.js';
 import { securityHeaders } from './web/security.js';
@@ -140,6 +141,8 @@ export async function createApp({ config, pool, mailer }, options = {}) {
   router.use(createInteractionRouter({ config, pool, getProvider: () => holder.current, mailer }));
   // Invitations (docs/invitations-plan.md): the public pages of a link. 404 while INVITES_ENABLED is off.
   router.use(createInviteRouter({ config, pool }));
+  // Account recovery (docs/invitations-plan.md, phase 4): /recover/:token. 404 while INVITES_ENABLED is off.
+  router.use(createRecoverRouter({ config, pool, getProvider: () => holder.current }));
   router.get('/', (_req, res) => {
     res.redirect(302, `${config.basePath}/account`);
   });

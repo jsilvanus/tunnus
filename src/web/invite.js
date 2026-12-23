@@ -16,6 +16,7 @@ import {
   inviteStartPage,
 } from './invitePages.js';
 import { rateLimit } from './rateLimit.js';
+import { tokenPageGuards } from './tokenPageGuards.js';
 import { passkeyPageCsp, refusedAsCrossSite } from './security.js';
 import { parseCookies, seal, unseal } from './sealed.js';
 import {
@@ -54,10 +55,11 @@ export function inviteCsrf(config, userId) {
 }
 
 /**
+ * Equal tokens, compared in constant time.
  * @param {string} expected
  * @param {unknown} sent
  */
-function sameToken(expected, sent) {
+export function sameToken(expected, sent) {
   if (typeof sent !== 'string' || sent.length !== expected.length) return false;
   return timingSafeEqual(Buffer.from(sent), Buffer.from(expected));
 }
@@ -86,19 +88,12 @@ export function createInviteRouter({ config, pool }) {
   /** @param {any} req */
   const ctxOf = (req) => ({ config, locale: pickLocale(req, config.defaultLocale) });
 
-  router.use('/invite', (_req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    res.set('Referrer-Policy', 'no-referrer');
-    next();
+  tokenPageGuards(router, {
+    prefix: '/invite',
+    limiter,
+    on,
+    notFound: (req) => invitationNotFoundPage(ctxOf(req), base),
   });
-  router.use('/invite', limiter);
-  router.use(
-    '/invite',
-    (/** @type {any} */ req, /** @type {any} */ res, /** @type {any} */ next) => {
-      if (on()) return next();
-      res.status(404).send(invitationNotFoundPage(ctxOf(req), base));
-    },
-  );
 
   /**
    * @param {any} res

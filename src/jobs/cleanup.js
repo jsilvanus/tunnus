@@ -7,6 +7,7 @@ import { deleteExpiredAgentEmailRequests } from '../agentEmail.js';
 import { logger as appLogger } from '../logger.js';
 import { deleteExpiredUserEmailRequests } from '../userEmail.js';
 import { ENDED_KEEP_DAYS } from '../invitations.js';
+import { RECOVERY_KEEP_DAYS } from '../recovery.js';
 import { deleteStalePending } from '../inviteJoin.js';
 
 /**
@@ -147,6 +148,24 @@ export function deleteEndedInvitations(pool, now) {
                            WHERE j.invitation_id = i.id AND j.state = 'pending')
         LIMIT $2)`,
     [daysBefore(now, ENDED_KEEP_DAYS)],
+  );
+}
+
+/**
+ * Delete recovery links that were used, or that expired, more than RECOVERY_KEEP_DAYS ago. The
+ * database clock decides the age, as it decides expiry everywhere else for these links.
+ * @param {import('pg').Pool} pool
+ * @returns {Promise<number>}
+ */
+export function deleteEndedRecoveryLinks(pool) {
+  return inBatches(
+    pool,
+    `DELETE FROM recovery_links WHERE ctid IN (
+       SELECT l.ctid FROM recovery_links l
+        WHERE (l.used_at IS NOT NULL AND l.used_at < now() - make_interval(days => $1))
+           OR l.expires_at < now() - make_interval(days => $1)
+        LIMIT $2)`,
+    [RECOVERY_KEEP_DAYS],
   );
 }
 
@@ -392,7 +411,8 @@ export async function autoActivateScheduledUsers({ pool, logger, now }) {
       const { rowCount } = await client.query(
         `UPDATE users
             SET status = 'active',
-                disabled_at = NULL
+                disabled_at = NULL,
+                inactive_disabled_at = NULL
           WHERE id = $1 AND status = 'disabled' AND NOT admin_locked AND NOT pending_approval`,
         [row.id],
       );
@@ -542,6 +562,9 @@ export async function runCleanup({
       deleteStalePending(pool, now, config),
     );
     const invitations = await task('invitations', 0, () => deleteEndedInvitations(pool, now));
+    // Not part of the result: the CLI prints its keys, and they stay as they are. Logged instead.
+    const recoveryLinks = await task('recovery_links', 0, () => deleteEndedRecoveryLinks(pool));
+    if (recoveryLinks > 0) logger.info({ recoveryLinks }, 'deleted ended recovery links');
     const auditIpsCleared = await task('audit_ips', 0, () =>
       clearAuditIps(pool, now, config.retention.auditIpRetentionDays),
     );

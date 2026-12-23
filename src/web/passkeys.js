@@ -10,7 +10,7 @@ import {
   listPasskeys,
   needsEmailReverify,
   registrationOptions,
-  removePasskey,
+  removePasskeyOutcome,
   renamePasskey,
   signinOptions,
   verifyRegistration,
@@ -37,6 +37,7 @@ const NOTICE_KEYS = new Set([
 ]);
 const ERROR_KEYS = new Set([
   'passkeys_err_add',
+  'passkeys_err_last',
   'passkeys_limit',
   'passkey_exists',
   'passkey_failed',
@@ -379,7 +380,10 @@ export function registerPasskeyRoutes(router, deps) {
     const acct = await guard(req, res, { json: false, fresh: true });
     if (!acct) return;
     const id = String(req.params.id);
-    if (!(await removePasskey(pool, acct.user.id, id))) return void res.redirect(303, page);
+    const outcome = await removePasskeyOutcome(pool, acct.user.id, id);
+    // The last passkey of a person without an address stays, and the page says why.
+    if (outcome === 'last') return void res.redirect(303, `${page}?error=passkeys_err_last`);
+    if (outcome !== 'removed') return void res.redirect(303, page);
     await audit(pool, {
       actorUserId: acct.user.id,
       action: 'account_passkey_removed',

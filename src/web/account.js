@@ -49,7 +49,7 @@ import {
   verifyUserTotp,
 } from '../totp.js';
 import { sendInBackground } from './interactions.js';
-import { listPasskeys } from '../passkeys.js';
+import { listPasskeys, needsSecondPasskey } from '../passkeys.js';
 import { mayInvite } from '../invitations.js';
 import { listPendingJoinsFor } from '../inviteJoin.js';
 import { registerInvitationRoutes } from './invitations.js';
@@ -288,6 +288,17 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
     );
     const meta = rows[0];
     if (!meta) return null;
+    // A session cookie is sealed and lasts an hour, so it cannot be revoked row by row. Recovery
+    // sets sessions_valid_from (src/recovery.js); a cookie issued before it is refused here. Read
+    // on its own query so the meta query above keeps its shape.
+    if (acct) {
+      const { rows: validity } = await pool.query(
+        'SELECT sessions_valid_from FROM users WHERE id = $1',
+        [userId],
+      );
+      const since = validity[0]?.sessions_valid_from;
+      if (since && acct.exp - ACCOUNT_SESSION_MS < new Date(since).getTime()) return null;
+    }
 
     const freshEmail = Boolean(
       meta.last_email_verified_at &&
@@ -634,6 +645,7 @@ export function createAccountRouter({ config, pool, getProvider, mailer, callAdm
       adminUsers,
       agents: agentsEnabled ? await accountAgentsView(acct.user.id) : null,
       passkeys: passkeysOn ? { count: (await listPasskeys(pool, acct.user.id)).length } : undefined,
+      secondPasskey: await needsSecondPasskey(pool, config, acct.user),
       // Shown only to a person who may invite (docs/invitations-plan.md).
       invitations:
         invitesOn && (await mayInvite(pool, acct.user.id, config))

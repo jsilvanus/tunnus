@@ -362,6 +362,34 @@ export async function newAccountRegistrationOptions(pool, config, { binding, han
 }
 
 /**
+ * Options for the new passkey of a recovery (src/recovery.js). The account exists and keeps its
+ * user handle, so the handle comes from the database. The challenge is stored for this browser
+ * with purpose 'recover' and the person's id: checkRegistration accepts it only for that person.
+ * @param {import('pg').Pool} pool
+ * @param {import('./config.js').Config} config
+ * @param {{ binding: string, userId: string, name: string }} input
+ */
+export async function recoveryRegistrationOptions(pool, config, { binding, userId, name }) {
+  const cfg = config.passkeys;
+  if (!cfg.enabled) throw new Error('passkeys are disabled');
+  const handle = await ensureUserHandle(pool, userId);
+  const options = await generateRegistrationOptions({
+    rpName: config.brand.name,
+    rpID: cfg.rpId,
+    userID: new Uint8Array(Buffer.from(handle, 'base64url')),
+    userName: name,
+    userDisplayName: name,
+    attestationType: 'none',
+    excludeCredentials: [],
+    authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+    supportedAlgorithmIDs: SUPPORTED_ALGORITHMS,
+    timeout: CHALLENGE_TTL_MS,
+  });
+  await saveChallenge(pool, { binding, purpose: 'recover', challenge: options.challenge, userId });
+  return options;
+}
+
+/**
  * Check a registration answer against its stored challenge. Never throws for bad input and does
  * not store anything: the caller decides what to do with the checked credential (storePasskey).
  * The challenge is taken here, so each one is tried once.
@@ -369,7 +397,8 @@ export async function newAccountRegistrationOptions(pool, config, { binding, han
  * for a new account's passkey (purpose 'invite').
  * @param {import('pg').Pool} pool
  * @param {import('./config.js').Config} config
- * @param {{ binding: string, purpose?: 'register' | 'invite', expectUser: string | null, response: unknown, name?: unknown }} input
+ * Purpose 'recover' (src/recovery.js) is for the person the link is for: `expectUser` is their id.
+ * @param {{ binding: string, purpose?: 'register' | 'invite' | 'recover', expectUser: string | null, response: unknown, name?: unknown }} input
  * @returns {Promise<{ ok: true, check: PasskeyCheck } | { ok: false, reason: 'disabled' | 'malformed' | 'expired' | 'wrong_user' | 'not_accepted' }>}
  */
 export async function checkRegistration(
@@ -527,14 +556,27 @@ export async function renamePasskey(pool, userId, id, name) {
 }
 
 /**
- * Remove one of the person's passkeys. False when it is not theirs or the id is not a UUID.
+ * Remove one of the person's passkeys. False when it is not theirs or the id is not a UUID, or when
+ * it is the last one of a person without an address (see removePasskeyOutcome).
  * @param {import('pg').Pool} pool
  * @param {string} userId
  * @param {string} id
  * @returns {Promise<boolean>}
  */
 export async function removePasskey(pool, userId, id) {
-  if (!UUID_RE.test(id)) return false;
+  return (await removePasskeyOutcome(pool, userId, id)) === 'removed';
+}
+
+/**
+ * Remove one of the person's passkeys, and say why it did not happen. 'last': the person has no
+ * address and this is their only passkey, so it stays (docs/invitations-plan.md, rule 7).
+ * @param {import('pg').Pool} pool
+ * @param {string} userId
+ * @param {string} id
+ * @returns {Promise<'removed' | 'not_found' | 'last'>}
+ */
+export async function removePasskeyOutcome(pool, userId, id) {
+  if (!UUID_RE.test(id)) return 'not_found';
   return inTransaction(pool, async (client) => {
     // Locking the person's row serialises two removals, so neither can see the other's passkey.
     // A person without an address signs in with a passkey only: their last one stays
@@ -547,13 +589,19 @@ export async function removePasskey(pool, userId, id) {
         'SELECT count(*)::int AS n FROM passkeys WHERE user_id = $1',
         [userId],
       );
-      if (count[0].n <= 1) return false;
+      if (count[0].n <= 1) {
+        const { rows: own } = await client.query(
+          'SELECT 1 FROM passkeys WHERE id = $1 AND user_id = $2',
+          [id, userId],
+        );
+        return own[0] ? 'last' : 'not_found';
+      }
     }
     const { rowCount } = await client.query('DELETE FROM passkeys WHERE id = $1 AND user_id = $2', [
       id,
       userId,
     ]);
-    return (rowCount ?? 0) > 0;
+    return (rowCount ?? 0) > 0 ? 'removed' : 'not_found';
   });
 }
 
@@ -570,6 +618,24 @@ export async function removeAllPasskeys(pool, userId) {
     const { rowCount } = await client.query('DELETE FROM passkeys WHERE user_id = $1', [userId]);
     return rowCount ?? 0;
   });
+}
+
+/**
+ * True when a person without an address has exactly one passkey, so the account and welcome pages
+ * ask for a second one on another device (docs/invitations-plan.md, phase 4). Off when passkeys are off.
+ * @param {import('pg').Pool} pool
+ * @param {{ passkeys?: { enabled?: boolean } }} config
+ * @param {{ id: string, email: string | null, account_type?: string }} user
+ * @returns {Promise<boolean>}
+ */
+export async function needsSecondPasskey(pool, config, user) {
+  if (config.passkeys?.enabled !== true) return false;
+  if (user.account_type !== undefined && user.account_type !== 'person') return false;
+  if (user.email !== null) return false;
+  const { rows } = await pool.query('SELECT count(*)::int AS n FROM passkeys WHERE user_id = $1', [
+    user.id,
+  ]);
+  return rows[0].n === 1;
 }
 
 /**
