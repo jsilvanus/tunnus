@@ -1340,6 +1340,10 @@ components:
         name: { $ref: '#/components/schemas/GroupName' }
         description: { type: string, maxLength: 500, default: '' }
         invitable: { type: boolean, default: false }
+        agents_allowed:
+          type: [boolean, 'null']
+          default: null
+          description: Whether agent accounts may hold the group. `null` (the default) leaves it to the name rule. The group `admin` never accepts agents (`400`).
         members:
           type: array
           description: Initial members (user UUIDs or email addresses) to add to the group. An agent is refused with `409 agent_account`.
