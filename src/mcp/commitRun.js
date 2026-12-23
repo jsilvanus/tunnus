@@ -1,5 +1,6 @@
 import { audit } from '../audit.js';
 import { checkEntries } from './checks.js';
+import { reason } from './reasons.js';
 import { entryHash } from './entries.js';
 import { BUSY, runCapFor, tryStartRun, withStateRow } from './stateRow.js';
 
@@ -26,7 +27,7 @@ import { BUSY, runCapFor, tryStartRun, withStateRow } from './stateRow.js';
  *   executed: Array<{ id: string, operationId: string, prepared: any }>,
  *   failed: { id: string, prepared: any, error: string } | null,
  *   changed: string[],
- *   checks: Array<{ id: string, number: number, prepared: any, reasons: string[] }>,
+ *   checks: Array<{ id: string, number: number, prepared: any, reasons: import('./reasons.js').Reason[] }>,
  *   notRun: number,
  * }} RunResult
  */
@@ -167,9 +168,7 @@ async function runSelection(
           item,
           reasons: [
             ...checks[i].reasons,
-            ...(selfDeletes.has(item.id)
-              ? ['The account you are signed in with cannot be deleted by a run']
-              : []),
+            ...(selfDeletes.has(item.id) ? [reason('check_self_delete')] : []),
           ],
         }))
         .filter((f) => f.reasons.length > 0);
@@ -184,7 +183,7 @@ async function runSelection(
               for (const dep of full[at].dependsOn) {
                 const depItem = list[dep];
                 if (depItem && !selectedIds.has(depItem.id)) {
-                  reasons.push(`needs entry #${dep + 1}, which is not selected`);
+                  reasons.push(reason('check_needs_unselected', { entry: dep + 1 }));
                 }
               }
             }

@@ -18,6 +18,7 @@ import {
 } from '../client/mcpState.js';
 import { clientOperations } from '../client/operations.js';
 import { checkEntries } from './checks.js';
+import { reasonText } from './reasons.js';
 import { MAX_STAGED } from './entries.js';
 import { sentencesFor } from './describe.js';
 import {
@@ -664,7 +665,7 @@ export function createMcpServer({
       ).at(-1);
       if (!verdict?.ok) {
         return errorResult(
-          `The change was not staged: ${(verdict?.reasons ?? []).join('; ')}. ` +
+          `The change was not staged: ${(verdict?.reasons ?? []).map((r) => reasonText(r)).join('; ')}. ` +
             `Review the commit list at ${resolvedAccountUrl}.`,
         );
       }

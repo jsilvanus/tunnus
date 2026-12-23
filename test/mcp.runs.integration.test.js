@@ -15,6 +15,7 @@ import { removeDbMcpEntry, runDbMcpSelection } from '../src/mcp/commitRun.js';
 import { createLocalAdminFetch } from '../src/app.js';
 import { createAdminRouter } from '../src/admin/router.js';
 import { ADMIN_EMAIL, startAdmin } from './helpers/admin.js';
+import { reasonText } from '../src/mcp/reasons.js';
 
 const spec = loadSpec();
 const opsById = new Map(clientOperations(spec).map((o) => [o.operationId, o]));
@@ -162,7 +163,7 @@ describe('selected runs from the web', () => {
     const result = await run({ selections: selectionsFor([grant]) });
     expect(result.status).toBe('checks');
     expect(result.checks).toHaveLength(1);
-    expect(result.checks[0].reasons).toEqual([
+    expect(result.checks[0].reasons.map((/** @type {any} */ r) => reasonText(r))).toEqual([
       'Group needs-group does not exist',
       'needs entry #1, which is not selected',
     ]);
@@ -232,7 +233,7 @@ describe('selected runs from the web', () => {
     const self = await stage(action('deleteUser', { params: { userId: t.adminId } }));
     const result = await run({ selections: selectionsFor([self]) });
     expect(result.status).toBe('checks');
-    expect(result.checks[0].reasons).toEqual([
+    expect(result.checks[0].reasons.map((/** @type {any} */ r) => reasonText(r))).toEqual([
       'The account you are signed in with cannot be deleted by a run',
     ]);
     const { rowCount } = await t.pool.query('SELECT 1 FROM users WHERE id = $1', [t.adminId]);
@@ -358,9 +359,10 @@ describe('locks, limits and the pool', () => {
       const self = await stage(action('deleteUser', { params: { userId: ref } }));
       const result = await run({ selections: selectionsFor([self]) });
       expect(result.status, ref).toBe('checks');
-      expect(result.checks[0].reasons, ref).toEqual([
-        'The account you are signed in with cannot be deleted by a run',
-      ]);
+      expect(
+        result.checks[0].reasons.map((/** @type {any} */ r) => reasonText(r)),
+        ref,
+      ).toEqual(['The account you are signed in with cannot be deleted by a run']);
     }
     const { rowCount } = await t.pool.query('SELECT 1 FROM users WHERE id = $1', [t.adminId]);
     expect(rowCount).toBe(1);

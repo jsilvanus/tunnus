@@ -2,6 +2,7 @@ import { createSpecValidators } from '../admin/validate.js';
 import { listOperations } from '../admin/spec.js';
 import { hasPrivilegedPart } from '../agentRules.js';
 import { clientOperations } from '../client/operations.js';
+import { reason } from './reasons.js';
 
 /**
  * Checks run before an entry is staged, and again before a web run (docs/cli-mcp.md, "Checks").
@@ -15,7 +16,8 @@ import { clientOperations } from '../client/operations.js';
  * entry: the API has the last word when the run happens.
  *
  * Reasons never contain a user id, an address or a name of a person. Group names, client and service
- * ids, key ids and entry numbers may appear ("is deleted by #5").
+ * ids, key ids and entry numbers may appear ("is deleted by #5"). A reason is a message key with its
+ * parameters (src/mcp/reasons.js), translated where it is shown.
  *
  * With `neutral` (the restricted identity modes), a duplicate address is not refused: whether an
  * address already has an account is not said, so a create or an address change with a taken address
@@ -33,7 +35,7 @@ const MAX_PAGES = 20;
  * @typedef {{ operationId: string, command?: string, params?: any, body?: any, id: string }} Entry
  * @typedef {{
  *   ok: boolean,
- *   reasons: string[],
+ *   reasons: import('./reasons.js').Reason[],
  *   dependsOn: number[],
  * }} EntryCheck
  * @typedef {(op: any, args: { params: Record<string, unknown>, internal?: boolean }) => Promise<{ status: number, body: any }>} CallApi
@@ -360,7 +362,7 @@ export async function checkEntries(
    * @returns {Promise<EntryCheck>}
    */
   async function checkOne(item, index) {
-    /** @type {string[]} */
+    /** @type {import('./reasons.js').Reason[]} */
     const reasons = [];
     /** @type {Set<number>} */
     const deps = new Set();
@@ -372,21 +374,20 @@ export async function checkEntries(
     const dependOn = (/** @type {number | null | undefined} */ by) => {
       if (by !== null && by !== undefined) deps.add(by);
     };
-    const absentUser = 'A user with this address already exists';
     /** @param {any} user a lookup result: { rec, by, exists } */
     const userGone = (user) =>
       user.rec && user.rec.exists === false && user.by !== null
-        ? `The user is deleted by #${numberOf(user.by)}`
-        : 'The user does not exist';
+        ? reason('check_user_deleted_by', { entry: numberOf(user.by) })
+        : reason('check_user_missing');
     /** @param {any} group a lookup result: { rec, name, by, exists } */
     const groupGone = (group) =>
       group.rec && group.rec.exists === false && group.by !== null
-        ? `Group ${group.name} is deleted by #${numberOf(group.by)}`
-        : `Group ${group.name} does not exist`;
+        ? reason('check_group_deleted_by', { group: group.name, entry: numberOf(group.by) })
+        : reason('check_group_missing', { group: group.name });
 
     try {
       if (!op) {
-        reasons.push('Unknown operation');
+        reasons.push(reason('check_unknown_operation'));
         return { ok: false, reasons, dependsOn: [] };
       }
       // The entry's own shape: path parameters and body against the API schema.
@@ -394,15 +395,16 @@ export async function checkEntries(
         op.pathParams.map((/** @type {any} */ p) => [p.name, params[p.name]]),
       );
       for (const p of op.pathParams) {
-        if (params[p.name] === undefined) reasons.push(`Missing ${p.name}`);
+        if (params[p.name] === undefined)
+          reasons.push(reason('check_missing_param', { name: p.name }));
       }
       if (reasons.length === 0) {
         const checked = validators.get(item.operationId).params({ ...pathParams });
-        if (!checked.ok) reasons.push(`Path does not match the API schema`);
+        if (!checked.ok) reasons.push(reason('check_path_schema'));
       }
       if (op.bodySchema) {
         if (body === undefined || body === null) {
-          if (op.bodyRequired) reasons.push('The body is missing');
+          if (op.bodyRequired) reasons.push(reason('check_body_missing'));
         } else {
           // A copy: the validator fills in defaults, and the staged entry must not change.
           const checked = validators.get(item.operationId).body(structuredClone(body));
@@ -410,7 +412,7 @@ export async function checkEntries(
             const paths = checked.details
               .map((/** @type {{ path: string }} */ d) => d.path || '/')
               .join(', ');
-            reasons.push(`The body does not match the API schema (${paths})`);
+            reasons.push(reason('check_body_schema', { paths }));
           }
         }
       }
@@ -426,7 +428,7 @@ export async function checkEntries(
           let newRec = null;
           if (email && !REFERENCE.test(email)) {
             const user = await userFor(email);
-            if (user.exists === true && !neutral) reasons.push(absentUser);
+            if (user.exists === true && !neutral) reasons.push(reason('check_address_taken'));
             dependOn(user.by);
             fresh = {
               id: null,
@@ -464,7 +466,7 @@ export async function checkEntries(
             const mail = body.email.toLowerCase();
             const other = await userFor(mail);
             if (!neutral && other.exists === true && other.rec && other.rec.uid !== user.rec.uid) {
-              reasons.push(absentUser);
+              reasons.push(reason('check_address_taken'));
             }
             const rec = user.rec;
             apply.push(() => {
@@ -497,7 +499,7 @@ export async function checkEntries(
           dependOn(group.by);
           if (reasons.length > 0 || !user.rec || !group.rec) break;
           if (item.operationId === 'grantMembership' && user.rec.agent) {
-            reasons.push('An agent account cannot be given a group membership');
+            reasons.push(reason('check_agent_no_membership'));
             break;
           }
           const key = `${user.rec.uid}|${group.rec.uid}`;
@@ -505,10 +507,10 @@ export async function checkEntries(
           if (overlay) dependOn(overlay.by);
           const present = overlay ? overlay.present : await presentLive(user.rec, group.rec);
           if (item.operationId === 'grantMembership') {
-            if (present === true) reasons.push('The user is already a member of this group');
+            if (present === true) reasons.push(reason('check_already_member'));
             apply.push(() => memberships.set(key, { present: true, by: index }));
           } else {
-            if (present === false) reasons.push('The user is not a member of this group');
+            if (present === false) reasons.push(reason('check_not_member'));
             apply.push(() => memberships.set(key, { present: false, by: index }));
           }
           break;
@@ -516,13 +518,13 @@ export async function checkEntries(
         case 'createGroup': {
           const name = String(body?.name ?? '');
           if (body?.name === 'admin' && body?.agents_allowed === true) {
-            reasons.push('The admin group never accepts agents');
+            reasons.push(reason('check_admin_no_agents'));
           }
           if (body?.invitable === true && hasPrivilegedPart(name)) {
-            reasons.push('A group with a privileged name cannot be invitable');
+            reasons.push(reason('check_invitable_privileged'));
           }
           const existing = await groupByName(name);
-          if (existing.exists) reasons.push(`Group ${name} already exists`);
+          if (existing.exists) reasons.push(reason('check_group_exists', { group: name }));
           dependOn(existing.by);
           /** @type {GroupRec} */
           const fresh = { uid: 0, id: null, name, liveName: null, exists: true, by: index };
@@ -530,7 +532,7 @@ export async function checkEntries(
           const memberRecs = [];
           for (const member of body?.members ?? []) {
             const user = await userFor(member);
-            if (user.exists === false) reasons.push('A member does not exist');
+            if (user.exists === false) reasons.push(reason('check_member_missing'));
             dependOn(user.by);
             if (user.rec) memberRecs.push(user.rec);
           }
@@ -549,15 +551,15 @@ export async function checkEntries(
           const newName = body?.name;
           if (newName !== undefined && newName !== group.name) {
             const target = await groupByName(newName);
-            if (target.exists) reasons.push(`Group ${newName} already exists`);
+            if (target.exists) reasons.push(reason('check_group_exists', { group: newName }));
             dependOn(target.by);
           }
           const finalName = newName ?? group.name;
           if (finalName === 'admin' && body?.agents_allowed === true) {
-            reasons.push('The admin group never accepts agents');
+            reasons.push(reason('check_admin_no_agents'));
           }
           if (body?.invitable === true && hasPrivilegedPart(finalName)) {
-            reasons.push('A group with a privileged name cannot be invitable');
+            reasons.push(reason('check_invitable_privileged'));
           }
           if (group.rec && newName !== undefined && newName !== group.name) {
             const rec = group.rec;
@@ -590,8 +592,8 @@ export async function checkEntries(
           const implied = useList(body?.implied_groups)
             ? body.implied_groups
             : [body?.implied_group].filter((v) => v !== undefined && v !== null);
-          if (sources.length === 0) reasons.push('The rule needs a source group');
-          if (implied.length === 0) reasons.push('The rule needs an implied group');
+          if (sources.length === 0) reasons.push(reason('check_rule_needs_source'));
+          if (implied.length === 0) reasons.push(reason('check_rule_needs_implied'));
           for (const ref of [...sources, ...implied]) {
             const group = await groupFor(ref);
             if (!group.exists) reasons.push(groupGone(group));
@@ -600,7 +602,7 @@ export async function checkEntries(
           for (const src of sources) {
             for (const imp of implied) {
               if (String(src) === String(imp)) {
-                reasons.push('The source and implied groups cannot be the same');
+                reasons.push(reason('check_rule_same_groups'));
               }
             }
           }
@@ -612,12 +614,12 @@ export async function checkEntries(
         case 'deleteGroupRule': {
           const ruleId = Number(params.ruleId);
           if (effects.deletedRules.has(ruleId)) {
-            reasons.push('This group rule was already deleted by an earlier entry');
+            reasons.push(reason('check_rule_deleted_earlier'));
           } else {
             const { items: rules, complete } = await listAll('listGroupRules');
             const live = rules.some((/** @type {any} */ r) => r.id === ruleId);
             if (!live && effects.ruleCreatedBy === null && complete) {
-              reasons.push('Group rule not found');
+              reasons.push(reason('check_rule_not_found'));
             }
             if (!live && effects.ruleCreatedBy !== null) dependOn(effects.ruleCreatedBy);
           }
@@ -631,7 +633,7 @@ export async function checkEntries(
           const live = invitations.some(
             (/** @type {any} */ i) => String(i.id ?? '').toLowerCase() === wanted,
           );
-          if (!live && complete) reasons.push('Invitation not found');
+          if (!live && complete) reasons.push(reason('check_invitation_not_found'));
           break;
         }
         case 'rotateKeys': {
@@ -647,7 +649,7 @@ export async function checkEntries(
           const live = keys.some((/** @type {any} */ k) => k.kid === params.kid);
           if (!live) {
             if (effects.rotatedBy === null) {
-              if (complete) reasons.push('Signing key not found');
+              if (complete) reasons.push(reason('check_key_not_found'));
             } else {
               dependOn(effects.rotatedBy);
             }
@@ -667,7 +669,7 @@ export async function checkEntries(
           const exists = overlay
             ? overlay.exists
             : Boolean(await read('getClient', { clientId: id }));
-          if (!exists) reasons.push('The OIDC client does not exist');
+          if (!exists) reasons.push(reason('check_client_missing'));
           if (overlay) dependOn(overlay.by);
           if (item.operationId === 'deleteClient') {
             apply.push(() => clients.set(id, { exists: false, by: index }));
@@ -681,7 +683,7 @@ export async function checkEntries(
           const exists = overlay
             ? overlay.exists
             : Boolean(await read('getService', { serviceId: id }));
-          if (exists) reasons.push('The discovery service already exists');
+          if (exists) reasons.push(reason('check_service_exists'));
           if (overlay) dependOn(overlay.by);
           apply.push(() => services.set(id, { exists: true, by: index }));
           break;
@@ -697,7 +699,7 @@ export async function checkEntries(
           const exists = overlay
             ? overlay.exists
             : Boolean(await read('getService', { serviceId: id }));
-          if (!exists) reasons.push('The discovery service does not exist');
+          if (!exists) reasons.push(reason('check_service_missing'));
           if (overlay) dependOn(overlay.by);
           if (item.operationId === 'deleteService') {
             apply.push(() => services.set(id, { exists: false, by: index }));
@@ -710,7 +712,7 @@ export async function checkEntries(
       }
     } catch (err) {
       if (err instanceof CheckUnavailable) {
-        return { ok: false, reasons: [err.message], dependsOn: [] };
+        return { ok: false, reasons: [reason('check_unavailable')], dependsOn: [] };
       }
       throw err;
     }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { changesPage } from '../src/web/changes.js';
+import { reason } from '../src/mcp/reasons.js';
 
 /**
  * A Changes page with the given entries. Each entry is shown as the page builds it.
@@ -78,7 +79,7 @@ describe('the Changes page', () => {
           id: 'c-2',
           number: 2,
           ok: false,
-          reasons: ['The user is deleted by #5'],
+          reasons: [reason('check_user_deleted_by', { entry: 5 })],
           needs: [5],
           tick: false,
         }),
@@ -86,6 +87,22 @@ describe('the Changes page', () => {
     });
     expect(html).not.toContain('Needs #5');
     expect(html).toContain('The user is deleted by #5');
+  });
+
+  it('shows a reason in the page language, from its key and parameters', () => {
+    const entries = [
+      entry({
+        id: 'c-3',
+        number: 3,
+        ok: false,
+        reasons: [reason('check_group_exists', { group: 'kuoro' })],
+        needs: [],
+        tick: false,
+      }),
+    ];
+    expect(page({ entries }, 'fi')).toContain('Ryhmä kuoro on jo olemassa');
+    expect(page({ entries }, 'sv')).toContain('Gruppen kuoro finns redan');
+    expect(page({ entries })).toContain('Group kuoro already exists');
   });
 
   it('still says "Needs #N" for a runnable entry that waits for an earlier one', () => {

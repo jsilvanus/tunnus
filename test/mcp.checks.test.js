@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { loadSpec } from '../src/admin/spec.js';
 import { ApiError } from '../src/client/http.js';
 import { checkEntries } from '../src/mcp/checks.js';
+import { reasonText } from '../src/mcp/reasons.js';
 
 const spec = loadSpec();
+
+/** The English text of each reason (the MCP and CLI wording). @param {any[]} list */
+const en = (list) => list.map((r) => reasonText(r));
 
 const ALICE = '00000000-0000-4000-8000-00000000000a';
 const BOB = '00000000-0000-4000-8000-00000000000b';
@@ -119,7 +123,7 @@ describe('checks over the live API and the entries before', () => {
     );
     expect(checks[0].ok).toBe(true);
     expect(checks[1].ok).toBe(false);
-    expect(checks[1].reasons).toEqual(['Group choir is deleted by #1']);
+    expect(en(checks[1].reasons)).toEqual(['Group choir is deleted by #1']);
   });
 
   it('rejects creating a group that exists, and a second create of one a list just made', async () => {
@@ -128,7 +132,7 @@ describe('checks over the live API and the entries before', () => {
       spec,
       callApi,
     });
-    expect(exists[0].reasons).toEqual(['Group choir already exists']);
+    expect(en(exists[0].reasons)).toEqual(['Group choir already exists']);
     const twice = await checkEntries(
       [
         entry('createGroup', { body: { name: 'fresh' } }),
@@ -148,8 +152,8 @@ describe('checks over the live API and the entries before', () => {
       ],
       { spec, callApi },
     );
-    expect(add.reasons).toEqual(['The user is already a member of this group']);
-    expect(remove.reasons).toEqual(['The user is not a member of this group']);
+    expect(en(add.reasons)).toEqual(['The user is already a member of this group']);
+    expect(en(remove.reasons)).toEqual(['The user is not a member of this group']);
   });
 
   it('rejects a body the schema refuses (a group name with a space)', async () => {
@@ -159,7 +163,7 @@ describe('checks over the live API and the entries before', () => {
       callApi,
     });
     expect(check.ok).toBe(false);
-    expect(check.reasons[0]).toMatch(/^The body does not match the API schema/);
+    expect(en(check.reasons)[0]).toMatch(/^The body does not match the API schema/);
   });
 
   it('rejects an unknown user without naming the reference', async () => {
@@ -170,7 +174,7 @@ describe('checks over the live API and the entries before', () => {
       { spec, callApi },
     );
     expect(check.ok).toBe(false);
-    expect(check.reasons).toEqual(['The user does not exist']);
+    expect(en(check.reasons)).toEqual(['The user does not exist']);
     expect(JSON.stringify(check)).not.toContain(missing);
   });
 
@@ -180,7 +184,7 @@ describe('checks over the live API and the entries before', () => {
       [entry('grantMembership', { params: { userId: BOT, groupId: 'choir' } })],
       { spec, callApi },
     );
-    expect(check.reasons).toEqual(['An agent account cannot be given a group membership']);
+    expect(en(check.reasons)).toEqual(['An agent account cannot be given a group membership']);
   });
 
   it('lets a grant follow a user the entry before creates, by address', async () => {
@@ -205,7 +209,7 @@ describe('checks over the live API and the entries before', () => {
       [entry('createUser', { body: { email: 'alice@example.org' } })],
       { spec, callApi },
     );
-    expect(check.reasons).toEqual(['A user with this address already exists']);
+    expect(en(check.reasons)).toEqual(['A user with this address already exists']);
   });
 
   it('checks key retirement and group rules against the live lists and earlier entries', async () => {
@@ -220,11 +224,13 @@ describe('checks over the live API and the entries before', () => {
       ],
       { spec, callApi },
     );
-    expect(checks[0].reasons).toEqual(['Signing key not found']);
+    expect(en(checks[0].reasons)).toEqual(['Signing key not found']);
     expect(checks[1].ok).toBe(true);
     expect(checks[2].ok).toBe(true);
-    expect(checks[3].reasons).toEqual(['This group rule was already deleted by an earlier entry']);
-    expect(checks[4].reasons).toEqual(['Group rule not found']);
+    expect(en(checks[3].reasons)).toEqual([
+      'This group rule was already deleted by an earlier entry',
+    ]);
+    expect(en(checks[4].reasons)).toEqual(['Group rule not found']);
   });
 
   it('checks clients and services for existence', async () => {
@@ -249,7 +255,7 @@ describe('checks over the live API and the entries before', () => {
       { spec, callApi },
     );
     expect(checks[0].ok).toBe(true);
-    expect(checks[1].reasons).toEqual(['The OIDC client does not exist']);
+    expect(en(checks[1].reasons)).toEqual(['The OIDC client does not exist']);
     expect(checks[2].ok).toBe(false);
     expect(checks[4].ok).toBe(true);
     expect(checks[4].dependsOn).toEqual([3]);
@@ -285,7 +291,7 @@ describe('checks follow what the list does, not names', () => {
     expect(checks[2].ok).toBe(true);
     expect(checks[2].dependsOn).toEqual([0]);
     expect(checks[3].ok).toBe(false);
-    expect(checks[3].reasons).toEqual(['The discovery service already exists']);
+    expect(en(checks[3].reasons)).toEqual(['The discovery service already exists']);
   });
 
   it('follows a group renamed by an earlier entry, by its new name and by its id', async () => {
@@ -314,7 +320,7 @@ describe('checks follow what the list does, not names', () => {
     );
     expect(checks[1].ok).toBe(true);
     expect(checks[2].ok).toBe(false);
-    expect(checks[2].reasons).toEqual(['The user is not a member of this group']);
+    expect(en(checks[2].reasons)).toEqual(['The user is not a member of this group']);
   });
 
   it('reflects an address changed by an earlier updateUser, and no longer accepts the old one', async () => {
@@ -330,7 +336,7 @@ describe('checks follow what the list does, not names', () => {
     expect(checks[1].ok).toBe(true);
     expect(checks[1].dependsOn).toEqual([0]);
     expect(checks[2].ok).toBe(false);
-    expect(checks[2].reasons).toEqual(['The user does not exist']);
+    expect(en(checks[2].reasons)).toEqual(['The user does not exist']);
   });
 
   it('allows a revoke for a user the list created: its default groups are not exposed', async () => {
@@ -387,7 +393,7 @@ describe('checks follow what the list does, not names', () => {
       [entry('createUser', { body: { email: 'alice@example.org', account_type: 'person' } })],
       { spec, callApi },
     );
-    expect(open.reasons).toEqual(['A user with this address already exists']);
+    expect(en(open.reasons)).toEqual(['A user with this address already exists']);
     // Restricted modes do not refuse a taken address: whether it has an account is not said. The
     // entry stages; the Changes page (not neutral) shows the conflict.
     const [neutral] = await checkEntries(
@@ -395,7 +401,7 @@ describe('checks follow what the list does, not names', () => {
       { spec, callApi, neutral: true },
     );
     expect(neutral.ok).toBe(true);
-    expect(neutral.reasons).toEqual([]);
+    expect(en(neutral.reasons)).toEqual([]);
   });
 
   it('does not refuse an address change onto a taken address in neutral mode', async () => {
@@ -405,7 +411,7 @@ describe('checks follow what the list does, not names', () => {
       spec,
       callApi,
     });
-    expect(open.reasons).toEqual(['A user with this address already exists']);
+    expect(en(open.reasons)).toEqual(['A user with this address already exists']);
     const [neutral] = await checkEntries([entry('updateUser', { params: { userId: BOB }, body })], {
       spec,
       callApi,
@@ -424,9 +430,9 @@ describe('checks follow what the list does, not names', () => {
       ],
       { spec, callApi },
     );
-    expect(checks[0].reasons).toContain('The rule needs a source group');
-    expect(checks[1].reasons).toContain('The rule needs an implied group');
-    expect(checks[2].reasons).toContain('The source and implied groups cannot be the same');
+    expect(en(checks[0].reasons)).toContain('The rule needs a source group');
+    expect(en(checks[1].reasons)).toContain('The rule needs an implied group');
+    expect(en(checks[2].reasons)).toContain('The source and implied groups cannot be the same');
   });
 });
 
@@ -443,7 +449,7 @@ describe('checks: a live record wins over a deleted one, and reasons name the en
       ],
       { spec, callApi },
     );
-    expect(checks.map((c) => c.reasons)).toEqual([[], [], [], []]);
+    expect(checks.map((c) => en(c.reasons))).toEqual([[], [], [], []]);
   });
 
   it("a group renamed onto a deleted group's name can be granted to", async () => {
@@ -457,7 +463,7 @@ describe('checks: a live record wins over a deleted one, and reasons name the en
       ],
       { spec, callApi },
     );
-    expect(checks.map((c) => c.reasons)).toEqual([[], [], [], []]);
+    expect(checks.map((c) => en(c.reasons))).toEqual([[], [], [], []]);
   });
 
   it('says which entry deleted the user or group, by its number', async () => {
@@ -469,7 +475,7 @@ describe('checks: a live record wins over a deleted one, and reasons name the en
       ],
       { spec, callApi },
     );
-    expect(user.reasons).toEqual([]);
+    expect(en(user.reasons)).toEqual([]);
     const [, granted] = await checkEntries(
       [
         entry('deleteUser', { params: { userId: BOB } }),
@@ -477,7 +483,7 @@ describe('checks: a live record wins over a deleted one, and reasons name the en
       ],
       { spec, callApi },
     );
-    expect(granted.reasons).toEqual(['The user is deleted by #1']);
+    expect(en(granted.reasons)).toEqual(['The user is deleted by #1']);
     expect(granted.dependsOn).toEqual([0]);
     const [, groupGone] = await checkEntries(
       [
@@ -486,7 +492,7 @@ describe('checks: a live record wins over a deleted one, and reasons name the en
       ],
       { spec, callApi },
     );
-    expect(groupGone.reasons).toEqual(['Group choir is deleted by #1']);
+    expect(en(groupGone.reasons)).toEqual(['Group choir is deleted by #1']);
   });
 
   it('numbers the entries as the caller gives them (numberOf)', async () => {
@@ -498,7 +504,7 @@ describe('checks: a live record wins over a deleted one, and reasons name the en
       ],
       { spec, callApi, numberOf: (index) => index + 10 },
     );
-    expect(granted.reasons).toEqual(['The user is deleted by #10']);
+    expect(en(granted.reasons)).toEqual(['The user is deleted by #10']);
   });
 
   it('matches an invitation id in any letter case', async () => {
@@ -508,7 +514,7 @@ describe('checks: a live record wins over a deleted one, and reasons name the en
       [entry('revokeInvitation', { params: { invitationId: id.toUpperCase() } })],
       { spec, callApi },
     );
-    expect(same.reasons).toEqual([]);
+    expect(en(same.reasons)).toEqual([]);
     const [missing] = await checkEntries(
       [
         entry('revokeInvitation', {
@@ -517,7 +523,7 @@ describe('checks: a live record wins over a deleted one, and reasons name the en
       ],
       { spec, callApi },
     );
-    expect(missing.reasons).toEqual(['Invitation not found']);
+    expect(en(missing.reasons)).toEqual(['Invitation not found']);
   });
 
   it('marks every read it makes as internal, so the API does not audit it', async () => {

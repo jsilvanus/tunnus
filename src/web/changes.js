@@ -2,6 +2,7 @@ import { activeAdminById } from '../admin/auth.js';
 import { audit } from '../audit.js';
 import { isStaffUser } from './staff.js';
 import { checkEntries } from '../mcp/checks.js';
+import { reasonText } from '../mcp/reasons.js';
 import { removeDbMcpEntry, runDbMcpSelection } from '../mcp/commitRun.js';
 import { userRefsOf, sentencesFor } from '../mcp/describe.js';
 import { parseSelection, selectionValue } from '../mcp/entries.js';
@@ -409,7 +410,7 @@ export function changesPage(ctx, p) {
       const why =
         e.ok || !p.canRun
           ? ''
-          : `<p class="why"><strong>${esc(tr('changes_cannot_run'))}</strong> ${esc(e.reasons.join('; '))}</p>`;
+          : `<p class="why"><strong>${esc(tr('changes_cannot_run'))}</strong> ${esc(e.reasons.map((/** @type {any} */ r) => reasonText(r, tr)).join('; '))}</p>`;
       const aliases = e.aliases.length
         ? `<p class="aliases">${e.aliases.map((/** @type {string} */ a) => `<span class="alias">${esc(tr('changes_alias', { alias: a }))}</span>`).join(' ')}</p>`
         : '';
@@ -601,7 +602,7 @@ function renderRunResult(tr, run) {
     ? `<ul>${run.checks
         .map(
           (/** @type {any} */ c) =>
-            `<li>#${c.number} ${esc(c.prepared ?? '')}: ${esc(c.reasons.join('; '))}</li>`,
+            `<li>#${c.number} ${esc(c.prepared ?? '')}: ${esc(c.reasons.map((/** @type {any} */ r) => reasonText(r, tr)).join('; '))}</li>`,
         )
         .join('')}</ul>`
     : '';
