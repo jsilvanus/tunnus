@@ -17,6 +17,10 @@ import {
   stageAction,
 } from '../client/mcpState.js';
 import { clientOperations } from '../client/operations.js';
+import { checkEntries } from './checks.js';
+import { reasonText } from './reasons.js';
+import { MAX_STAGED } from './entries.js';
+import { sentencesFor } from './describe.js';
 import {
   mapIdentitySchema,
   mapOperationInput,
@@ -59,7 +63,7 @@ export function redactStagedIdentity(value) {
  * @param {{ cli?: boolean }} [options] `cli: false` leaves out the CLI (the hosted server's list is not
  *   the CLI's local state file).
  */
-export function serverInstructions(accountUrl = '/account', { cli = true } = {}) {
+export function serverInstructions(accountUrl = '/account/changes', { cli = true } = {}) {
   return (
     'Tunnus admin API. Each tool is one operation of the admin API. Mutative actions are staged ' +
     'into a commit list unless a 15-minute fixed-time window is active. ' +
@@ -332,7 +336,8 @@ export function createMcpServer({
   const operations = clientOperations(spec);
   const opsById = new Map(operations.map((o) => [o.operationId, o]));
 
-  const resolvedAccountUrl = accountUrl || (issuer ? `${issuer}/account` : '/account');
+  const resolvedAccountUrl =
+    accountUrl || (issuer ? `${issuer}/account/changes` : '/account/changes');
 
   /** @returns {Promise<import('../client/mcpState.js').McpState>} */
   const getState = async () => {
@@ -386,7 +391,16 @@ export function createMcpServer({
       const state = await getState();
       const remainingSeconds = Math.round(getFixedTimeRemainingMs(state) / 1000);
       const running = isFixedTimeRunning(state);
-      const commitList =
+      // One readable sentence per entry. Restricted modes never show names or emails (see describe.js).
+      const sentences = await sentencesFor(state.commitList, {
+        locale: 'en',
+        mode: identityMode,
+        callApi: identityMode === 'open' ? callApi : undefined,
+        getUserOp: opsById.get('getUser'),
+        getGroupOp: opsById.get('getGroup'),
+        representUser: representIdentityUser,
+      });
+      const listed =
         identityMode === 'open'
           ? state.commitList
           : await Promise.all(
@@ -429,6 +443,7 @@ export function createMcpServer({
                 };
               }),
             );
+      const commitList = listed.map((item, i) => ({ ...item, sentence: sentences[i] }));
       const data = {
         mode: state.mode ?? (running ? 'direct' : 'commit-list'),
         fixedTimeRunning: running,
@@ -449,6 +464,9 @@ export function createMcpServer({
         `Direct the user to ${resolvedAccountUrl} to unlock the list first.`;
       if (stateStore?.clearCommitList) {
         const res = await stateStore.clearCommitList({ userId, refuseLocked: true });
+        if (res?.busy) {
+          return errorResult('A run of the commit list is in progress. Try again in a moment.');
+        }
         if (res?.ok === false) return errorResult(lockedMessage);
       } else {
         const state = await getState();
@@ -636,28 +654,61 @@ export function createMcpServer({
         stagedBy: actor ?? null,
       };
 
+      // Checked before it is staged: against the API, and against the entries already listed.
+      const verdict = (
+        await checkEntries([...state.commitList, { id: 'new-entry', ...actionPayload }], {
+          spec,
+          callApi,
+          // Restricted modes: a reason never says whether an address already has an account.
+          neutral: identityMode !== 'open',
+        })
+      ).at(-1);
+      if (!verdict?.ok) {
+        return errorResult(
+          `The change was not staged: ${(verdict?.reasons ?? []).map((r) => reasonText(r)).join('; ')}. ` +
+            `Review the commit list at ${resolvedAccountUrl}.`,
+        );
+      }
+
+      const fullMessage =
+        `The commit list is full (${MAX_STAGED} entries). Direct the user to ${resolvedAccountUrl} ` +
+        `to run or remove entries before staging more.`;
       let stagedId;
       if (stateStore?.stageAction) {
         const res = await stateStore.stageAction({ userId, action: actionPayload, actor });
         if (!res.ok) {
           return errorResult(
-            `The commit list is currently locked against new entries. Direct the user to ${resolvedAccountUrl} to unlock the list.`,
+            res.reason === 'busy'
+              ? 'A run of the commit list is in progress. Try again in a moment.'
+              : res.reason === 'full'
+                ? fullMessage
+                : `The commit list is currently locked against new entries. Direct the user to ${resolvedAccountUrl} to unlock the list.`,
           );
         }
         stagedId = res.staged.id;
       } else {
+        if (state.commitList.length >= MAX_STAGED) return errorResult(fullMessage);
         const staged = stageAction(state, actionPayload);
         await persistState(state);
         stagedId = staged.id;
       }
 
+      const [sentence] = await sentencesFor([{ id: stagedId, ...actionPayload }], {
+        locale: 'en',
+        mode: identityMode,
+        callApi: identityMode === 'open' ? callApi : undefined,
+        getUserOp: opsById.get('getUser'),
+        getGroupOp: opsById.get('getGroup'),
+        representUser: representIdentityUser,
+      });
       const structured = {
         staged: true,
         id: stagedId,
         operationId: tool.name,
         command: tool.operation.command,
+        sentence,
         message:
-          `Action staged to commit list (${stagedId}): ${tool.operation.command}. ` +
+          `Action staged to commit list (${stagedId}): ${sentence} (${tool.operation.command}). ` +
           `Direct the user to ${resolvedAccountUrl} to review and commit staged actions or enable a 15-minute direct execution window${cliStage}.`,
       };
       return {

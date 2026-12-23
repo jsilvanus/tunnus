@@ -207,6 +207,7 @@ export async function createApp({ config, pool, mailer }, options = {}) {
       mailer,
       callAdminApi,
       opsById,
+      spec,
     }),
   );
   router.use(createMailRelayRouter({ pool, token: config.mailRelayToken, mailer }));
@@ -262,7 +263,7 @@ export async function createApp({ config, pool, mailer }, options = {}) {
         identityPool: pool,
         stateStore: mcpDbStore,
         issuer: config.issuer,
-        accountUrl: `${config.issuer}/account`,
+        accountUrl: `${config.issuer}/account/changes`,
         resolveTokenUser: async (token) => {
           const found = await findActiveToken(pool, token);
           if (!found.ok) return { ok: false, reason: found.reason };
@@ -341,6 +342,11 @@ export function createLocalAdminFetch(adminRouter, adminBaseUrl, options = {}) {
     }
     if (options.identityProjectedByCaller) {
       /** @type {any} */ (req).identityProjectedByCaller = true;
+    }
+    // An internal read (a check or a description, see src/client/http.js) is not audited. Set here, in
+    // process, from the fetch init: a request header cannot set it.
+    if (/** @type {any} */ (init).internalRead) {
+      /** @type {any} */ (req).internalRead = true;
     }
     req.method = init.method ?? 'GET';
     req.url = relUrl || '/';

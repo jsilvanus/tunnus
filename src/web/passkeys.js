@@ -19,6 +19,7 @@ import {
 import { sendInBackground } from './interactions.js';
 import { recordSignIn } from '../oidc/loginActivity.js';
 import { rateLimit } from './rateLimit.js';
+import { afterSignInPath } from './changesReturn.js';
 import { passkeyPageCsp, refusedAsCrossSite } from './security.js';
 
 /**
@@ -255,7 +256,7 @@ export function registerPasskeyRoutes(router, deps) {
       targetId: user.id,
       ip: req.ip,
     });
-    res.redirect(303, `${config.basePath}/account`);
+    res.redirect(303, afterSignInPath(config, req, res));
   });
 
   // The passkey page.

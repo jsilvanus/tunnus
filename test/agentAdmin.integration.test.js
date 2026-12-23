@@ -303,6 +303,31 @@ describe('administering an agent', () => {
 });
 
 describe('agents_allowed on groups', () => {
+  it('createGroup takes agents_allowed: true, false, or null (the name rule); admin never accepts agents', async () => {
+    const yes = await api('POST', '/groups', { name: 'create-allowed', agents_allowed: true });
+    expect(yes.status).toBe(201);
+    expect(yes.body.agents_allowed).toBe(true);
+
+    const no = await api('POST', '/groups', { name: 'create-refused', agents_allowed: false });
+    expect(no.status).toBe(201);
+    expect(no.body.agents_allowed).toBe(false);
+
+    // No flag: the new group refuses agents. Only an explicit null leaves it to the name rule.
+    const noFlag = await api('POST', '/groups', { name: 'create-no-flag' });
+    expect(noFlag.status).toBe(201);
+    expect(noFlag.body.agents_allowed).toBe(false);
+
+    const byRule = await api('POST', '/groups', { name: 'create-by-rule', agents_allowed: null });
+    expect(byRule.body.agents_allowed).toBeNull();
+
+    const admin = await api('POST', '/groups', { name: 'admin', agents_allowed: true });
+    expect(admin.status).toBe(400);
+    const { rows } = await t.pool.query(
+      "SELECT count(*)::int AS n FROM groups WHERE name = 'admin'",
+    );
+    expect(rows[0].n).toBe(0);
+  });
+
   it('sets true, false and null, and the admin group never accepts agents', async () => {
     await groupRow('allowed-group');
     const set = await api('PATCH', '/groups/allowed-group', { agents_allowed: true });

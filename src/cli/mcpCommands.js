@@ -11,6 +11,7 @@ import {
 } from '../client/mcpState.js';
 import { ApiError, createApiClient, describeApiError } from '../client/http.js';
 import { UsageError } from './args.js';
+import { describeEntry } from '../mcp/describe.js';
 
 const MCP_HELP = `Usage:
   tunnus mcp allow [15m | --time <minutes>]
@@ -178,6 +179,7 @@ export async function handleMcpCli(words, rest, globals, io, operations, config)
       out.write(
         `  ${i + 1}. [${item.id}] ${item.command} - ${item.summary} (staged ${item.stagedAt})\n`,
       );
+      out.write(`     ${describeEntry(item, { locale: 'en' })}\n`);
       if (item.params && Object.keys(item.params).length > 0) {
         out.write(`     params: ${JSON.stringify(item.params)}\n`);
       }

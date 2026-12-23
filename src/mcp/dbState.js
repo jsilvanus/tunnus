@@ -1,5 +1,7 @@
 import { ApiError } from '../client/http.js';
 import { audit } from '../audit.js';
+import { BUSY, LOCK_NOT_AVAILABLE, runCapFor, tryStartRun, withStateRow } from './stateRow.js';
+import { MAX_STAGED } from './entries.js';
 
 /**
  * @typedef {import('../client/mcpState.js').StagedAction} StagedAction
@@ -55,68 +57,101 @@ export async function getDbMcpState(pool, userId) {
 }
 
 /**
- * @param {import('pg').Pool} pool
- * @param {{ userId: string, minutes?: number }} options
- * @returns {Promise<DbMcpState>}
+ * The row's fields as the state the page and the tools read.
+ * @param {any} r
+ * @param {string} userId
+ * @returns {DbMcpState}
  */
-export async function setDbMcpFixedTime(pool, { userId, minutes = 15 }) {
+function stateOf(r, userId) {
+  return {
+    fixedTimeUntil: r.fixed_time_until ? new Date(r.fixed_time_until).toISOString() : null,
+    listLocked: Boolean(r.list_locked),
+    commitList: Array.isArray(r.commit_list) ? r.commit_list : [],
+    updatedAt: new Date(r.updated_at).toISOString(),
+    userId,
+  };
+}
+
+/**
+ * Open a 15-minute (or any number of minutes) window, or cancel it with 0. Waits for a run in progress
+ * without holding a connection; answers busy when the run does not finish in time.
+ * @param {import('pg').Pool} pool
+ * @param {{ userId: string, minutes?: number, waitMs?: number }} options
+ * @returns {Promise<{ ok: true, state: DbMcpState } | { ok: false, busy: true }>}
+ */
+export async function setDbMcpFixedTime(pool, { userId, minutes = 15, waitMs }) {
   if (!userId) throw new Error('userId is required');
   const until = minutes > 0 ? new Date(Date.now() + minutes * 60 * 1000).toISOString() : null;
-  const { rows } = await pool.query(
-    `INSERT INTO mcp_state (user_id, fixed_time_until, list_locked, commit_list, updated_at)
-     VALUES ($1, $2, false, '[]'::jsonb, now())
-     ON CONFLICT (user_id) DO UPDATE
-     SET fixed_time_until = EXCLUDED.fixed_time_until, updated_at = now()
-     RETURNING fixed_time_until, list_locked, commit_list, updated_at`,
-    [userId, until],
-  );
-  const r = rows[0];
-  return {
-    fixedTimeUntil: r.fixed_time_until ? new Date(r.fixed_time_until).toISOString() : null,
-    listLocked: Boolean(r.list_locked),
-    commitList: Array.isArray(r.commit_list) ? r.commit_list : [],
-    updatedAt: new Date(r.updated_at).toISOString(),
+  await ensureStateRow(pool, userId);
+  const outcome = await withStateRow(
+    pool,
     userId,
-  };
+    async (client) => {
+      const { rows } = await client.query(
+        `UPDATE mcp_state SET fixed_time_until = $2, updated_at = now() WHERE user_id = $1
+         RETURNING fixed_time_until, list_locked, commit_list, updated_at`,
+        [userId, until],
+      );
+      return stateOf(rows[0], userId);
+    },
+    { waitMs },
+  );
+  if (outcome === BUSY) return { ok: false, busy: true };
+  return { ok: true, state: outcome };
 }
 
 /**
+ * Lock or unlock the list. Waits for a run in progress without holding a connection, like the window.
  * @param {import('pg').Pool} pool
- * @param {{ userId: string, locked: boolean }} options
- * @returns {Promise<DbMcpState>}
+ * @param {{ userId: string, locked: boolean, waitMs?: number }} options
+ * @returns {Promise<{ ok: true, state: DbMcpState } | { ok: false, busy: true }>}
  */
-export async function setDbMcpLock(pool, { userId, locked }) {
+export async function setDbMcpLock(pool, { userId, locked, waitMs }) {
   if (!userId) throw new Error('userId is required');
-  const { rows } = await pool.query(
-    `INSERT INTO mcp_state (user_id, fixed_time_until, list_locked, commit_list, updated_at)
-     VALUES ($1, NULL, $2, '[]'::jsonb, now())
-     ON CONFLICT (user_id) DO UPDATE
-     SET list_locked = EXCLUDED.list_locked, updated_at = now()
-     RETURNING fixed_time_until, list_locked, commit_list, updated_at`,
-    [userId, Boolean(locked)],
-  );
-  const r = rows[0];
-  return {
-    fixedTimeUntil: r.fixed_time_until ? new Date(r.fixed_time_until).toISOString() : null,
-    listLocked: Boolean(r.list_locked),
-    commitList: Array.isArray(r.commit_list) ? r.commit_list : [],
-    updatedAt: new Date(r.updated_at).toISOString(),
+  await ensureStateRow(pool, userId);
+  const outcome = await withStateRow(
+    pool,
     userId,
-  };
+    async (client) => {
+      const { rows } = await client.query(
+        `UPDATE mcp_state SET list_locked = $2, updated_at = now() WHERE user_id = $1
+         RETURNING fixed_time_until, list_locked, commit_list, updated_at`,
+        [userId, Boolean(locked)],
+      );
+      return stateOf(rows[0], userId);
+    },
+    { waitMs },
+  );
+  if (outcome === BUSY) return { ok: false, busy: true };
+  return { ok: true, state: outcome };
 }
 
 /**
- * Stage an action into the user's commit list.
- * Atomic check: only appends if list_locked = false!
+ * The row exists before it is locked (a row that does not exist cannot be locked).
+ * @param {import('pg').Pool} pool
+ * @param {string} userId
+ */
+async function ensureStateRow(pool, userId) {
+  await pool.query(
+    "INSERT INTO mcp_state (user_id, fixed_time_until, list_locked, commit_list) VALUES ($1, NULL, false, '[]'::jsonb) ON CONFLICT (user_id) DO NOTHING",
+    [userId],
+  );
+}
+
+/**
+ * Stage an action into the user's commit list. Only appends while the list is unlocked. While a web
+ * run holds the row, this waits without holding a connection (src/mcp/stateRow.js); after
+ * `WAIT_MS` it gives up with `busy`.
  * @param {import('pg').Pool} pool
  * @param {{
  *   userId: string,
  *   action: Omit<StagedAction, 'id' | 'stagedAt'>,
  *   actor?: { userId?: string, email?: string, label?: string } | null,
+ *   waitMs?: number,
  * }} options
- * @returns {Promise<{ ok: true, staged: StagedAction } | { ok: false, reason: string }>}
+ * @returns {Promise<{ ok: true, staged: StagedAction } | { ok: false, reason: 'missing_user' | 'locked' | 'busy' | 'full' }>}
  */
-export async function stageDbMcpAction(pool, { userId, action, actor = null }) {
+export async function stageDbMcpAction(pool, { userId, action, actor = null, waitMs }) {
   if (!userId) return { ok: false, reason: 'missing_user' };
   const id = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   /** @type {StagedAction} */
@@ -130,54 +165,69 @@ export async function stageDbMcpAction(pool, { userId, action, actor = null }) {
     "INSERT INTO mcp_state (user_id, fixed_time_until, list_locked, commit_list) VALUES ($1, NULL, false, '[]'::jsonb) ON CONFLICT (user_id) DO NOTHING",
     [userId],
   );
-  const { rows } = await pool.query(
-    `UPDATE mcp_state
-     SET commit_list = commit_list || $1::jsonb, updated_at = now()
-     WHERE user_id = $2 AND list_locked = false
-     RETURNING user_id`,
-    [JSON.stringify([staged]), userId],
+  const outcome = await withStateRow(
+    pool,
+    userId,
+    async (client) => {
+      const { rows } = await client.query(
+        'SELECT list_locked, jsonb_array_length(commit_list) AS entries FROM mcp_state WHERE user_id = $1',
+        [userId],
+      );
+      if (!rows[0] || rows[0].list_locked)
+        return /** @type {const} */ ({ ok: false, reason: 'locked' });
+      if (Number(rows[0].entries) >= MAX_STAGED)
+        return /** @type {const} */ ({ ok: false, reason: 'full' });
+      await client.query(
+        `UPDATE mcp_state SET commit_list = commit_list || $1::jsonb, updated_at = now()
+          WHERE user_id = $2`,
+        [JSON.stringify([staged]), userId],
+      );
+      return /** @type {const} */ ({ ok: true, staged });
+    },
+    { waitMs },
   );
-  if (rows.length === 0) {
-    return { ok: false, reason: 'locked' };
-  }
-  return { ok: true, staged };
+  if (outcome === BUSY) return { ok: false, reason: 'busy' };
+  return outcome;
 }
 
 /**
- * Empty the staged list. `refuseLocked` (the MCP tool) clears only while the list is unlocked, in
- * one UPDATE, so a lock set by the web page cannot be overtaken. The web "Clear list" button clears
- * a locked list too.
+ * Empty the staged list. `refuseLocked` (the MCP tool) clears only while the list is unlocked, so a
+ * lock set by the web page cannot be overtaken. The web "Clear list" button clears a locked list too.
+ * While a web run holds the row, this waits (src/mcp/stateRow.js) and then answers `busy`.
  * @param {import('pg').Pool} pool
- * @param {{ userId: string, refuseLocked?: boolean }} options
- * @returns {Promise<{ ok: boolean }>}
+ * @param {{ userId: string, refuseLocked?: boolean, waitMs?: number }} options
+ * @returns {Promise<{ ok: boolean, busy?: boolean }>}
  */
-export async function clearDbMcpCommitList(pool, { userId, refuseLocked = false }) {
+export async function clearDbMcpCommitList(pool, { userId, refuseLocked = false, waitMs }) {
   if (!userId) return { ok: true };
-  if (!refuseLocked) {
-    await pool.query(
-      `UPDATE mcp_state
-       SET commit_list = '[]'::jsonb, updated_at = now()
-       WHERE user_id = $1`,
-      [userId],
-    );
-    return { ok: true };
-  }
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const { rowCount } = await pool.query(
-      `UPDATE mcp_state
-       SET commit_list = '[]'::jsonb, updated_at = now()
-       WHERE user_id = $1 AND list_locked = false`,
-      [userId],
-    );
-    if (rowCount) return { ok: true };
-    const { rows } = await pool.query('SELECT list_locked FROM mcp_state WHERE user_id = $1', [
-      userId,
-    ]);
-    if (!rows[0]) return { ok: true };
-    if (rows[0].list_locked) return { ok: false };
-  }
-  return { ok: false };
+  const outcome = await withStateRow(
+    pool,
+    userId,
+    async (client) => {
+      if (!refuseLocked) {
+        await client.query(
+          "UPDATE mcp_state SET commit_list = '[]'::jsonb, updated_at = now() WHERE user_id = $1",
+          [userId],
+        );
+        return { ok: true };
+      }
+      const { rows } = await client.query('SELECT list_locked FROM mcp_state WHERE user_id = $1', [
+        userId,
+      ]);
+      if (rows[0]?.list_locked) return { ok: false };
+      await client.query(
+        "UPDATE mcp_state SET commit_list = '[]'::jsonb, updated_at = now() WHERE user_id = $1",
+        [userId],
+      );
+      return { ok: true };
+    },
+    { waitMs },
+  );
+  if (outcome === BUSY) return { ok: false, busy: true };
+  return outcome;
 }
+
+const RUN_BUSY = 'A run of the commit list is in progress. Try again in a moment.';
 
 /**
  * Execute the staged commit list against the API for a specific user.
@@ -189,17 +239,36 @@ export async function clearDbMcpCommitList(pool, { userId, refuseLocked = false 
  *   opsById: Map<string, any>,
  *   ip?: string | null,
  * }} options
- * @returns {Promise<{ ok: true, executed: any[] } | { ok: false, error: string, executed: any[] }>}
+ * @returns {Promise<{ ok: true, executed: any[] } | { ok: false, busy?: true, error: string, executed: any[] }>}
  */
 export async function executeDbMcpCommitList(pool, { userId, callApi, opsById, ip = null }) {
   if (!userId) return { ok: false, error: 'User is required to execute commit list', executed: [] };
-  const client = await pool.connect();
+  const release = tryStartRun(userId, runCapFor(pool.options?.max ?? 10));
+  if (!release) return { ok: false, busy: true, error: RUN_BUSY, executed: [] };
+  /** @type {import('pg').PoolClient} */
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (err) {
+    release();
+    throw err;
+  }
   try {
     await client.query('BEGIN');
-    const { rows } = await client.query(
-      'SELECT list_locked, commit_list FROM mcp_state WHERE user_id = $1 FOR UPDATE',
-      [userId],
-    );
+    // NOWAIT: a run that holds the row answers busy at once; the connection is not kept waiting.
+    let rows;
+    try {
+      ({ rows } = await client.query(
+        'SELECT list_locked, commit_list FROM mcp_state WHERE user_id = $1 FOR UPDATE NOWAIT',
+        [userId],
+      ));
+    } catch (err) {
+      await client.query('ROLLBACK');
+      if (/** @type {any} */ (err)?.code === LOCK_NOT_AVAILABLE) {
+        return { ok: false, busy: true, error: RUN_BUSY, executed: [] };
+      }
+      throw err;
+    }
     if (!rows[0]) {
       await client.query('ROLLBACK');
       return { ok: false, error: 'MCP state not found for user', executed: [] };
@@ -277,5 +346,6 @@ export async function executeDbMcpCommitList(pool, { userId, callApi, opsById, i
     throw err;
   } finally {
     client.release();
+    release();
   }
 }

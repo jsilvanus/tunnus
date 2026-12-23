@@ -128,13 +128,21 @@ export const handlers = {
   async createGroup(ctx) {
     const { name, description, members } = ctx.body;
     const invitable = ctx.body.invitable === true;
+    // Agents are refused unless the creator says so: no flag stores false. An explicit `null` leaves
+    // agents to the name rule (as in updateGroup); `true` and `false` are stored as given.
+    const agentsAllowed = ctx.body.agents_allowed === undefined ? false : ctx.body.agents_allowed;
     if (invitable && hasPrivilegedPart(name)) throw notInvitableConflict(name);
+    if (name === 'admin' && agentsAllowed === true) {
+      throw new AdminError(400, 'invalid_request', 'The admin group never accepts agents', [
+        { path: '/agents_allowed', message: 'not allowed for the admin group' },
+      ]);
+    }
     let id;
     try {
       id = await inTransaction(ctx.pool, async (client) => {
         const { rows } = await client.query(
-          'INSERT INTO groups (name, description, invitable) VALUES ($1, $2, $3) RETURNING id',
-          [name, description, invitable],
+          'INSERT INTO groups (name, description, invitable, agents_allowed) VALUES ($1, $2, $3, $4) RETURNING id',
+          [name, description, invitable, agentsAllowed],
         );
         const newId = Number(rows[0].id);
         if (Array.isArray(members) && members.length > 0) {

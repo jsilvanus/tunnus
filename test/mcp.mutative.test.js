@@ -209,7 +209,9 @@ describe('MCP server mutative action enforcement', () => {
     const { client } = await connect({
       spec,
       state,
-      callApi: async () => {
+      callApi: async (op) => {
+        // Checks read through the API (GET); only a mutative call counts as running.
+        if (op.method === 'get') throw Object.assign(new Error('not found'), { status: 404 });
         called = true;
         return { status: 200, body: {} };
       },
@@ -690,6 +692,18 @@ describe('CLI tunnus mcp commands', () => {
 
     /** @type {(op: any, args: any) => Promise<any>} */
     const callApi = async (op, args) => {
+      if (op.operationId === 'getUser') {
+        return {
+          status: 200,
+          body: {
+            id: 'u-1',
+            email: 'alice@example.com',
+            display_name: 'Alice',
+            account_type: 'person',
+          },
+        };
+      }
+      if (op.method === 'get') throw Object.assign(new Error('not found'), { status: 404 });
       calls.push({ op: op.operationId, args });
       if (op.operationId === 'createGroup') {
         return {

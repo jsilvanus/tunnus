@@ -15,6 +15,7 @@ import {
   setMcpIdentityMode,
 } from '../src/mcp/identity.js';
 import { csrfToken, seal } from '../src/web/sealed.js';
+import { selectionValue } from '../src/mcp/entries.js';
 import { startAdmin } from './helpers/admin.js';
 
 // Regression tests for the MCP / commit-list hardening review (privilege escalation, commit
@@ -103,10 +104,28 @@ function session(/** @type {string} */ userId) {
 /** POST /account/mcp/commit as a user. */
 async function webCommit(/** @type {string} */ userId) {
   const s = session(userId);
-  return fetch(`${t.issuer}/account/mcp/commit`, {
+  const { rows } = await t.pool.query('SELECT commit_list FROM mcp_state WHERE user_id = $1', [
+    userId,
+  ]);
+  const body = new URLSearchParams({ csrf: s.csrf });
+  for (const item of rows[0]?.commit_list ?? []) body.append('select', selectionValue(item));
+  return fetch(`${t.issuer}/account/changes/run`, {
     method: 'POST',
     headers: { cookie: s.cookie, 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ csrf: s.csrf }),
+    body,
+    redirect: 'manual',
+  });
+}
+
+/**
+ * The page a run's redirect opens (POST/redirect/GET): the run's result, for the same account.
+ * @param {Response} posted @param {string} userId
+ */
+async function followRun(posted, userId) {
+  expect(posted.status).toBe(303);
+  const location = posted.headers.get('location') ?? '';
+  return fetch(new URL(location, t.issuer), {
+    headers: { cookie: session(userId).cookie },
     redirect: 'manual',
   });
 }
@@ -207,9 +226,9 @@ describe('1. group-only admins cannot run a commit list; OAuth /mcp needs an act
   it('web commit still runs for an active is_admin user', async () => {
     const flagAdmin = await makeUser('flag.commit@example.org', { isAdmin: true });
     await stageAndLock(flagAdmin, UPDATE_USER(personId, { display_name: 'Flag Committed' }));
-    const res = await webCommit(flagAdmin);
-    expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toContain('mcp_notice=');
+    const res = await followRun(await webCommit(flagAdmin), flagAdmin);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('Ran ');
     const { rows } = await t.pool.query('SELECT display_name FROM users WHERE id = $1', [personId]);
     expect(rows[0].display_name).toBe('Flag Committed');
     await unlock(flagAdmin);
@@ -241,8 +260,8 @@ describe('2. web commit identity and restricted-mode lists', () => {
   it('audits a web commit with the committing admin as actor', async () => {
     await unlock(t.adminId);
     await stageAndLock(t.adminId, UPDATE_USER(personId, { title: 'Audited' }));
-    const res = await webCommit(t.adminId);
-    expect(res.status).toBe(302);
+    const res = await followRun(await webCommit(t.adminId), t.adminId);
+    expect(res.status).toBe(200);
     const { rows } = await t.pool.query(
       "SELECT actor_user_id FROM audit_events WHERE action = 'admin.updateUser' ORDER BY id DESC LIMIT 1",
     );
@@ -273,9 +292,8 @@ describe('2. web commit identity and restricted-mode lists', () => {
     }
     await setDbMcpLock(t.pool, { userId: t.adminId, locked: true });
 
-    const res = await webCommit(t.adminId);
-    expect(res.headers.get('location') ?? '').not.toContain('mcp_error');
-    expect(res.status).toBe(302);
+    const res = await followRun(await webCommit(t.adminId), t.adminId);
+    expect(res.status).toBe(200);
     const { rows } = await t.pool.query(
       `SELECT u.email, s.tunnus_user_id FROM mcp_identity_subjects s
          JOIN users u ON u.id = s.tunnus_user_id WHERE s.id = $1`,
@@ -309,8 +327,8 @@ describe('2. web commit identity and restricted-mode lists', () => {
       await setMcpIdentityMode(t.pool, scope, 'open');
     }
     await setDbMcpLock(t.pool, { userId: t.adminId, locked: true });
-    const res = await webCommit(t.adminId);
-    expect(res.headers.get('location') ?? '').not.toContain('mcp_error');
+    const res = await followRun(await webCommit(t.adminId), t.adminId);
+    expect(res.status).toBe(200);
     const { rows } = await t.pool.query('SELECT display_name FROM users WHERE id = $1', [personId]);
     expect(rows[0].display_name).toBe('Via Pseudonym');
     await unlock(t.adminId);

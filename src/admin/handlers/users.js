@@ -608,6 +608,8 @@ export const handlers = {
       logger.warn({ err: errorFields(err), userId }, 'sending deletion logouts failed');
     }
     await inTransaction(ctx.pool, async (client) => {
+      // Two deletions that wait on each other's rows fail in seconds, not at the statement timeout.
+      await client.query("SET LOCAL lock_timeout = '2s'");
       const activeAdmins = await lockActiveAdmins(client);
       const { rows } = await client.query(
         'SELECT status, is_admin FROM users WHERE id = $1 FOR UPDATE',

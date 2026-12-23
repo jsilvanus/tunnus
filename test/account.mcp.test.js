@@ -100,14 +100,9 @@ describe('accountPage rendering', () => {
         ],
       },
     });
-    expect(html).toContain('MCP Mutative Actions');
-    expect(html).toContain('15-minute direct execution window');
-    expect(html).toContain('Inactive');
-    expect(html).toContain('Allow for 15 minutes');
-    expect(html).toContain('Unlocked');
-    expect(html).toContain('Destructive');
-    expect(html).toContain('users delete');
-    expect(html).toContain('Lock the list before committing');
+    expect(html).toContain('1 changes waiting');
+    expect(html).toContain('href="/account/changes"');
+    expect(html).not.toContain('/account/mcp/commit');
   });
 
   it('renders enabled commit button when list is locked', () => {
@@ -139,12 +134,9 @@ describe('accountPage rendering', () => {
         ],
       },
     });
-    expect(html).toContain('Active (12 min)');
-    expect(html).toContain('Cancel lease');
-    expect(html).toContain('Locked');
-    expect(html).toContain('Unlock list');
-    expect(html).toContain('Commit actions (1)');
-    expect(html).not.toContain('Lock the list before committing');
+    expect(html).toContain('1 changes waiting');
+    expect(html).not.toContain('Commit actions');
+    expect(html).not.toContain('/account/mcp/commit');
   });
   it('hides the lease and commit controls from a group-only admin, with a notice', () => {
     const html = accountPage(ctx, {
@@ -174,13 +166,11 @@ describe('accountPage rendering', () => {
         ],
       },
     });
-    expect(html).toContain('MCP Mutative Actions');
-    expect(html).toContain('Running changes needs full administrator rights');
+    expect(html).toContain('1 changes waiting');
     expect(html).not.toContain('Allow for 15 minutes');
     expect(html).not.toContain('/account/mcp/lease');
-    expect(html).not.toContain('Commit actions (1)');
     expect(html).not.toContain('/account/mcp/commit');
-    expect(html).toContain('Clear list');
+    expect(html).not.toContain('Clear list');
   });
 });
 
@@ -291,7 +281,7 @@ describe('createAccountRouter MCP endpoints', () => {
       body: `csrf=${csrf}&action=enable`,
     });
     expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toContain('mcp_notice=15-minute');
+    expect(res.headers.get('location')).toContain('mcp_notice=lease_enabled');
   });
 
   it('allows admin to toggle list lock', async () => {
@@ -310,8 +300,8 @@ describe('createAccountRouter MCP endpoints', () => {
     expect(res.status).toBe(302);
   });
 
-  it('refuses to commit if list is not locked', async () => {
-    const { app } = setupApp({
+  it('the old commit button runs nothing and says how to run changes', async () => {
+    const { app, getExecuted } = setupApp({
       isAdmin: true,
       mcpState: {
         fixed_time_until: null,
@@ -330,43 +320,9 @@ describe('createAccountRouter MCP endpoints', () => {
       },
       body: `csrf=${csrf}`,
     });
-    expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toContain('mcp_error=Commit%20list%20must%20be%20locked');
-  });
-
-  it('commits staged actions when list is locked', async () => {
-    const { app, getExecuted } = setupApp({
-      isAdmin: true,
-      mcpState: {
-        fixed_time_until: null,
-        list_locked: true,
-        commit_list: [
-          {
-            id: 'c-1',
-            operationId: 'createUser',
-            command: 'users create',
-            params: {},
-            body: { email: 'dev@example.org' },
-          },
-        ],
-      },
-    });
-    const cookie = makeSessionCookie('00000000-0000-0000-0000-000000000001');
-    const csrf = makeCsrf();
-
-    const res = await request(app, '/account/mcp/commit', {
-      method: 'POST',
-      headers: {
-        cookie,
-        'content-type': 'application/x-www-form-urlencoded',
-      },
-      body: `csrf=${csrf}`,
-    });
-    expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toContain(
-      'mcp_notice=Successfully%20executed%201%20action',
-    );
-    expect(getExecuted()).toBe(true);
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toContain('/account/changes?mcp_error=');
+    expect(getExecuted()).toBe(false);
   });
 
   it('isolates MCP state per user on /account', async () => {
@@ -434,13 +390,13 @@ describe('createAccountRouter MCP endpoints', () => {
     const resA = await request(app, '/account', {
       headers: { cookie: makeSessionCookie(userA) },
     });
-    expect(resA.text).toContain('users delete');
+    expect(resA.text).toContain('1 changes waiting');
 
     const resB = await request(app, '/account', {
       headers: { cookie: makeSessionCookie(userB) },
     });
+    expect(resB.text).toContain('0 changes waiting');
     expect(resB.text).not.toContain('users delete');
-    expect(resB.text).toContain('No pending actions in commit list.');
   });
 
   describe('admin user search and group management on /account', () => {
@@ -533,7 +489,7 @@ describe('createAccountRouter MCP endpoints', () => {
           mailer: /** @type {any} */ ({}),
         }),
       );
-      return { app, groupsState };
+      return { app, groupsState, pool };
     }
 
     it('renders admin user search and datalist for admin on /account', async () => {
@@ -560,8 +516,16 @@ describe('createAccountRouter MCP endpoints', () => {
     });
 
     it('adds a group via POST /account/admin/groups/add and removes via /account/admin/groups/remove', async () => {
-      const { app } = createAdminApp(['papit']);
+      const { app, pool } = createAdminApp(['papit']);
       const csrf = makeCsrf();
+      // A group the grant creates is stored refusing agents (the default for a new group).
+      /** @type {string[]} */
+      const groupInserts = [];
+      const queryBefore = pool.query;
+      pool.query = async (/** @type {string} */ sql, params) => {
+        if (sql.includes('INSERT INTO groups')) groupInserts.push(sql);
+        return queryBefore(sql, params);
+      };
 
       const addRes = await request(app, '/account/admin/groups/add', {
         method: 'POST',
@@ -574,6 +538,10 @@ describe('createAccountRouter MCP endpoints', () => {
       expect(addRes.status).toBe(302);
       expect(addRes.headers.get('location')).toContain(
         'admin_notice=Added%20to%20group%20kanttorit',
+      );
+      expect(groupInserts).toHaveLength(1);
+      expect(groupInserts[0]).toContain(
+        'INSERT INTO groups (name, agents_allowed) VALUES ($1, false)',
       );
 
       const removeRes = await request(app, '/account/admin/groups/remove', {
