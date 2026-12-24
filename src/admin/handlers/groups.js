@@ -1,6 +1,7 @@
 import { AdminError } from '../errors.js';
 import { page } from '../paging.js';
 import { hasPrivilegedPart, isGroupAllowedForAgents } from '../../agentRules.js';
+import { reservedGroupNameError } from '../../reservedGroups.js';
 import { agentIdsHoldingGroup, endAgentsSessions, revokeAgentSessions } from '../../agents.js';
 import { logger, errorFields } from '../../logger.js';
 import { groupJson, membershipJson } from '../serialize.js';
@@ -80,6 +81,15 @@ const defaultGroupConflict = (name) =>
   new AdminError(409, 'default_group', `"${name}" is a default group`);
 
 /**
+ * A reserved parish slug (see src/reservedGroups.js) is refused with 400.
+ * @param {string} message
+ */
+const reservedNameConflict = (message) =>
+  new AdminError(400, 'invalid_request', message, [
+    { path: '/name', message: 'reserved group name' },
+  ]);
+
+/**
  * A group with a privileged name part cannot be given through invitations (docs/invitations-plan.md).
  * @param {string} name
  */
@@ -131,6 +141,8 @@ export const handlers = {
     // Agents are refused unless the creator says so: no flag stores false. An explicit `null` leaves
     // agents to the name rule (as in updateGroup); `true` and `false` are stored as given.
     const agentsAllowed = ctx.body.agents_allowed === undefined ? false : ctx.body.agents_allowed;
+    const reserved = reservedGroupNameError(name);
+    if (reserved) throw reservedNameConflict(reserved);
     if (invitable && hasPrivilegedPart(name)) throw notInvitableConflict(name);
     if (name === 'admin' && agentsAllowed === true) {
       throw new AdminError(400, 'invalid_request', 'The admin group never accepts agents', [
@@ -205,6 +217,8 @@ export const handlers = {
         if (!before) throw notFound('Group not found');
 
         const renamed = name !== undefined && name !== before.name;
+        const reserved = renamed ? reservedGroupNameError(name) : null;
+        if (reserved) throw reservedNameConflict(reserved);
         if (renamed && defaults.includes(before.name)) throw defaultGroupConflict(before.name);
         if (renamed && defaults.includes(name)) throw defaultGroupConflict(name);
         // The name the group has after this change decides whether it may be invitable.

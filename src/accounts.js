@@ -1,4 +1,5 @@
 import { displayNameFromEmail } from './displayName.js';
+import { reservedGroupNameError } from './reservedGroups.js';
 import { enqueueUserDeleted } from './subjects/events.js';
 import { agentAddressOf, isGroupAllowedForAgents, isReservedAgentEmail } from './agentRules.js';
 import { clientAcceptsAgents, requestedResources } from './oidc/agentAccess.js';
@@ -211,6 +212,10 @@ export async function createUser(db, email, defaultGroups, displayName) {
   if (isReservedAgentEmail(e)) {
     throw Object.assign(new Error('email address is reserved'), { code: 'reserved_email' });
   }
+  for (const name of defaultGroups) {
+    const reserved = reservedGroupNameError(name);
+    if (reserved) throw Object.assign(new Error(reserved), { code: 'reserved_group' });
+  }
   const { rows } = await db.query(
     'INSERT INTO users (email, display_name) VALUES ($1, $2) RETURNING id',
     [e, displayName?.trim() || displayNameFromEmail(e)],
@@ -276,6 +281,8 @@ export async function deleteUserAccount(db, userId, { reason = 'admin' } = {}) {
  */
 export async function ensureDefaultGroups(pool, names) {
   for (const name of names) {
+    const reserved = reservedGroupNameError(name);
+    if (reserved) throw new Error(`default group: ${reserved}`);
     await pool.query('INSERT INTO groups (name) VALUES ($1) ON CONFLICT (name) DO NOTHING', [name]);
   }
 }
