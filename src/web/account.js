@@ -54,6 +54,7 @@ import {
 } from '../totp.js';
 import { sendInBackground } from './interactions.js';
 import { isStaffUser } from './staff.js';
+import { reservedGroupNameError } from '../reservedGroups.js';
 import { listPasskeys, needsSecondPasskey } from '../passkeys.js';
 import { mayInvite } from '../invitations.js';
 import { listPendingJoinsFor } from '../inviteJoin.js';
@@ -1345,6 +1346,13 @@ export function createAccountRouter({
       return void res.redirect(
         302,
         `${config.basePath}/account?user_search=${encodeURIComponent(userSearch)}&admin_error=${encodeURIComponent('Invalid group name')}`,
+      );
+    }
+    const reservedName = reservedGroupNameError(groupName);
+    if (reservedName) {
+      return void res.redirect(
+        302,
+        `${config.basePath}/account?user_search=${encodeURIComponent(userSearch)}&admin_error=${encodeURIComponent(reservedName)}`,
       );
     }
 

@@ -317,3 +317,33 @@ describe('memberships', () => {
     expect(admin.body.items[0].groups).toEqual(['all']);
   });
 });
+
+describe('reserved parish slugs', () => {
+  it('refuses to create or rename a group under parish/platform or parish/parish, in any case', async () => {
+    for (const name of [
+      'parish/platform',
+      'PARISH/Platform/sissi-read',
+      'parish/parish',
+      'parish/Parish/x',
+    ]) {
+      const created = await t.api('POST', '/groups', { body: { name } });
+      expect(created.status, name).toBe(400);
+      expect(created.body.error.code).toBe('invalid_request');
+    }
+    const staff = (await t.api('GET', '/groups?name=staff')).body.items[0];
+    const renamed = await t.api('PATCH', `/groups/${staff.id}`, {
+      body: { name: 'parish/platform/x' },
+    });
+    expect(renamed.status).toBe(400);
+    const still = await t.api('GET', `/groups/${staff.id}`);
+    expect(still.body.name).toBe('staff');
+  });
+
+  it('allows platform/ names and parish slugs that only start with the word', async () => {
+    expect((await makeGroup('platform/valopankki-admin')).name).toBe('platform/valopankki-admin');
+    expect((await makeGroup('parish/platformx')).name).toBe('parish/platformx');
+    expect((await makeGroup('parish/riihimaki/sissi-read')).name).toBe(
+      'parish/riihimaki/sissi-read',
+    );
+  });
+});
