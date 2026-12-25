@@ -1807,6 +1807,13 @@ components:
         backchannel_logout_session_required: { type: boolean }
         id_token_signed_response_alg: { type: string }
         client_name: { type: string, minLength: 1, maxLength: 200 }
+        directory_groups:
+          type: array
+          maxItems: 100
+          description: Groups whose members this client may see in the staff directory (directory:read). Names have no "=" or ":".
+          items:
+            type: string
+            pattern: '^[A-Za-z0-9_\u00c0-\u017e][A-Za-z0-9_\u00c0-\u017e./@-]{0,127}$'
         client_secret:
           type: string
           minLength: 32
@@ -1857,6 +1864,13 @@ components:
         backchannel_logout_session_required: { type: boolean }
         id_token_signed_response_alg: { type: string }
         client_name: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+        directory_groups:
+          type: array
+          maxItems: 100
+          description: Groups whose members this client may see in the staff directory (directory:read). Names have no "=" or ":".
+          items:
+            type: string
+            pattern: '^[A-Za-z0-9_\u00c0-\u017e][A-Za-z0-9_\u00c0-\u017e./@-]{0,127}$'
         disabled: { type: boolean }
 
     ClientRotateSecret:
