@@ -107,3 +107,15 @@ describe('paging', () => {
     expect(last.next_cursor).toBeNull();
   });
 });
+
+describe('client metadata in openapi.yaml', () => {
+  it('lists every ALLOWED_METADATA_KEYS entry in ClientPut and ClientUpdate', async () => {
+    const { ALLOWED_METADATA_KEYS } = await import('../src/clients/validate.js');
+    const schemas = spec.components.schemas;
+    for (const name of ['ClientPut', 'ClientUpdate']) {
+      const props = Object.keys(schemas[name].properties);
+      const missing = [...ALLOWED_METADATA_KEYS].filter((key) => !props.includes(key));
+      expect(missing, `${name} is missing metadata keys`).toEqual([]);
+    }
+  });
+});
