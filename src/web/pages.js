@@ -1349,7 +1349,7 @@ export function accountPage(ctx, p) {
             : '';
         const scopesStr = app.scopes.length ? esc(app.scopes.join(', ')) : '—';
         const mcpBadge = app.isMcp
-          ? ` <span style="display:inline-block;padding:.1rem .3rem;border-radius:.2rem;font-size:.7rem;font-weight:600;background:var(--tn-info-bg);color:var(--tn-info)">MCP</span>`
+          ? ` <span style="display:inline-block;padding:.1rem .3rem;border-radius:.2rem;font-size:.7rem;font-weight:600;background:var(--tn-info-bg);color:var(--tn-info-text)">MCP</span>`
           : '';
         const identityForm = app.isMcp
           ? '<form method="post" action="' +

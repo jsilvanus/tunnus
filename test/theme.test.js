@@ -128,3 +128,13 @@ describe('theme configuration in loadConfig', () => {
     expect(config.brand.themeColors.success).toBe(DEFAULT_THEME_COLORS.success);
   });
 });
+
+describe('readable text shades', () => {
+  it('darkens a light colour until its text reads on the tint', async () => {
+    const { buildPalette, contrast } = await import('../src/web/theme.js');
+    const p = buildPalette({ success: '#86efac', warning: '#fde68a', info: '#c4b5fd', danger: '#fca5a5' });
+    for (const role of ['success', 'warning', 'info', 'danger']) {
+      expect(contrast(p[`${role}-text`], p[`${role}-bg`])).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});

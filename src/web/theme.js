@@ -70,6 +70,23 @@ export function onColor(hex) {
   return luminance(hex) > 0.4 ? '#1e293b' : '#ffffff';
 }
 
+/** Darkens `hex` until it reads on `bg` at WCAG 4.5:1 (or as dark as it gets). */
+export function readableShade(hex, bg) {
+  let weight = 0.25;
+  let shade = mix(hex, '#000000', weight);
+  while (contrast(shade, bg) < 4.5 && weight < 0.95) {
+    weight += 0.05;
+    shade = mix(hex, '#000000', weight);
+  }
+  return shade;
+}
+
+/** WCAG contrast ratio between two #rrggbb colours. */
+export function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 /**
  * Builds the full token set from the six base colours.
  * @param {Partial<ThemeColors>} [colors]
@@ -87,7 +104,7 @@ export function buildPalette(colors = {}) {
     tok[`${role}-on`] = onColor(c);
     tok[`${role}-bg`] = mix(c, '#ffffff', 0.88);
     tok[`${role}-border`] = mix(c, '#ffffff', 0.55);
-    tok[`${role}-text`] = mix(c, '#000000', 0.25);
+    tok[`${role}-text`] = readableShade(c, tok[`${role}-bg`]);
   }
   return tok;
 }
