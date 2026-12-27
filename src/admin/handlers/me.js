@@ -24,14 +24,32 @@ export const handlers = {
       [ctx.actor.userId],
     );
     if (!users[0]) throw new AdminError(401, 'unauthorized', 'Missing or invalid admin token');
-    if (ctx.actor.tokenId === null) {
-      return { body: { user: userJson(users[0]) } };
+    const identityMode = /** @type {{ identityMode?: string }} */ (ctx).identityMode;
+    const restricted = Boolean(identityMode && identityMode !== 'open');
+    if (ctx.actor.tokenId !== null) {
+      const { rows: tokens } = await ctx.pool.query(`${TOKEN_COLUMNS} WHERE t.id = $1`, [
+        ctx.actor.tokenId,
+      ]);
+      if (!tokens[0]) throw new AdminError(401, 'unauthorized', 'Missing or invalid admin token');
+      if (!restricted) return { body: { user: userJson(users[0]), token: tokenJson(tokens[0]) } };
     }
-    const { rows: tokens } = await ctx.pool.query(`${TOKEN_COLUMNS} WHERE t.id = $1`, [
-      ctx.actor.tokenId,
-    ]);
-    if (!tokens[0]) throw new AdminError(401, 'unauthorized', 'Missing or invalid admin token');
-    return { body: { user: userJson(users[0]), token: tokenJson(tokens[0]) } };
+    if (!restricted) return { body: { user: userJson(users[0]) } };
+    // Restricted modes: the caller is `self`, with no id, no contact details, no token and no dates
+    // (docs/mcp-unlinkable-identities.md, rule 4 and the restricted getMe).
+    const row = users[0];
+    return {
+      body: {
+        user: {
+          id: 'self',
+          is_self: true,
+          account_type: row.account_type,
+          status: row.status,
+          is_admin: row.is_admin,
+          groups: [...row.groups],
+        },
+        identity_mode: identityMode,
+      },
+    };
   },
 
   /**

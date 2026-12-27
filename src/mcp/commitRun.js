@@ -2,6 +2,7 @@ import { audit } from '../audit.js';
 import { checkEntries } from './checks.js';
 import { reason } from './reasons.js';
 import { entryHash } from './entries.js';
+import { movedLabelEntries } from './identity.js';
 import { BUSY, runCapFor, tryStartRun, withStateRow } from './stateRow.js';
 
 /**
@@ -146,6 +147,10 @@ async function runSelection(
       // Selected entries, in list order.
       const selectedItems = list.filter((item) => selectedIds.has(item.id));
 
+      // A label that moved to another person since the entry was staged: the entry does not run.
+      // Read in this transaction, with the labels locked, so that a move cannot slip in before the run.
+      const moved = await movedLabelEntries(client, userId, selectedItems);
+
       // 2. The checks over the selection alone. Deleting the account the run is signed in with is
       // refused here: it would need the row this run holds.
       // Reasons number the entries as the list shows them.
@@ -168,6 +173,7 @@ async function runSelection(
           item,
           reasons: [
             ...checks[i].reasons,
+            ...(moved.has(item.id) ? [reason('check_label_moved')] : []),
             ...(selfDeletes.has(item.id) ? [reason('check_self_delete')] : []),
           ],
         }))

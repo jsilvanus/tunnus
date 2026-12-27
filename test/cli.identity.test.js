@@ -19,7 +19,7 @@ describe('PII-Safe CLI Identity Enforcement', () => {
   const mockUsers = [
     {
       id: adminUserId,
-      email: 'admin@riihimaenseurakunta.fi',
+      email: 'admin@example.org',
       display_name: 'Admin User',
       title: 'Ylläpitäjä',
       phone_number: '+358401111111',
@@ -36,9 +36,9 @@ describe('PII-Safe CLI Identity Enforcement', () => {
     },
     {
       id: userAId,
-      email: 'matti.kirkkoherra@evl.fi',
-      display_name: 'Matti Kirkkoherra',
-      title: 'Kirkkoherra',
+      email: 'matti.manager@example.org',
+      display_name: 'Matti Manager',
+      title: 'Manager',
       phone_number: '+358402222222',
       status: 'active',
       is_admin: false,
@@ -49,13 +49,13 @@ describe('PII-Safe CLI Identity Enforcement', () => {
       disables_at: null,
       disabled_at: null,
       totp_enabled: false,
-      groups: ['papit'],
+      groups: ['staff'],
     },
     {
       id: userBId,
-      email: 'anna.kanttori@evl.fi',
-      display_name: 'Anna Kanttori',
-      title: 'Kanttori',
+      email: 'anna.koordinaattori@example.org',
+      display_name: 'Anna Koordinaattori',
+      title: 'Koordinaattori',
       phone_number: '+358403333333',
       status: 'active',
       is_admin: false,
@@ -66,7 +66,7 @@ describe('PII-Safe CLI Identity Enforcement', () => {
       disables_at: null,
       disabled_at: null,
       totp_enabled: false,
-      groups: ['kanttorit'],
+      groups: ['koordinaattorit'],
     },
   ];
 
@@ -155,14 +155,13 @@ describe('PII-Safe CLI Identity Enforcement', () => {
         // pseudonym resolution
         if (sql.includes('FROM mcp_pseudonyms p')) {
           const alias = params[1];
-          if (alias === 'kirkkoherra') {
+          if (alias === 'manager') {
             return {
               rows: [
                 {
-                  id: 'subj-1',
+                  pseudonym_id: 'pn-1',
+                  subject_id: 'subj-1',
                   tunnus_user_id: userAId,
-                  label: 'Kirkkoherra',
-                  pseudonym: 'kirkkoherra',
                 },
               ],
             };
@@ -182,9 +181,24 @@ describe('PII-Safe CLI Identity Enforcement', () => {
         // pseudonym representation (preferred pseudonym)
         if (sql.includes('SELECT pseudonym FROM mcp_pseudonyms')) {
           if (params[1] === 'subj-1' || params[1] === userAId) {
-            return { rows: [{ pseudonym: 'kirkkoherra' }] };
+            return { rows: [{ pseudonym: 'manager' }] };
           }
           return { rows: [] };
+        }
+
+        // the session of this caller (one per key; a new one is made when none is live)
+        if (sql.includes('mcp_identity_sessions')) {
+          if (sql.startsWith('SELECT id, expires_at')) {
+            return { rows: [{ id: 'sess-1', expires_at: new Date(Date.now() + 86400000) }] };
+          }
+          return { rows: [], rowCount: 0 };
+        }
+
+        // a live reference of this session for a subject, if it has one
+        if (sql.includes('SELECT handle FROM mcp_identity_refs')) {
+          const subjectId = params[1];
+          const handle = [...mockRefs.entries()].find(([, sid]) => sid === subjectId)?.[0];
+          return { rows: handle ? [{ handle }] : [] };
         }
 
         // create/lookup ref
@@ -304,7 +318,16 @@ describe('PII-Safe CLI Identity Enforcement', () => {
     expect(result.items).toBeDefined();
     expect(result.items.length).toBeGreaterThanOrEqual(2);
 
-    const userA = result.items.find((/** @type {any} */ u) => u.id === 'pseudo:kirkkoherra');
+    // A listing gives references of this session, never pseudonyms (docs/mcp-unlinkable-identities.md).
+    expect(
+      result.items.every(
+        (/** @type {any} */ u) => u.id === 'self' || String(u.id).startsWith('ref:'),
+      ),
+    ).toBe(true);
+    expect(result.items.some((/** @type {any} */ u) => String(u.id).startsWith('pseudo:'))).toBe(
+      false,
+    );
+    const userA = result.items.find((/** @type {any} */ u) => u.id !== 'self');
     expect(userA).toBeDefined();
     expect(userA).not.toHaveProperty('email');
     expect(userA).not.toHaveProperty('display_name');
@@ -314,8 +337,8 @@ describe('PII-Safe CLI Identity Enforcement', () => {
 
     // Entire output must NOT contain real emails or UUIDs of user A and B
     const fullText = out.join('');
-    expect(fullText).not.toContain('matti.kirkkoherra@evl.fi');
-    expect(fullText).not.toContain('anna.kanttori@evl.fi');
+    expect(fullText).not.toContain('matti.manager@example.org');
+    expect(fullText).not.toContain('anna.koordinaattori@example.org');
     expect(fullText).not.toContain(userAId);
     expect(fullText).not.toContain(userBId);
   });
@@ -336,7 +359,8 @@ describe('PII-Safe CLI Identity Enforcement', () => {
     expect(columns).not.toContain('email');
     expect(columns).not.toContain('display_name');
     expect(columns).not.toContain('phone_number');
-    expect(text).toContain('pseudo:kirkkoherra');
+    expect(text).not.toContain('pseudo:manager');
+    expect(text).toContain('ref:');
   });
 
   it('tunnus users get with pseudo:<alias> resolves and returns sanitized user', async () => {
@@ -345,15 +369,15 @@ describe('PII-Safe CLI Identity Enforcement', () => {
     const { io, out } = createTestIo(tokenPseudoRef);
     io.fetch = fetch;
 
-    const exitCode = await main(['users', 'get', 'pseudo:kirkkoherra', '--json'], io);
+    const exitCode = await main(['users', 'get', 'pseudo:manager', '--json'], io);
     expect(exitCode).toBe(0);
 
     const user = JSON.parse(out.join(''));
-    expect(user.id).toBe('pseudo:kirkkoherra');
+    expect(user.id).toBe('pseudo:manager');
     expect(user).not.toHaveProperty('email');
     expect(user).not.toHaveProperty('display_name');
     expect(user).not.toHaveProperty('phone_number');
-    expect(out.join('')).not.toContain('matti.kirkkoherra@evl.fi');
+    expect(out.join('')).not.toContain('matti.manager@example.org');
   });
 
   it('rejects direct email and name search in restricted mode', async () => {
@@ -362,7 +386,7 @@ describe('PII-Safe CLI Identity Enforcement', () => {
     const { io, errText } = createTestIo(tokenPseudoRef);
     io.fetch = fetch;
 
-    const exitCode = await main(['users', 'list', '--email', 'matti@evl.fi'], io);
+    const exitCode = await main(['users', 'list', '--email', 'matti@example.org'], io);
     expect(exitCode).toBe(1);
     expect(errText.join('')).toContain(
       'Search by direct email or name is disabled in restricted identity mode',
@@ -375,7 +399,7 @@ describe('PII-Safe CLI Identity Enforcement', () => {
     const { io, errText } = createTestIo(tokenRefOnly);
     io.fetch = fetch;
 
-    const badCode = await main(['users', 'get', 'pseudo:kirkkoherra'], io);
+    const badCode = await main(['users', 'get', 'pseudo:manager'], io);
     expect(badCode).toBe(1);
     expect(errText.join('')).toContain('Pseudonym inputs are not allowed in ref_only mode');
   });

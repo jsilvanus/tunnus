@@ -71,4 +71,5 @@ export const REASON_KEYS = Object.freeze([
   'check_unavailable',
   'check_self_delete',
   'check_needs_unselected',
+  'check_label_moved',
 ]);

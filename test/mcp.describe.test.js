@@ -342,27 +342,29 @@ describe('sentencesFor', () => {
   });
 
   it('restricted modes leak no name, address or id', async () => {
-    const items = [
+    // The items are the views of src/mcp/server.js (restrictedView): references already shown as they are.
+    const views = [
       {
         operationId: 'createUser',
         params: {},
-        body: { email: EMAIL, display_name: NAME },
+        body: { email: 'redacted', display_name: 'redacted' },
       },
-      { operationId: 'grantMembership', params: { userId: UUID, groupId: 'choir' } },
+      { operationId: 'grantMembership', params: { userId: 'ref:Kalle', groupId: 'choir' } },
       {
         operationId: 'createGroup',
         params: {},
-        body: { name: 'choir', members: [UUID, EMAIL] },
+        body: { name: 'choir', members: ['ref:Kalle', 'redacted'] },
       },
-      { operationId: 'updateUser', params: { userId: 'pseudo:Kalle' }, body: { email: EMAIL } },
+      {
+        operationId: 'updateUser',
+        params: { userId: 'pseudo:Kalle' },
+        body: { email: 'redacted' },
+      },
       { operationId: 'deleteUser', params: { userId: 'ref:abc123' } },
       { operationId: 'nopeOperation', command: `run for ${EMAIL} ${UUID}` },
     ];
     for (const mode of /** @type {const} */ (['pseudo_ref', 'ref_only'])) {
-      const sentences = await sentencesFor(items, {
-        mode,
-        representUser: async (value) => (value === UUID ? 'ref:Kalle' : 'redacted'),
-      });
+      const sentences = await sentencesFor(views, { mode });
       const text = sentences.join('\n');
       expect(text).not.toContain(NAME);
       expect(text).not.toContain(EMAIL);
@@ -572,11 +574,11 @@ describe('readable details of the sentences', () => {
       [
         {
           operationId: 'updateUser',
-          params: { userId: UUID },
+          params: { userId: 'ref:abc' },
           body: { status: 'disabled', is_admin: true, title: 'Vicar' },
         },
       ],
-      { mode: 'ref_only', representUser: async () => 'ref:abc' },
+      { mode: 'ref_only' },
     );
     expect(text).toBe('Update ref:abc: disable, make administrator, change title to redacted');
   });

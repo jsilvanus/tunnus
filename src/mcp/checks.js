@@ -3,6 +3,7 @@ import { listOperations } from '../admin/spec.js';
 import { hasPrivilegedPart } from '../agentRules.js';
 import { clientOperations } from '../client/operations.js';
 import { reason } from './reasons.js';
+import { MASKED_REFERENCE_PREFIX } from './identity.js';
 
 /**
  * Checks run before an entry is staged, and again before a web run (docs/cli-mcp.md, "Checks").
@@ -24,6 +25,10 @@ import { reason } from './reasons.js';
  * stages. The Changes page (not neutral) shows that conflict before anything runs.
  *
  * The GET calls made for checking are internal reads: the API does not audit them (see docs/cli-mcp.md).
+ *
+ * In the restricted identity modes an earlier entry's user reference may be `ref:masked_<n>` (see
+ * maskEarlierEntries in identity.js): an unknown user, never read, never missing. A `subject:` value
+ * (an unlinked identity in createUser) is not a user yet and is not checked either.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -246,7 +251,11 @@ export async function checkEntries(
       return { rec, exists: rec.exists, by: rec.exists ? (rec.emailBy ?? rec.by) : rec.by };
     }
     // A pseudo:/ref: reference this module may not resolve (no identity object locally): unknown.
-    const body = REFERENCE.test(text) ? await read('getUser', { userId: text }) : null;
+    // A masked reference (an earlier entry of another form, see identity.js) is never read.
+    const body =
+      REFERENCE.test(text) && !text.startsWith(MASKED_REFERENCE_PREFIX)
+        ? await read('getUser', { userId: text })
+        : null;
     if (body) {
       const rec = liveUser(body);
       return { rec, exists: rec.exists, by: rec.by };

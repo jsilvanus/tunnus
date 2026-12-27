@@ -2,6 +2,8 @@ import { ApiError } from '../client/http.js';
 import { audit } from '../audit.js';
 import { BUSY, LOCK_NOT_AVAILABLE, runCapFor, tryStartRun, withStateRow } from './stateRow.js';
 import { MAX_STAGED } from './entries.js';
+import { movedLabelEntries } from './identity.js';
+import { reason, reasonText } from './reasons.js';
 
 /**
  * @typedef {import('../client/mcpState.js').StagedAction} StagedAction
@@ -286,9 +288,23 @@ export async function executeDbMcpCommitList(pool, { userId, callApi, opsById, i
     /** @type {any[]} */
     const executed = [];
     const remaining = [...list];
+    // Labels that moved since staging: their entries do not run (read in this transaction).
+    const moved = await movedLabelEntries(client, userId, list);
 
     while (remaining.length > 0) {
       const item = remaining[0];
+      if (moved.has(item.id)) {
+        await client.query(
+          'UPDATE mcp_state SET commit_list = $1::jsonb, updated_at = now() WHERE user_id = $2',
+          [JSON.stringify(remaining), userId],
+        );
+        await client.query('COMMIT');
+        return {
+          ok: false,
+          error: `${reasonText(reason('check_label_moved'))} (${item.id})`,
+          executed,
+        };
+      }
       const op = opsById.get(item.operationId);
       if (!op) {
         await client.query(

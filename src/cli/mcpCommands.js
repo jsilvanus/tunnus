@@ -31,6 +31,15 @@ const MCP_HELP = `Usage:
 `;
 
 /**
+ * A staged entry without its `identity` record (the session key is never printed).
+ * @param {any} item
+ * @returns {any}
+ */
+function withoutIdentityRecord(item) {
+  return Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'identity'));
+}
+
+/**
  * @param {NodeJS.ReadableStream} stdin
  * @returns {Promise<string>}
  */
@@ -166,7 +175,9 @@ export async function handleMcpCli(words, rest, globals, io, operations, config)
 
   if (action === 'list' || action === 'commit-list') {
     if (globals.json) {
-      out.write(`${JSON.stringify(state.commitList, null, 2)}\n`);
+      // The identity record (session key included) is for the local program only: never printed.
+      const listed = state.commitList.map((item) => withoutIdentityRecord(item));
+      out.write(`${JSON.stringify(listed, null, 2)}\n`);
       return 0;
     }
     if (state.commitList.length === 0) {
@@ -229,11 +240,13 @@ export async function handleMcpCli(words, rest, globals, io, operations, config)
       }
     }
 
-    const client = createApiClient({
-      url: config.url,
-      token: config.token,
-      fetch: io.fetch,
-    });
+    // An entry staged by the local program in a restricted mode runs with the session it was staged in.
+    // Other entries use TUNNUS_IDENTITY_SESSION when it is set, else no session header.
+    /** @param {any} item @returns {Record<string, string>} */
+    const sessionHeaders = (item) => {
+      const key = item.identity?.sessionKey ?? io.env.TUNNUS_IDENTITY_SESSION;
+      return typeof key === 'string' && key ? { 'Tunnus-Identity-Session': key } : {};
+    };
 
     const results = [];
     while (state.commitList.length > 0) {
@@ -243,6 +256,12 @@ export async function handleMcpCli(words, rest, globals, io, operations, config)
         err.write(`Unknown operation ${item.operationId} for staged action ${item.id}\n`);
         return 1;
       }
+      const client = createApiClient({
+        url: config.url,
+        token: config.token,
+        fetch: io.fetch,
+        headers: sessionHeaders(item),
+      });
       try {
         const res = await client.call(op, {
           params: item.params,

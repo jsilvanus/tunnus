@@ -1,13 +1,51 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { AgentAccountError } from '../agentRules.js';
+import { audit } from '../audit.js';
 
 export const MCP_IDENTITY_MODES = Object.freeze(['open', 'pseudo_ref', 'ref_only']);
 export const DEFAULT_MCP_REF_TTL_MS = 24 * 60 * 60 * 1000;
+/**
+ * The value a person or an identifying string is shown as in a restricted identity mode when no
+ * safe representation exists. It is the same for every such case, and a client cannot pass it back.
+ */
+export const REDACTED_MCP_USER = 'redacted';
+export const MAX_SPOKEN_FORMS = 10;
+export const MAX_PSEUDONYM_LENGTH = 100;
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * An address in free text: letters of any script, digits, and the local-part marks an address can
+ * carry (dot, underscore, percent, plus, hyphen, apostrophes). Used for labels, audit text and errors.
+ */
+export const EMAIL_ADDRESS_PATTERN = /[\p{L}\p{N}._%+'\u2019-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/giu;
+
+/** Audit target types whose id is not a person and may be shown in restricted answers. */
+const SHOWN_TARGET_TYPES = ['group', 'group_rule', 'client', 'service', 'signing_key'];
 
 /** @param {string} value */
 function normalizeAlias(value) {
   return value.trim().normalize('NFKC').toLocaleLowerCase('en-US');
 }
+
+/** @param {string} key */
+export function hashIdentitySession(key) {
+  return createHash('sha256').update(String(key), 'utf8').digest('hex');
+}
+
+/**
+ * An error with a machine-readable code, mapped by the router to the API error.
+ * @param {string} code
+ * @param {string} message
+ */
+function identityError(code, message) {
+  const err = new Error(message);
+  /** @type {any} */ (err).code = code;
+  return err;
+}
+
+const UNKNOWN_REFERENCE = () =>
+  identityError('unknown_reference', 'Unknown or expired user reference');
 
 /** @param {{ ownerUserId: string, authKind: 'oauth' | 'admin_token', authClientKey: string }} scope */
 function assertScope(scope) {
@@ -22,6 +60,7 @@ function assertScope(scope) {
 
 /**
  * Read the mode on every request. Missing settings preserve the open-mode compatibility default.
+ * Also removes this scope's expired identity sessions (and with them their references).
  * @param {import('pg').Pool} pool
  * @param {{ ownerUserId: string, authKind: 'oauth' | 'admin_token', authClientKey: string }} scope
  */
@@ -32,6 +71,11 @@ export async function getMcpIdentitySettings(pool, scope) {
       WHERE owner_user_id = $1 AND auth_kind = $2 AND auth_client_key = $3
         AND (expires_at < now() - interval '30 days'
           OR revoked_at < now() - interval '30 days')`,
+    [scope.ownerUserId, scope.authKind, scope.authClientKey],
+  );
+  await pool.query(
+    `DELETE FROM mcp_identity_sessions
+      WHERE owner_user_id = $1 AND auth_kind = $2 AND auth_client_key = $3 AND expires_at < now()`,
     [scope.ownerUserId, scope.authKind, scope.authClientKey],
   );
   const { rows } = await pool.query(
@@ -99,77 +143,23 @@ export async function ensureMcpIdentitySubject(pool, scope, userId) {
 }
 
 /**
- * Resolve a typed alias/reference to an owner-owned identity subject (linked or external).
+ * The subject behind a `subject:<id>` value, which only the internal commit path passes on. The
+ * subject must belong to the owner.
  * @param {import('pg').Pool} pool
- * @param {ReturnType<typeof scopeOf>} scope
- * @param {string} identifier
- * @param {'pseudo_ref' | 'ref_only'} [mode]
+ * @param {string} ownerUserId
+ * @param {string} value
  */
-export async function resolveMcpSubjectReference(pool, scope, identifier, mode = 'pseudo_ref') {
-  assertScope(scope);
-  if (typeof identifier !== 'string') throw new Error('Invalid user reference');
-  let subject;
-  if (identifier.startsWith('pseudo:') && mode !== 'ref_only') {
-    const alias = identifier.slice(7).trim();
-    if (!alias) throw new Error('Unknown user reference');
-    const found = await pool.query(
-      `SELECT s.id, s.tunnus_user_id, s.label, p.pseudonym
-         FROM mcp_pseudonyms p
-         JOIN mcp_identity_subjects s ON s.id = p.subject_id AND s.owner_user_id = p.owner_user_id
-        WHERE p.owner_user_id = $1 AND p.normalized_pseudonym = $2`,
-      [scope.ownerUserId, normalizeAlias(alias)],
-    );
-    subject = found.rows[0];
-  } else if (identifier.startsWith('ref:')) {
-    const handle = identifier.slice(4);
-    const params = [scope.ownerUserId, handle];
-    let scopeClause = '';
-    if (scope.authKind && scope.authClientKey && scope.authClientKey !== 'internal') {
-      params.push(scope.authKind, scope.authClientKey);
-      scopeClause = `AND r.auth_kind = $3 AND r.auth_client_key = $4`;
-    }
-    const found = await pool.query(
-      `SELECT s.id, s.tunnus_user_id, s.label
-         FROM mcp_identity_refs r
-         JOIN mcp_identity_subjects s ON s.id = r.subject_id AND s.owner_user_id = r.owner_user_id
-        WHERE r.owner_user_id = $1 AND r.handle = $2
-          ${scopeClause}
-          AND r.revoked_at IS NULL AND r.expires_at > now()`,
-      params,
-    );
-    subject = found.rows[0];
-  } else {
-    throw new Error('User reference must use pseudo: or ref: syntax');
-  }
-  if (!subject) throw new Error('Unknown or expired user reference');
-  return subject;
+export async function resolveStoredSubject(pool, ownerUserId, value) {
+  const id = typeof value === 'string' && value.startsWith('subject:') ? value.slice(8) : '';
+  if (!UUID_PATTERN.test(id)) throw UNKNOWN_REFERENCE();
+  const { rows } = await pool.query(
+    `SELECT id, owner_user_id, tunnus_user_id, label, notes
+       FROM mcp_identity_subjects WHERE id = $1 AND owner_user_id = $2`,
+    [id, ownerUserId],
+  );
+  if (!rows[0]) throw UNKNOWN_REFERENCE();
+  return rows[0];
 }
-
-/**
- * Resolve a typed alias/reference to a linked Tunnus user. External subjects intentionally cannot
- * be used for operations that require an account.
- * @param {import('pg').Pool} pool
- * @param {ReturnType<typeof scopeOf>} scope
- * @param {string} identifier
- * @param {'pseudo_ref' | 'ref_only'} mode
- */
-export async function resolveMcpUserReference(pool, scope, identifier, mode) {
-  const subject = await resolveMcpSubjectReference(pool, scope, identifier, mode);
-  if (!subject.tunnus_user_id) {
-    const err = new Error('This identity is not linked to a Tunnus account');
-    /** @type {any} */ (err).code = 'target_not_linked';
-    throw err;
-  }
-  return subject.tunnus_user_id;
-}
-
-/**
- * The value an agent (or an unknown id) is shown as in a restricted identity mode. It is the same for
- * every such id, and a client cannot pass it back as a reference.
- */
-export const REDACTED_MCP_USER = 'redacted';
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * True for the id of an existing person account (never an agent, never a malformed id).
@@ -185,127 +175,386 @@ async function isLinkablePerson(pool, userId) {
   return rows.length > 0;
 }
 
+/** Marks a form that was supplied for one subject in two different spellings within one call. */
+const AMBIGUOUS = Symbol('ambiguous');
+
 /**
- * Get the preferred alias for a linked user, creating a temporary ref when necessary.
+ * The per-request identity context. It holds the mode and the session of the caller. Each tool
+ * call or request takes its own object from `begin()`: forms and pending work are not shared.
  * @param {import('pg').Pool} pool
- * @param {ReturnType<typeof scopeOf>} scope
- * @param {string} userId
- * @param {'pseudo_ref' | 'ref_only'} mode
- * @param {{ now?: Date, ttlMs?: number }} [options]
+ * @param {{ scope: { ownerUserId: string, authKind: 'oauth' | 'admin_token', authClientKey: string }, mode: 'open' | 'pseudo_ref' | 'ref_only', sessionKey?: string | null }} input
  */
-export async function representMcpUser(pool, scope, userId, mode, options = {}) {
+export async function createIdentityContext(pool, { scope, mode, sessionKey = null }) {
   assertScope(scope);
-  // Agents are never linked to an identity, and a missing or malformed id has no person behind it.
-  // Both are represented by the fixed value, so no agent id, name, address or owner is shown.
-  if (!(await isLinkablePerson(pool, userId))) return REDACTED_MCP_USER;
-  const subject = await ensureMcpIdentitySubject(pool, scope, userId);
-  if (mode === 'pseudo_ref') {
-    const aliases = await pool.query(
-      `SELECT pseudonym FROM mcp_pseudonyms
-        WHERE owner_user_id = $1 AND subject_id = $2 AND is_preferred = true LIMIT 1`,
-      [scope.ownerUserId, subject.id],
-    );
-    if (aliases.rows[0]) return `pseudo:${aliases.rows[0].pseudonym}`;
-  }
-  const active = await pool.query(
-    `SELECT handle FROM mcp_identity_refs
-      WHERE owner_user_id = $1 AND auth_kind = $2 AND auth_client_key = $3
-        AND subject_id = $4 AND revoked_at IS NULL AND expires_at > now()
-      ORDER BY created_at DESC LIMIT 1`,
-    [scope.ownerUserId, scope.authKind, scope.authClientKey, subject.id],
-  );
-  if (active.rows[0]) return `ref:${active.rows[0].handle}`;
-  const handle = randomBytes(32).toString('base64url');
-  const now = options.now ?? new Date();
-  const expiresAt = new Date(now.getTime() + (options.ttlMs ?? DEFAULT_MCP_REF_TTL_MS));
-  await pool.query(
-    `INSERT INTO mcp_identity_refs
-       (owner_user_id, auth_kind, auth_client_key, subject_id, handle, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [scope.ownerUserId, scope.authKind, scope.authClientKey, subject.id, handle, expiresAt],
-  );
-  return `ref:${handle}`;
+  if (!MCP_IDENTITY_MODES.includes(mode)) throw new Error('Invalid MCP identity mode');
+  const sessionHash =
+    sessionKey === null || sessionKey === undefined ? null : hashIdentitySession(sessionKey);
+  return {
+    mode,
+    sessionHash,
+    /** @returns {IdentityCall} */
+    begin: () => createCall(pool, scope, mode, sessionHash),
+    /**
+     * The owner's labels now: `pseudo:<label>` to the subject it points at. Owner-scoped.
+     * @returns {Promise<Map<string, string>>}
+     */
+    currentLabels: () => currentLabelMap(pool, scope.ownerUserId),
+  };
 }
 
-const AUDIT_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 /**
- * An address in free text: letters of any script, digits, and the local-part marks an address can
- * carry (dot, underscore, percent, plus, hyphen, apostrophes). Used for audit details and error text.
+ * No row lock is taken here. A run calls the admin API over another connection, and that call may
+ * delete the owner's labels (cascade from deleteUser): a lock held by the run would wait for itself.
+ * @param {import('pg').Pool | import('pg').PoolClient} db
+ * @param {string} ownerUserId
+ * @returns {Promise<Map<string, string>>}
  */
-export const EMAIL_ADDRESS_PATTERN = /[\p{L}\p{N}._%+'\u2019-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/giu;
-/**
- * Keys that name a user in audit details (`user_id`, `actor_user_id`, `owner_user_id`, `granted_by`,
- * `created_by`, and any other `*_by` writer), in snake_case or camelCase.
- */
-const USER_ID_KEY = /(user_?id|_by|[a-z]By)$/i;
-
-/**
- * Restricted modes: replace every user id and address in free-form audit details (nested objects
- * and arrays too) with the caller's representation of that user. Under a user-identifying key
- * (see USER_ID_KEY) the value is always replaced, even when the user no longer exists; then it is
- * REDACTED_MCP_USER. An address or id in free text that is not a user's is left alone unless it is
- * an address, which becomes REDACTED_MCP_USER. Other ids (groups, tokens) are kept.
- * Only strings are changed; numbers are left as they are.
- * @param {import('pg').Pool} pool
- * @param {ReturnType<typeof scopeOf>} scope
- * @param {'pseudo_ref' | 'ref_only'} mode
- * @param {unknown} details
- * @returns {Promise<unknown>}
- */
-export async function projectAuditDetails(pool, scope, mode, details) {
-  /** @type {Set<string>} */
-  const ids = new Set();
-  /** @type {Set<string>} */
-  const emails = new Set();
-  const collect = (/** @type {unknown} */ value, /** @type {string | null} */ key) => {
-    if (typeof value === 'string') {
-      for (const m of value.matchAll(AUDIT_UUID)) ids.add(m[0].toLowerCase());
-      for (const m of value.matchAll(EMAIL_ADDRESS_PATTERN)) emails.add(m[0].toLowerCase());
-      if (key !== null && USER_ID_KEY.test(key)) {
-        // A user-identifying value that is neither an id nor an address is still redacted below.
-        if (value) ids.add(value.toLowerCase());
-      }
-    } else if (Array.isArray(value)) value.forEach((item) => collect(item, key));
-    else if (value && typeof value === 'object') {
-      for (const [k, v] of Object.entries(value)) collect(v, k);
-    }
-  };
-  collect(details, null);
-  if (ids.size === 0 && emails.size === 0) return details;
-
-  // Ids are looked up as uuid, so only well-formed ids are queried.
-  const validIds = [...ids].filter((id) => UUID_PATTERN.test(id));
-  const { rows } = await pool.query(
-    'SELECT id, lower(email) AS email FROM users WHERE id = ANY($1::uuid[]) OR lower(email) = ANY($2::text[])',
-    [validIds, [...emails]],
+export async function currentLabelMap(db, ownerUserId) {
+  const { rows } = await db.query(
+    `SELECT p.pseudonym, s.id AS subject_id
+       FROM mcp_pseudonyms p
+       JOIN mcp_identity_subjects s ON s.id = p.subject_id AND s.owner_user_id = p.owner_user_id
+      WHERE p.owner_user_id = $1`,
+    [ownerUserId],
   );
-  /** @type {Map<string, string>} */
-  const replacement = new Map();
-  for (const row of rows) {
-    const value = await representMcpUser(pool, scope, row.id, mode);
-    replacement.set(row.id.toLowerCase(), value);
-    if (row.email) replacement.set(row.email, value);
+  return new Map(rows.map((row) => [`pseudo:${row.pseudonym}`, String(row.subject_id)]));
+}
+
+/**
+ * The staged entries (with an `identity` record) whose label no longer points at the subject it was
+ * staged with. Such an entry does not run (`check_label_moved`). Reads the labels in the caller's
+ * transaction, without a lock (see currentLabelMap). A move of a label is made by a page that takes
+ * the owner's `mcp_state` row through withStateRow, so it waits for a run that holds that row: the
+ * labels cannot change between the check and the run.
+ * @param {import('pg').Pool | import('pg').PoolClient} db
+ * @param {string} ownerUserId
+ * @param {Array<{ id: string, identity?: { labels?: Record<string, string> } | null }>} items
+ * @returns {Promise<Set<string>>} the ids of the moved entries
+ */
+export async function movedLabelEntries(db, ownerUserId, items) {
+  /** @type {Array<{ id: string, labels: Record<string, string> }>} */
+  const withLabels = [];
+  for (const item of items) {
+    const labels = item.identity?.labels ?? {};
+    if (Object.keys(labels).length > 0) withLabels.push({ id: item.id, labels });
   }
-  for (const email of emails) {
-    if (!replacement.has(email)) replacement.set(email, REDACTED_MCP_USER);
-  }
-  /** @param {string} token */
-  const swap = (/** @type {string} */ token) => replacement.get(token.toLowerCase()) ?? token;
-  /** @type {(value: unknown, key: string | null) => any} */
-  const walk = (value, key) => {
-    if (typeof value === 'string') {
-      if (key !== null && USER_ID_KEY.test(key)) {
-        return replacement.get(value.toLowerCase()) ?? REDACTED_MCP_USER;
+  const moved = new Set();
+  if (withLabels.length === 0) return moved;
+  const current = await currentLabelMap(db, ownerUserId);
+  for (const { id, labels } of withLabels) {
+    for (const [label, subjectId] of Object.entries(labels)) {
+      if (current.get(label) !== subjectId) {
+        moved.add(id);
+        break;
       }
-      return value.replace(AUDIT_UUID, swap).replace(EMAIL_ADDRESS_PATTERN, swap);
     }
-    if (Array.isArray(value)) return value.map((item) => walk(item, key));
-    if (value && typeof value === 'object') {
-      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, k)]));
-    }
-    return value;
+  }
+  return moved;
+}
+
+/**
+ * @typedef {{
+ *   mode: 'open' | 'pseudo_ref' | 'ref_only',
+ *   sessionHash: string | null,
+ *   labels: Map<string, string>,
+ *   lookups: { userId: string, pseudonymId: string }[],
+ *   resolveUser: (value: string, options?: { allowUnlinked?: boolean }) => Promise<string>,
+ *   representUser: (userId: string, options?: { listing?: boolean }) => Promise<string>,
+ * }} IdentityCall
+ */
+
+/**
+ * @param {import('pg').Pool} pool
+ * @param {{ ownerUserId: string, authKind: 'oauth' | 'admin_token', authClientKey: string }} scope
+ * @param {'open' | 'pseudo_ref' | 'ref_only'} mode
+ * @param {string | null} sessionHash
+ * @returns {IdentityCall}
+ */
+function createCall(pool, scope, mode, sessionHash) {
+  const owner = scope.ownerUserId;
+  /** @type {Map<string, string | typeof AMBIGUOUS>} subject id -> form the caller supplied */
+  const forms = new Map();
+  /** @type {Map<string, string>} */
+  const labels = new Map();
+  /** @type {{ userId: string, pseudonymId: string }[]} */
+  const lookups = [];
+  /** @type {Promise<{ id: string, expires_at: Date }> | null} */
+  let sessionPromise = null;
+  /** @type {Map<string, Promise<string>>} */
+  const pending = new Map();
+
+  /** @param {string} subjectId @param {string} form */
+  const noteForm = (subjectId, form) => {
+    const previous = forms.get(subjectId);
+    if (previous === undefined) forms.set(subjectId, form);
+    else if (previous !== form) forms.set(subjectId, AMBIGUOUS);
   };
-  return walk(details, null);
+
+  const requireSessionHash = () => {
+    if (sessionHash === null) {
+      throw identityError(
+        'identity_session_required',
+        'This client keeps no session, so it cannot use references',
+      );
+    }
+    return sessionHash;
+  };
+
+  /** The session row of this caller. An expired row of the same key is replaced (a new generation). */
+  const ensureSession = () => {
+    const hash = requireSessionHash();
+    if (!sessionPromise) {
+      sessionPromise = (async () => {
+        const key = [owner, scope.authKind, scope.authClientKey, hash];
+        await pool.query(
+          `DELETE FROM mcp_identity_sessions
+            WHERE owner_user_id = $1 AND auth_kind = $2 AND auth_client_key = $3
+              AND session_hash = $4 AND expires_at <= now()`,
+          key,
+        );
+        await pool.query(
+          `INSERT INTO mcp_identity_sessions
+             (owner_user_id, auth_kind, auth_client_key, session_hash, expires_at)
+           VALUES ($1, $2, $3, $4, now() + ($5::bigint * interval '1 millisecond'))
+           ON CONFLICT (owner_user_id, auth_kind, auth_client_key, session_hash) DO NOTHING`,
+          [...key, DEFAULT_MCP_REF_TTL_MS],
+        );
+        const { rows } = await pool.query(
+          `SELECT id, expires_at FROM mcp_identity_sessions
+            WHERE owner_user_id = $1 AND auth_kind = $2 AND auth_client_key = $3
+              AND session_hash = $4`,
+          key,
+        );
+        return rows[0];
+      })();
+    }
+    return sessionPromise;
+  };
+
+  /**
+   * The live reference of this session for a subject, if it has one.
+   * @param {string} handle
+   * @returns {Promise<{ subject_id: string, tunnus_user_id: string | null } | null>}
+   */
+  const resolveRef = async (handle) => {
+    const hash = requireSessionHash();
+    const { rows } = await pool.query(
+      `SELECT r.id, r.session_id, r.manual, s.id AS subject_id, s.tunnus_user_id,
+              sess.session_hash, (sess.expires_at > now()) AS session_live
+         FROM mcp_identity_refs r
+         JOIN mcp_identity_subjects s ON s.id = r.subject_id AND s.owner_user_id = r.owner_user_id
+         LEFT JOIN mcp_identity_sessions sess
+           ON sess.id = r.session_id AND sess.owner_user_id = r.owner_user_id
+          AND sess.auth_kind = r.auth_kind AND sess.auth_client_key = r.auth_client_key
+        WHERE r.owner_user_id = $1 AND r.auth_kind = $2 AND r.auth_client_key = $3
+          AND r.handle = $4 AND r.revoked_at IS NULL AND r.expires_at > now()`,
+      [owner, scope.authKind, scope.authClientKey, handle],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    if (row.session_id === null) {
+      // A reference made by hand on the pseudonyms page belongs to no session until its first use.
+      if (!row.manual) return null;
+      const session = await ensureSession();
+      const bound = await pool.query(
+        `UPDATE mcp_identity_refs SET session_id = $2, updated_at = now()
+          WHERE id = $1 AND session_id IS NULL RETURNING id`,
+        [row.id, session.id],
+      );
+      if (!bound.rowCount) return null;
+    } else if (row.session_hash !== hash || row.session_live !== true) {
+      return null;
+    }
+    return { subject_id: row.subject_id, tunnus_user_id: row.tunnus_user_id };
+  };
+
+  /**
+   * @param {string} value
+   * @param {{ allowUnlinked?: boolean }} [options]
+   * @returns {Promise<string>} the user id; `subject:<id>` for an unlinked subject when allowUnlinked
+   */
+  const resolveUser = async (value, options = {}) => {
+    if (typeof value !== 'string') throw UNKNOWN_REFERENCE();
+    const allowUnlinked = options.allowUnlinked === true;
+    if (value === 'self') {
+      if (allowUnlinked) {
+        throw identityError(
+          'target_already_linked',
+          'This identity is already linked to a Tunnus account',
+        );
+      }
+      return owner;
+    }
+    /** @type {{ id: string, tunnus_user_id: string | null } | null} */
+    let subject = null;
+    /** @type {string | null} */
+    let pseudonymId = null;
+    if (value.startsWith('pseudo:') && mode !== 'ref_only') {
+      const { rows } = await pool.query(
+        `SELECT p.id AS pseudonym_id, s.id AS subject_id, s.tunnus_user_id
+           FROM mcp_pseudonyms p
+           JOIN mcp_identity_subjects s ON s.id = p.subject_id AND s.owner_user_id = p.owner_user_id
+          WHERE p.owner_user_id = $1 AND p.pseudonym = $2`,
+        [owner, value.slice(7)],
+      );
+      if (rows[0]) {
+        subject = { id: rows[0].subject_id, tunnus_user_id: rows[0].tunnus_user_id };
+        pseudonymId = rows[0].pseudonym_id;
+        labels.set(value, subject.id);
+      }
+    } else if (value.startsWith('ref:')) {
+      const found = await resolveRef(value.slice(4));
+      if (found) subject = { id: found.subject_id, tunnus_user_id: found.tunnus_user_id };
+    }
+    if (!subject) throw UNKNOWN_REFERENCE();
+    // A subject that is the owner is unknown: the owner is only ever `self`.
+    if (subject.tunnus_user_id === owner) throw UNKNOWN_REFERENCE();
+    noteForm(subject.id, value);
+    if (allowUnlinked) {
+      if (subject.tunnus_user_id) {
+        throw identityError(
+          'target_already_linked',
+          'This identity is already linked to a Tunnus account',
+        );
+      }
+      return `subject:${subject.id}`;
+    }
+    if (!subject.tunnus_user_id) {
+      throw identityError('target_not_linked', 'This identity is not linked to a Tunnus account');
+    }
+    if (pseudonymId !== null) {
+      lookups.push({ userId: subject.tunnus_user_id, pseudonymId });
+    }
+    return subject.tunnus_user_id;
+  };
+
+  /**
+   * @param {string} subjectId
+   * @returns {Promise<string>}
+   */
+  const referenceFor = async (subjectId) => {
+    const session = await ensureSession();
+    const find = () =>
+      pool.query(
+        `SELECT handle FROM mcp_identity_refs
+          WHERE session_id = $1 AND subject_id = $2 AND revoked_at IS NULL AND NOT manual
+            AND expires_at > now()
+          LIMIT 1`,
+        [session.id, subjectId],
+      );
+    const existing = await find();
+    if (existing.rows[0]) return `ref:${existing.rows[0].handle}`;
+    await pool.query(
+      `INSERT INTO mcp_identity_refs
+         (owner_user_id, auth_kind, auth_client_key, subject_id, handle, expires_at, session_id, manual)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, false)
+       ON CONFLICT (session_id, subject_id)
+         WHERE revoked_at IS NULL AND NOT manual AND session_id IS NOT NULL
+         DO NOTHING`,
+      [
+        owner,
+        scope.authKind,
+        scope.authClientKey,
+        subjectId,
+        randomBytes(32).toString('base64url'),
+        session.expires_at,
+        session.id,
+      ],
+    );
+    const { rows } = await find();
+    if (!rows[0]) throw new Error('Could not create a reference');
+    return `ref:${rows[0].handle}`;
+  };
+
+  /** @param {string} userId @param {boolean} listing */
+  const representOne = async (userId, listing) => {
+    if (!(await isLinkablePerson(pool, userId))) return REDACTED_MCP_USER;
+    const subject = await ensureMcpIdentitySubject(pool, scope, userId);
+    if (!listing && forms.has(subject.id)) {
+      const form = forms.get(subject.id);
+      return form === AMBIGUOUS ? REDACTED_MCP_USER : /** @type {string} */ (form);
+    }
+    return referenceFor(subject.id);
+  };
+
+  /**
+   * How one person is shown in this call: `self` for the owner, the form the caller used for this
+   * person, or else a reference of this session. Listings always give references.
+   * @param {string} userId
+   * @param {{ listing?: boolean }} [options]
+   */
+  const representUser = (userId, options = {}) => {
+    if (typeof userId === 'string' && userId.toLowerCase() === owner.toLowerCase()) {
+      return Promise.resolve('self');
+    }
+    const listing = options.listing === true;
+    const key = `${String(userId).toLowerCase()}|${listing ? 'list' : 'one'}`;
+    if (!pending.has(key)) pending.set(key, representOne(String(userId), listing));
+    return /** @type {Promise<string>} */ (pending.get(key));
+  };
+
+  return {
+    mode,
+    sessionHash,
+    labels,
+    lookups,
+    resolveUser,
+    representUser,
+  };
+}
+
+/**
+ * Write one audit event for a read that named a person by pseudonym. Throws when it cannot be written.
+ * @param {import('pg').Pool} pool
+ * @param {{ ownerUserId: string, userId: string | null, pseudonymId: string, operation: string, ip?: string | null }} input
+ */
+export async function recordPseudonymLookup(
+  pool,
+  { ownerUserId, userId, pseudonymId, operation, ip = null },
+) {
+  await audit(pool, {
+    actorUserId: ownerUserId,
+    action: 'mcp.pseudonym_lookup',
+    targetType: 'user',
+    targetId: userId ?? undefined,
+    ip,
+    details: { operation, pseudonym_id: pseudonymId },
+  });
+}
+
+/**
+ * The owner's labels for the people they name, alphabetically. The owner's own subject is left out.
+ * `value` is the exact text to pass back.
+ * @param {import('pg').Pool} pool
+ * @param {string} ownerUserId
+ * @returns {Promise<{ label: string, value: string, spoken_forms: string[] }[]>}
+ */
+export async function listPseudonyms(pool, ownerUserId) {
+  const { rows } = await pool.query(
+    `SELECT p.pseudonym, p.spoken_forms
+       FROM mcp_pseudonyms p
+       JOIN mcp_identity_subjects s ON s.id = p.subject_id AND s.owner_user_id = p.owner_user_id
+      WHERE p.owner_user_id = $1 AND (s.tunnus_user_id IS NULL OR s.tunnus_user_id <> $1)`,
+    [ownerUserId],
+  );
+  return rows
+    .map((row) => ({
+      label: row.pseudonym,
+      value: `pseudo:${row.pseudonym}`,
+      spoken_forms: [...row.spoken_forms],
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+}
+
+/**
+ * Hash that orders one listing: the first page draws the seed, every later page repeats it.
+ * @param {string} seed hex
+ * @param {string} userId
+ */
+export function listingHash(seed, userId) {
+  return createHash('sha256')
+    .update(seed + String(userId).toLowerCase(), 'utf8')
+    .digest('hex');
 }
 
 /**
@@ -317,7 +566,8 @@ export async function listMcpIdentityDirectory(pool, ownerUserId) {
   const { rows } = await pool.query(
     `SELECT s.id AS subject_id, s.tunnus_user_id, s.label, s.notes, s.created_at, u.email, u.display_name,
             COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
-              'id', p.id, 'pseudonym', p.pseudonym, 'is_preferred', p.is_preferred
+              'id', p.id, 'pseudonym', p.pseudonym, 'is_preferred', p.is_preferred,
+              'spoken_forms', to_jsonb(p.spoken_forms)
             )) FILTER (WHERE p.id IS NOT NULL), '[]'::jsonb) AS pseudonyms,
             COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
               'id', r.id, 'handle', r.handle, 'auth_kind', r.auth_kind,
@@ -337,7 +587,7 @@ export async function listMcpIdentityDirectory(pool, ownerUserId) {
 }
 
 /**
- * Create a temporary reference manually for a linked Tunnus user.
+ * Create a temporary reference manually for a linked Tunnus user. It belongs to no session until used.
  * @param {import('pg').Pool} pool
  * @param {{ ownerUserId: string, authKind: 'oauth' | 'admin_token', authClientKey: string }} scope
  * @param {string} userId
@@ -349,8 +599,8 @@ export async function createMcpIdentityRef(pool, scope, userId, options = {}) {
   const expiresAt = new Date(Date.now() + (options.ttlMs ?? DEFAULT_MCP_REF_TTL_MS));
   const { rows } = await pool.query(
     `INSERT INTO mcp_identity_refs
-       (owner_user_id, auth_kind, auth_client_key, subject_id, handle, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6)
+       (owner_user_id, auth_kind, auth_client_key, subject_id, handle, expires_at, manual)
+     VALUES ($1, $2, $3, $4, $5, $6, true)
      RETURNING id, handle, expires_at`,
     [scope.ownerUserId, scope.authKind, scope.authClientKey, subject.id, handle, expiresAt],
   );
@@ -358,7 +608,8 @@ export async function createMcpIdentityRef(pool, scope, userId, options = {}) {
 }
 
 /**
- * Extend an active reference by 24 hours from now. Expired references cannot be revived.
+ * Extend an active reference by 24 hours from now, and its session with it. Expired references
+ * cannot be revived.
  * @param {import('pg').Pool} pool
  * @param {{ ownerUserId: string, refId: string }} input
  */
@@ -366,10 +617,19 @@ export async function extendMcpIdentityRef(pool, { ownerUserId, refId }) {
   const { rows } = await pool.query(
     `UPDATE mcp_identity_refs SET expires_at = GREATEST(expires_at, now()) + interval '24 hours', updated_at = now()
       WHERE id = $1 AND owner_user_id = $2 AND revoked_at IS NULL AND expires_at > now()
-      RETURNING id, expires_at`,
+      RETURNING id, expires_at, session_id`,
     [refId, ownerUserId],
   );
-  return rows[0] ?? null;
+  const row = rows[0];
+  if (!row) return null;
+  if (row.session_id) {
+    await pool.query(
+      `UPDATE mcp_identity_sessions SET expires_at = GREATEST(expires_at, $2::timestamptz)
+        WHERE id = $1`,
+      [row.session_id, row.expires_at],
+    );
+  }
+  return { id: row.id, expires_at: row.expires_at };
 }
 
 /**
@@ -404,16 +664,39 @@ export async function createMcpIdentitySubject(
 }
 
 /**
- * Add an alias to an owner-owned subject. Preferred aliases are unique per subject.
+ * A label or spoken form as the owner types it: no control characters, no e-mail address, runs of
+ * spaces collapsed. Returns the cleaned text.
+ * @param {unknown} value
+ * @param {string} what
+ */
+export function cleanPseudonymText(value, what) {
+  if (typeof value !== 'string') throw new Error(`Invalid ${what}`);
+  if (/\p{Cc}/u.test(value)) throw new Error(`The ${what} must not contain control characters`);
+  const text = value.replace(/ {2,}/g, ' ').trim();
+  if (!text || text.length > MAX_PSEUDONYM_LENGTH) {
+    throw new Error(`The ${what} must be 1 to ${MAX_PSEUDONYM_LENGTH} characters`);
+  }
+  if (text.search(EMAIL_ADDRESS_PATTERN) !== -1) {
+    throw new Error(`The ${what} must not contain an e-mail address`);
+  }
+  return text;
+}
+
+/**
+ * Add a label to an owner-owned subject. Labels are unique per owner, ignoring case.
  * @param {import('pg').Pool} pool
- * @param {{ ownerUserId: string, subjectId: string, pseudonym: string, preferred?: boolean }} input
+ * @param {{ ownerUserId: string, subjectId: string, pseudonym: string, spokenForms?: string[] }} input
  */
 export async function addMcpPseudonym(
   pool,
-  { ownerUserId, subjectId, pseudonym, preferred = false },
+  { ownerUserId, subjectId, pseudonym, spokenForms = [] },
 ) {
-  const value = pseudonym.trim();
-  if (!value || value.length > 100 || /[\r\n]/.test(value)) throw new Error('Invalid pseudonym');
+  const value = cleanPseudonymText(pseudonym, 'pseudonym');
+  if (!Array.isArray(spokenForms)) throw new Error('Invalid spoken forms');
+  if (spokenForms.length > MAX_SPOKEN_FORMS) {
+    throw new Error(`At most ${MAX_SPOKEN_FORMS} spoken forms`);
+  }
+  const forms = spokenForms.map((form) => cleanPseudonymText(form, 'spoken form'));
   const normalized = normalizeAlias(value);
   const client = await pool.connect();
   try {
@@ -423,17 +706,11 @@ export async function addMcpPseudonym(
       [subjectId, ownerUserId],
     );
     if (!owned.rows[0]) throw new Error('Identity subject not found');
-    if (preferred) {
-      await client.query(
-        'UPDATE mcp_pseudonyms SET is_preferred = false WHERE owner_user_id = $1 AND subject_id = $2',
-        [ownerUserId, subjectId],
-      );
-    }
     const { rows } = await client.query(
-      `INSERT INTO mcp_pseudonyms (owner_user_id, subject_id, pseudonym, normalized_pseudonym, is_preferred)
+      `INSERT INTO mcp_pseudonyms (owner_user_id, subject_id, pseudonym, normalized_pseudonym, spoken_forms)
        VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, pseudonym, is_preferred`,
-      [ownerUserId, subjectId, value, normalized, Boolean(preferred)],
+       RETURNING id, pseudonym, spoken_forms`,
+      [ownerUserId, subjectId, value, normalized, forms],
     );
     await client.query('COMMIT');
     return rows[0];
@@ -468,7 +745,7 @@ export async function linkMcpIdentitySubject(pool, { ownerUserId, subjectId, use
 }
 
 /**
- * Create a reference for an existing owner-owned subject and a specific credential.
+ * Create a manual reference for an existing owner-owned subject. It belongs to no session until used.
  * @param {import('pg').Pool} pool
  * @param {{ ownerUserId: string, authKind: 'oauth' | 'admin_token', authClientKey: string, subjectId: string }} input
  * @param {{ ttlMs?: number }} [options]
@@ -488,8 +765,9 @@ export async function createMcpIdentityRefForSubject(pool, input, options = {}) 
   const handle = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + (options.ttlMs ?? DEFAULT_MCP_REF_TTL_MS));
   const { rows } = await pool.query(
-    `INSERT INTO mcp_identity_refs (owner_user_id, auth_kind, auth_client_key, subject_id, handle, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, handle, expires_at`,
+    `INSERT INTO mcp_identity_refs
+       (owner_user_id, auth_kind, auth_client_key, subject_id, handle, expires_at, manual)
+     VALUES ($1, $2, $3, $4, $5, $6, true) RETURNING id, handle, expires_at`,
     [scope.ownerUserId, scope.authKind, scope.authClientKey, input.subjectId, handle, expiresAt],
   );
   return rows[0];
@@ -527,56 +805,109 @@ export async function deleteMcpPseudonym(pool, { ownerUserId, pseudonymId }) {
 }
 
 /**
+ * Input side: the user references of a request body or parameter are resolved. A reference is
+ * annotated `x-tunnus-user-reference` (true, or 'allow_unlinked'); in a oneOf or anyOf the annotated
+ * branch applies only to values that match its pattern (so a plain e-mail address is not a reference).
+ * @param {any} schema
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+function referenceAnnotation(schema, value) {
+  if (schema['x-tunnus-user-reference']) return String(schema['x-tunnus-user-reference']);
+  for (const branch of [...(schema.oneOf ?? []), ...(schema.anyOf ?? [])]) {
+    const annotation = branch?.['x-tunnus-user-reference'];
+    if (!annotation) continue;
+    if (!branch.pattern || (typeof value === 'string' && new RegExp(branch.pattern).test(value))) {
+      return String(annotation);
+    }
+  }
+  return null;
+}
+
+/**
+ * True when a schema carries a user-reference annotation, directly or in a oneOf/anyOf branch.
+ * @param {any} schema
+ */
+export function isReferenceSchema(schema) {
+  if (!schema || typeof schema !== 'object') return false;
+  if (schema['x-tunnus-user-reference']) return true;
+  return [...(schema.oneOf ?? []), ...(schema.anyOf ?? [])].some(
+    (branch) => branch?.['x-tunnus-user-reference'],
+  );
+}
+
+/**
+ * Every user-reference string of a value (by its schema) is replaced by `fn(string)`, in document
+ * order. Other values are kept. Used for the restricted views of staged entries.
+ * @param {any} value
+ * @param {any} schema
+ * @param {(value: string) => string} fn
+ * @returns {any}
+ */
+export function mapReferences(value, schema, fn) {
+  if (value === null || value === undefined || !schema || typeof schema !== 'object') return value;
+  if (referenceAnnotation(schema, value) !== null) {
+    return typeof value === 'string' ? fn(value) : value;
+  }
+  if (Array.isArray(value)) return value.map((item) => mapReferences(item, schema.items, fn));
+  if (typeof value !== 'object') return value;
+  const out = { ...value };
+  for (const [key, childSchema] of Object.entries(schema.properties ?? {})) {
+    if (Object.hasOwn(out, key)) out[key] = mapReferences(out[key], childSchema, fn);
+  }
+  return out;
+}
+
+/**
+ * The same walk over an operation's parameters and body.
+ * @param {any} op
+ * @param {Record<string, any>} params
+ * @param {any} body
+ * @param {(value: string) => string} fn
+ * @returns {{ params: Record<string, any>, body: any }}
+ */
+export function mapOperationReferences(op, params, body, fn) {
+  const mapped = { ...params };
+  for (const p of [...(op.pathParams ?? []), ...(op.queryParams ?? [])]) {
+    if (!Object.hasOwn(mapped, p.name) || mapped[p.name] === undefined) continue;
+    mapped[p.name] =
+      p.userReference === true && typeof mapped[p.name] === 'string'
+        ? fn(mapped[p.name])
+        : mapReferences(mapped[p.name], p.schema, fn);
+  }
+  return {
+    params: mapped,
+    body: op.bodySchema ? mapReferences(body, op.bodySchema, fn) : body,
+  };
+}
+
+/**
  * @param {any} value
  * @param {any} schema
  * @param {(value: string, options?: { allowUnlinked?: boolean }) => Promise<any>} convert
- * @param {'input' | 'output'} direction
  * @returns {Promise<any>}
  */
-export async function mapIdentitySchema(value, schema, convert, direction) {
-  if (value === null || value === undefined || !schema) return value;
-  if (direction === 'input' && Boolean(schema['x-tunnus-user-reference'])) {
+export async function mapIdentitySchema(value, schema, convert) {
+  if (value === null || value === undefined || !schema || typeof schema !== 'object') return value;
+  const annotation = referenceAnnotation(schema, value);
+  if (annotation !== null) {
     if (typeof value !== 'string') throw new Error('Invalid user reference');
-    return convert(value, {
-      allowUnlinked: schema['x-tunnus-user-reference'] === 'allow_unlinked',
-    });
-  }
-  if (
-    direction === 'output' &&
-    (schema['x-tunnus-user-id'] === true || Boolean(schema['x-tunnus-user-reference']))
-  ) {
-    if (typeof value !== 'string' || !value) return value;
-    return convert(value);
+    return convert(value, { allowUnlinked: annotation === 'allow_unlinked' });
   }
   if (Array.isArray(value)) {
-    return Promise.all(
-      value.map((item) => mapIdentitySchema(item, schema.items, convert, direction)),
+    const mapped = await Promise.all(
+      value.map((item) => mapIdentitySchema(item, schema.items, convert)),
     );
+    // Two forms of one person convert to one id: a list of references keeps it once.
+    if (isReferenceSchema(schema.items)) {
+      return [...new Set(mapped)];
+    }
+    return mapped;
   }
   if (typeof value !== 'object') return value;
   const out = { ...value };
-  if (direction === 'output' && schema['x-tunnus-user-record'] === true) {
-    if (typeof out.id === 'string') out.id = await convert(out.id);
-    for (const key of ['email', 'display_name', 'title', 'phone_number']) delete out[key];
-  }
-  if (direction === 'output' && schema['x-tunnus-membership-record'] === true) {
-    delete out.email;
-    delete out.display_name;
-  }
   for (const [key, childSchema] of Object.entries(schema.properties ?? {})) {
-    if (!Object.hasOwn(out, key)) continue;
-    if (direction === 'output' && childSchema?.['x-tunnus-omit-in-restricted'] === true) {
-      delete out[key];
-      continue;
-    }
-    const condition = childSchema?.['x-tunnus-user-id-when'];
-    const effective = condition
-      ? {
-          ...childSchema,
-          'x-tunnus-user-id': direction === 'output' && out[condition.field] === condition.equals,
-        }
-      : childSchema;
-    out[key] = await mapIdentitySchema(out[key], effective, convert, direction);
+    if (Object.hasOwn(out, key)) out[key] = await mapIdentitySchema(out[key], childSchema, convert);
   }
   return out;
 }
@@ -591,18 +922,22 @@ export async function mapOperationInput(op, params, body, resolve) {
   const mapped = { ...params };
   const allParams = op.parameters ?? [...(op.pathParams ?? []), ...(op.queryParams ?? [])];
   for (const p of allParams) {
-    if (Object.hasOwn(mapped, p.name)) {
-      mapped[p.name] = await mapIdentitySchema(mapped[p.name], p.schema, resolve, 'input');
+    if (!Object.hasOwn(mapped, p.name)) continue;
+    if (p.userReference === true && typeof mapped[p.name] === 'string') {
+      mapped[p.name] = await resolve(mapped[p.name], { allowUnlinked: false });
+    } else {
+      mapped[p.name] = await mapIdentitySchema(mapped[p.name], p.schema, resolve);
     }
   }
   const bodySchema = op.bodySchema ?? op.requestBodySchema;
   return {
     params: mapped,
-    body: bodySchema ? await mapIdentitySchema(body, bodySchema, resolve, 'input') : body,
+    body: bodySchema ? await mapIdentitySchema(body, bodySchema, resolve) : body,
   };
 }
 
 /**
+ * Fails closed: every identity-bearing field of a response schema must be annotated.
  * @param {any} schema
  * @param {string} [path]
  * @returns {void}
@@ -610,7 +945,9 @@ export async function mapOperationInput(op, params, body, resolve) {
 export function assertIdentityAnnotations(schema, path = '') {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return;
   const record =
-    schema['x-tunnus-user-record'] === true || schema['x-tunnus-membership-record'] === true;
+    schema['x-tunnus-user-record'] === true ||
+    schema['x-tunnus-membership-record'] === true ||
+    schema['x-tunnus-audit-record'] === true;
   for (const [key, child] of Object.entries(schema.properties ?? {})) {
     const childPath = path ? path + '.' + key : key;
     if (
@@ -636,17 +973,240 @@ export function assertIdentityAnnotations(schema, path = '') {
 }
 
 /**
- * @param {any} op
- * @param {any} body
- * @param {(value: string) => Promise<any>} represent
+ * A user record of a restricted answer, from its allow list. The shape follows the form shown.
+ * @param {Record<string, any>} user
+ * @param {string} form
+ * @param {boolean} listing
+ */
+function userAllowList(user, form, listing) {
+  const groups = [...(user.groups ?? [])];
+  if (form.startsWith('pseudo:')) return { id: form, status: user.status, groups };
+  /** @type {Record<string, unknown>} */
+  const out = { id: form };
+  if (form === 'self') out.is_self = true;
+  out.account_type = user.account_type;
+  out.status = user.status;
+  out.is_admin = user.is_admin;
+  out.has_signed_in = user.last_login_at !== null && user.last_login_at !== undefined;
+  if (!listing) out.groups = groups;
+  return out;
+}
+
+/**
+ * @typedef {{
+ *   represent: (userId: string, options: { listing: boolean }) => Promise<string>,
+ *   ownerUserId: string,
+ *   listing: boolean,
+ * }} Projector
+ */
+
+/**
+ * @param {Record<string, any>} user
+ * @param {Projector} projector
+ */
+async function projectUserRecord(user, projector) {
+  const form = await projector.represent(String(user.id), { listing: projector.listing });
+  return userAllowList(user, form, projector.listing);
+}
+
+/**
+ * @param {Record<string, any>} membership
+ * @param {Projector} projector
+ */
+async function projectMembershipRecord(membership, projector) {
+  const form = await projector.represent(String(membership.user_id), {
+    listing: projector.listing,
+  });
+  /** @type {Record<string, unknown>} */
+  const out = { user_id: form };
+  if (form === 'self') out.is_self = true;
+  out.group_id = membership.group_id;
+  out.group_name = membership.group_name;
+  return out;
+}
+
+/**
+ * Audit events in a restricted answer: no user ids (a person is never a stable mark), and only the
+ * status and error of the details.
+ * @param {Record<string, any>} event
+ * @param {Projector} projector
+ */
+function projectAuditRecord(event, projector) {
+  const actor = event.actor_user_id ? String(event.actor_user_id).toLowerCase() : null;
+  /** @type {Record<string, unknown>} */
+  const out = {
+    id: String(event.id),
+    at: new Date(event.at).toISOString(),
+    action: event.action,
+    target_type: event.target_type ?? null,
+  };
+  if (SHOWN_TARGET_TYPES.includes(event.target_type) && event.target_id != null) {
+    out.target_id = String(event.target_id);
+  }
+  out.by_self = actor !== null && actor === projector.ownerUserId.toLowerCase();
+  /** @type {Record<string, unknown>} */
+  const details = {};
+  if (event.details && typeof event.details === 'object') {
+    const { status, error } = /** @type {Record<string, unknown>} */ (event.details);
+    if (Number.isInteger(status)) details.status = status;
+    if (typeof error === 'string') details.error = error;
+  }
+  out.details = details;
+  return out;
+}
+
+/**
+ * Walk a response by its schema. Records are rebuilt from allow lists; everything else keeps its shape.
+ * @param {any} value
+ * @param {any} schema
+ * @param {Projector} projector
  * @returns {Promise<any>}
  */
-export async function projectOperationOutput(op, body, represent) {
-  const schema =
-    op?.responseSchema ??
-    op?.responses?.['200']?.content?.['application/json']?.schema ??
-    op?.responses?.['201']?.content?.['application/json']?.schema;
-  if (!schema || op.operationId === 'getMe') return body;
-  assertIdentityAnnotations(schema);
-  return mapIdentitySchema(body, schema, represent, 'output');
+async function walkRestricted(value, schema, projector) {
+  if (value === null || value === undefined || !schema || typeof schema !== 'object') return value;
+  if (schema['x-tunnus-user-record'] === true && typeof value === 'object') {
+    return projectUserRecord(value, projector);
+  }
+  if (schema['x-tunnus-membership-record'] === true && typeof value === 'object') {
+    return projectMembershipRecord(value, projector);
+  }
+  if (schema['x-tunnus-audit-record'] === true && typeof value === 'object') {
+    return projectAuditRecord(value, projector);
+  }
+  if (Array.isArray(value)) {
+    return Promise.all(value.map((item) => walkRestricted(item, schema.items, projector)));
+  }
+  if (typeof value === 'object') {
+    const out = { ...value };
+    for (const [key, child] of Object.entries(schema.properties ?? {})) {
+      if (Object.hasOwn(out, key)) out[key] = await walkRestricted(out[key], child, projector);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * The e-mail backstop: an address left in any string of a restricted answer becomes `redacted`.
+ * Values that start with `pseudo:` are labels and are left alone.
+ * @param {any} value
+ * @returns {any}
+ */
+export function scrubEmailAddresses(value) {
+  if (typeof value === 'string') {
+    if (value.startsWith('pseudo:')) return value;
+    return value.replace(EMAIL_ADDRESS_PATTERN, REDACTED_MCP_USER);
+  }
+  if (Array.isArray(value)) return value.map(scrubEmailAddresses);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubEmailAddresses(v)]));
+  }
+  return value;
+}
+
+/**
+ * Restricted answer for one operation: records from allow lists, then the e-mail backstop.
+ * `listPseudonyms` is returned unchanged (its labels are the owner's own).
+ * @param {any} op the client operation (responseSchema, operationId, listing)
+ * @param {any} body
+ * @param {{ represent: (userId: string, options: { listing: boolean }) => Promise<string>, ownerUserId: string }} projector
+ * @returns {Promise<any>}
+ */
+export async function projectOperationOutput(op, body, projector) {
+  if (op?.operationId === 'listPseudonyms') return body;
+  const schema = op?.responseSchema ?? null;
+  if (schema) assertIdentityAnnotations(schema);
+  const shaped =
+    schema && op.operationId !== 'getMe'
+      ? await walkRestricted(body, schema, {
+          represent: projector.represent,
+          ownerUserId: projector.ownerUserId,
+          listing: op.listing === true,
+        })
+      : body;
+  return scrubEmailAddresses(shaped);
+}
+
+/** The stand-in of a user reference in an earlier entry, when the checks must not join it. */
+export const MASKED_REFERENCE_PREFIX = 'ref:masked_';
+
+/**
+ * What a reference form means for the checks: `self`; a label with the subject it points at; a
+ * handle of one session. Null for a form that means nothing usable.
+ * @param {string} form
+ * @param {{ session?: string | null, labels?: Record<string, string> } | null} identity
+ * @returns {string | null}
+ */
+export function formMeaning(form, identity) {
+  if (form === 'self') return 'self';
+  if (!identity) return null;
+  if (form.startsWith('pseudo:')) {
+    const subject = identity.labels?.[form];
+    return typeof subject === 'string' ? `${form}#${subject}` : null;
+  }
+  if (form.startsWith('ref:') && typeof identity.session === 'string') {
+    return `${form}@${identity.session}`;
+  }
+  return null;
+}
+
+/**
+ * The reference values of an entry's params and body, in document order.
+ * @param {any} op
+ * @param {Record<string, any>} params
+ * @param {any} body
+ * @returns {string[]}
+ */
+function referenceValuesOf(op, params, body) {
+  /** @type {string[]} */
+  const found = [];
+  mapOperationReferences(op, params ?? {}, body, (value) => {
+    found.push(value);
+    return value;
+  });
+  return found;
+}
+
+/**
+ * Checks do not join (docs/mcp-unlinkable-identities.md). Before a new entry is checked with the
+ * earlier ones, each user reference of an earlier entry is replaced by `ref:masked_<n>` (n unique),
+ * unless its own form is one the new entry uses, meaning the same: `self`, the same label with the
+ * same subject, or the same handle of the same session. Entry count and order stay unchanged.
+ * @param {Array<any>} list the staged entries, in order (their stored, resolved params and body)
+ * @param {{ operationId: string, identity?: any }} newEntry the entry about to be staged
+ * @param {(operationId: string) => any} opOf
+ * @returns {Array<any>}
+ */
+export function maskEarlierEntries(list, newEntry, opOf) {
+  const newOp = opOf(newEntry.operationId);
+  const newKeys = new Set(
+    newOp && newEntry.identity
+      ? referenceValuesOf(newOp, newEntry.identity.params, newEntry.identity.body)
+          .map((form) => formMeaning(form, newEntry.identity))
+          .filter((key) => key !== null)
+      : [],
+  );
+  let counter = 0;
+  return list.map((entry) => {
+    const op = opOf(entry.operationId);
+    if (!op) return entry;
+    const stored = referenceValuesOf(op, entry.params, entry.body);
+    if (stored.length === 0) return entry;
+    const forms = entry.identity
+      ? referenceValuesOf(op, entry.identity.params, entry.identity.body)
+      : [];
+    const keep = stored.map((_, i) => {
+      if (forms.length !== stored.length) return false;
+      const meaning = formMeaning(forms[i], entry.identity);
+      return meaning !== null && newKeys.has(meaning);
+    });
+    let index = 0;
+    const masked = mapOperationReferences(op, entry.params ?? {}, entry.body, (value) => {
+      const i = index++;
+      if (keep[i]) return value;
+      counter += 1;
+      return `${MASKED_REFERENCE_PREFIX}${counter}`;
+    });
+    return { ...entry, params: masked.params, body: masked.body };
+  });
 }

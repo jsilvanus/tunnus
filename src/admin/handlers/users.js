@@ -13,7 +13,7 @@ import { AdminError } from '../errors.js';
 import { page } from '../paging.js';
 import { userJson, USER_GROUP_BY, USER_SELECT } from '../serialize.js';
 import { errorFields, logger } from '../../logger.js';
-import { resolveMcpSubjectReference } from '../../mcp/identity.js';
+import { resolveStoredSubject } from '../../mcp/identity.js';
 import {
   agentAccountRefused,
   conflict,
@@ -21,6 +21,8 @@ import {
   escapeLike,
   inTransaction,
   isUniqueViolation,
+  listingCursor,
+  listingKeyOf,
   notFound,
   resolveGroup,
   resolveUser,
@@ -32,6 +34,7 @@ import {
  * @typedef {HandlerContext & {
  *   identityScope?: { ownerUserId: string, authKind: 'oauth' | 'admin_token', authClientKey: string } | null,
  *   identityMode?: 'open' | 'pseudo_ref' | 'ref_only',
+ *   identitySession?: { hash: string | null },
  * }} IdentityHandlerContext
  */
 /** @typedef {import('../types.js').HandlerResult} HandlerResult */
@@ -195,7 +198,21 @@ export const handlers = {
     const pattern = q === undefined ? null : `%${escapeLike(q)}%`;
     const namePattern = name === undefined ? null : `%${escapeLike(name)}%`;
     const titlePattern = title === undefined ? null : `%${escapeLike(title)}%`;
-    const after = emailKeyset(ctx.query.cursor, ctx.config.keyEncryptionSecret);
+    // Restricted modes list in a random order per listing (docs/mcp-unlinkable-identities.md, rule 6).
+    const restricted = Boolean(identityMode && identityMode !== 'open');
+    const listing = restricted
+      ? listingCursor(ctx.query.cursor, ctx.config.keyEncryptionSecret, ctx)
+      : null;
+    const after = restricted
+      ? { mode: 0, email: null, id: null }
+      : emailKeyset(ctx.query.cursor, ctx.config.keyEncryptionSecret);
+    const randomWhere = restricted
+      ? `
+          AND ($22::text IS NULL OR encode(sha256(convert_to($21::text || u.id::text, 'UTF8')), 'hex') > $22::text)`
+      : '';
+    const orderBy = restricted
+      ? "encode(sha256(convert_to($21::text || u.id::text, 'UTF8')), 'hex') ASC"
+      : 'u.email ASC NULLS LAST, u.id ASC';
     const { rows } = await ctx.pool.query(
       `${USER_SELECT}
         WHERE ($18::text = 'all' OR u.account_type = $18)
@@ -224,9 +241,9 @@ export const handlers = {
           AND ($13::timestamptz IS NULL OR u.activates_at < $13)
           AND ($14::boolean IS NULL OR (($14 AND u.disables_at IS NOT NULL) OR (NOT $14 AND u.disables_at IS NULL)))
           AND ($15::timestamptz IS NULL OR u.disables_at >= $15)
-          AND ($16::timestamptz IS NULL OR u.disables_at < $16)
+          AND ($16::timestamptz IS NULL OR u.disables_at < $16)${randomWhere}
         ${USER_GROUP_BY}
-        ORDER BY u.email ASC NULLS LAST, u.id ASC
+        ORDER BY ${orderBy}
         LIMIT $10`,
       [
         pattern,
@@ -249,12 +266,15 @@ export const handlers = {
         accountType,
         after.email,
         after.id,
+        ...(listing ? [listing.seed, listing.after] : []),
       ],
     );
     const result = page(
       rows,
       limit,
-      (row) => ({ email: row.email, id: row.id }),
+      listing
+        ? listingKeyOf(listing.seed, listing.sessionHash)
+        : (/** @type {any} */ row) => ({ email: row.email, id: row.id }),
       ctx.config.keyEncryptionSecret,
     );
     return { body: { items: result.items.map(userJson), next_cursor: result.next_cursor } };
@@ -284,12 +304,13 @@ export const handlers = {
       );
     }
 
+    // The router has already resolved any reference to `subject:<id>` (an unlinked identity of the owner).
     let effectiveRef = ref;
     let effectiveEmail = email;
     if (
       !effectiveRef &&
       typeof effectiveEmail === 'string' &&
-      (effectiveEmail.startsWith('pseudo:') || effectiveEmail.startsWith('ref:'))
+      effectiveEmail.startsWith('subject:')
     ) {
       effectiveRef = effectiveEmail;
       effectiveEmail = undefined;
@@ -298,30 +319,9 @@ export const handlers = {
     let subject = null;
     let identityOwnerUserId = null;
     if (effectiveRef) {
-      const identityCtx = /** @type {IdentityHandlerContext} */ (ctx);
-      const scope =
-        identityCtx.identityScope ??
-        (ctx.actor?.userId
-          ? {
-              ownerUserId: ctx.actor.userId,
-              authKind: /** @type {any} */ (ctx.actor.tokenId ? 'admin_token' : 'direct'),
-              authClientKey: ctx.actor.tokenId || ctx.actor.userId,
-            }
-          : null);
-      if (!scope) {
-        throw new AdminError(
-          400,
-          'invalid_request',
-          'MCP identity context is required to resolve user reference',
-        );
-      }
-      identityOwnerUserId = scope.ownerUserId;
-      subject = await resolveMcpSubjectReference(
-        ctx.pool,
-        scope,
-        effectiveRef,
-        /** @type {'pseudo_ref' | 'ref_only'} */ (identityCtx.identityMode ?? 'pseudo_ref'),
-      );
+      identityOwnerUserId =
+        /** @type {IdentityHandlerContext} */ (ctx).identityScope?.ownerUserId ?? ctx.actor.userId;
+      subject = await resolveStoredSubject(ctx.pool, identityOwnerUserId, effectiveRef);
       if (subject.tunnus_user_id) {
         throw new AdminError(
           409,

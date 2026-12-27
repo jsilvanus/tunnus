@@ -1,5 +1,7 @@
 # MCP identity pseudonymisation: implementation plan
 
+> **Superseded for `pseudo_ref` and `ref_only` in part.** The rules on the `getMe` exception, the preferred alias, the reuse of references and the audit projection are replaced by [unlinkable identities](mcp-unlinkable-identities.md) (0.19.0). Each replaced statement below is marked. `open` mode is unchanged.
+
 **Status:** implemented; hosted MCP endpoint covered by app-level tests (0.17.1 fixed the double projection on `/mcp`, audit `details` redaction, and the locked-list clear). Manual validation against a real client still required  
 **Target:** Tunnus account UI, PostgreSQL, admin API/MCP boundary  
 **Related design:** [CLI and MCP](cli-mcp.md), [admin API](admin-api.md), [MCP centralisation](mcp-centralization-plan.md)
@@ -17,6 +19,8 @@ The owner maintains a user-scoped identity directory containing one or more pseu
 | `ref_only` (UI: **Refs only**)          | Temporary references for every user identity. Pseudonyms and permanent Tunnus UUIDs are not exposed or accepted as MCP user references.                                                          |
 
 `pseudo_ref` and `ref_only` never expose permanent Tunnus UUIDs. A pseudonym is an alias, not a role or permission. Multiple aliases may refer to the same target (for example `kirkkoherra`, `Person A`, and `A`). One alias may be designated as the preferred display alias; other aliases remain valid input aliases. In `pseudo_ref`, output the preferred pseudonym when one exists, otherwise create or reuse a valid temporary reference. In `ref_only`, always output a temporary reference, even when the target has pseudonyms.
+
+> _Replaced (restricted modes, 0.19.0):_ there is no preferred alias. Every label is an input and a shown form, and a person is shown as `self`, the label, or a session reference. See [unlinkable identities](mcp-unlinkable-identities.md).
 
 Use explicit typed identifiers: `pseudo:<alias>` for a pseudonym and `ref:<handle>` for a temporary reference. Do not accept bare names, email addresses, or unprefixed aliases in either restricted mode. In `pseudo_ref`, accept both `pseudo:<alias>` and a valid `ref:<handle>`. In `ref_only`, accept only a valid `ref:<handle>`. In `open`, preserve existing identifier semantics.
 
@@ -85,6 +89,8 @@ Default reference lifetime: 24 hours. The owner can click to extend an active re
 
 Create references lazily when a restricted-mode MCP query needs to represent a user for whom no applicable reference already exists. Reuse an active reference for the same `(owner, credential, subject)` rather than creating a new one on every list call. The owner can also create a reference manually from the pseudonyms page by selecting a Tunnus user or an existing pseudonym/subject. Manual creation is useful when the owner wants to prepare a reference before asking the assistant to perform an operation. Manual creation deliberately creates a new reference, even if another active reference exists for the same subject and credential. Automatic creation during MCP list/query operations reuses an active reference for that subject and credential.
 
+> _Replaced (restricted modes, 0.19.0):_ references belong to one session (a key the client sends back), expire after 24 hours, and are not reused across sessions. See [unlinkable identities](mcp-unlinkable-identities.md).
+
 ### `mcp_client_settings`
 
 - `owner_user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE`
@@ -116,6 +122,8 @@ For every operation that accepts or searches for a user reference (including gro
 
 Transform both MCP `structuredContent` and the text representation from one canonical transformed object; never sanitize only one representation. In restricted modes, map each target to the selected representation using the current credential scope. `pseudo_ref` uses the preferred pseudonym where present and otherwise creates/reuses a temporary reference. `ref_only` always creates/reuses a temporary reference. A reference may be created as a side effect of a read/list response; this is necessary because stateless MCP has no session in which to retain a transient mapping.
 
+> _Replaced (restricted modes, 0.19.0):_ a reference made by a read is per session; the same person in another session gets another reference. See [unlinkable identities](mcp-unlinkable-identities.md).
+
 Use explicit response-field metadata/projections for user-bearing operations. At minimum cover:
 
 - user list/get/create/update responses;
@@ -126,6 +134,8 @@ Use explicit response-field metadata/projections for user-bearing operations. At
 - `executeCommitList` results.
 
 In `pseudo_ref` and `ref_only`, every user-bearing response and every user check/query result must be projected to an identity-only representation. In `pseudo_ref`, use the preferred `pseudo:<alias>` when one exists, otherwise a temporary `ref:<handle>`. In `ref_only`, always use a temporary `ref:<handle>`. Remove permanent Tunnus UUIDs, email, real/display name, phone, title, and all other direct identity fields. This applies consistently to list/get/search results, membership and group checks, existence checks, nested user objects, direct mutation results, staged-action summaries, commit-list results, and execution results. A user with several aliases is returned using only its preferred alias in `pseudo_ref`; all aliases remain valid inputs in that mode. `ref_only` does not reveal aliases. Never return an arbitrary alias based on insertion order. The `get me` operation remains the sole exception: it must always return the authenticated caller's own full user information, irrespective of mode, because it is explicitly self-information.
+
+> _Replaced (restricted modes, 0.19.0):_ the `getMe` exception is gone: restricted `getMe` is the allow-listed `self` answer with no token and no id, and audit events, listings and records are built from allow lists (no preferred alias, no projection of UUIDs into references shared across calls). See [unlinkable identities](mcp-unlinkable-identities.md).
 
 Do not perform an indiscriminate recursive string replacement: group names, descriptions, audit text, and arbitrary values may coincidentally equal a pseudonym. Prefer explicit schema annotations and operation-aware transformations. Unknown user-bearing response shapes should fail closed in restricted mode (or be explicitly redacted), not pass through unreviewed.
 

@@ -1,6 +1,5 @@
 import { AdminError } from '../errors.js';
 import { decodeCursor, page } from '../paging.js';
-import { projectAuditDetails } from '../../mcp/identity.js';
 
 /** @typedef {import('../types.js').HandlerContext} HandlerContext */
 /** @typedef {import('../types.js').HandlerResult} HandlerResult */
@@ -121,23 +120,8 @@ export const handlers = {
       (row) => ({ id: String(row.id) }),
       ctx.config.keyEncryptionSecret,
     );
-    const identityScope = /** @type {{ identityScope?: any }} */ (ctx).identityScope;
-    /** @type {Record<string, any>[]} */
-    const out = [];
-    for (const row of items) {
-      const json = auditJson(row);
-      // Free-form details can hold user ids and addresses, so restricted modes represent them too.
-      // The target and actor fields are projected from the schema (x-tunnus-user-id).
-      if (identityMode && identityMode !== 'open' && identityScope) {
-        json.details = await projectAuditDetails(
-          ctx.pool,
-          identityScope,
-          /** @type {'pseudo_ref' | 'ref_only'} */ (identityMode),
-          json.details,
-        );
-      }
-      out.push(json);
-    }
+    // Restricted answers are projected by the router (records from allow lists, details reduced).
+    const out = items.map(auditJson);
     return { body: { items: out, next_cursor: nextCursor } };
   },
 };

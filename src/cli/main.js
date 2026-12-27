@@ -217,7 +217,14 @@ async function run(argv, io) {
     }
   }
 
-  const client = createApiClient({ url: config.url, token: config.token, fetch: io.fetch });
+  // TUNNUS_IDENTITY_SESSION: the session of a restricted identity mode (docs/cli-mcp.md). Unset, nothing is sent.
+  const identitySession = io.env.TUNNUS_IDENTITY_SESSION;
+  const client = createApiClient({
+    url: config.url,
+    token: config.token,
+    fetch: io.fetch,
+    headers: identitySession ? { 'Tunnus-Identity-Session': identitySession } : {},
+  });
   const result = parsed.all ? await listAll(client, op, parsed) : await client.call(op, parsed);
 
   if (globals.json === true) {

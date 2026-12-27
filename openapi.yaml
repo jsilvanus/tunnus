@@ -21,6 +21,24 @@ info:
     - `x-tunnus-mcp: false` leaves an operation out of the MCP server for
       another reason (admin token values must not pass through an AI
       client's context).
+    - `x-tunnus-restricted: false` keeps an operation out of the restricted
+      MCP identity modes (`403 forbidden` there).
+    - `x-tunnus-restricted-only: true` marks an operation that the MCP server
+      offers only in the restricted modes. It works over REST in every mode.
+    - `x-tunnus-restricted-response` is the answer schema in the restricted
+      modes. It is validated when response validation is on.
+    - `x-tunnus-listing: true` marks a listing. In the restricted modes its
+      order is random for each listing and its people are references.
+    - `x-tunnus-restricted-hidden: true` on a parameter refuses it (`400`)
+      in the restricted modes; so does every `x-tunnus-sensitive-user-search`
+      parameter.
+    - `x-tunnus-user-record`, `x-tunnus-membership-record` and
+      `x-tunnus-audit-record` mark records that the restricted modes rebuild
+      from an allow list (docs/mcp-unlinkable-identities.md).
+
+    The MCP identity session is sent as the `Tunnus-Identity-Session` request
+    header (at most 200 characters). It separates references of one client
+    from another; without it, one session is kept per credential.
   license:
     name: EUPL-1.2
 servers:
@@ -46,6 +64,7 @@ paths:
   /me:
     get:
       operationId: getMe
+      x-tunnus-restricted-response: { $ref: '#/components/schemas/RestrictedMe' }
       x-tunnus-cli: whoami
       tags: [me]
       summary: The admin user and token making this call
@@ -60,6 +79,7 @@ paths:
   /admin-tokens:
     get:
       operationId: listAdminTokens
+      x-tunnus-restricted: false
       x-tunnus-cli: tokens list
       tags: [admin-tokens]
       summary: List admin tokens
@@ -88,6 +108,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
     post:
       operationId: createAdminToken
+      x-tunnus-restricted: false
       x-tunnus-cli: tokens create
       x-tunnus-mcp: false
       tags: [admin-tokens]
@@ -120,9 +141,47 @@ paths:
         '204': { description: Revoked }
         default: { $ref: '#/components/responses/Error' }
 
+  /pseudonyms:
+    get:
+      operationId: listPseudonyms
+      x-tunnus-cli: pseudonyms list
+      x-tunnus-restricted-only: true
+      tags: [users]
+      summary: List the owner's labels for people
+      description: >-
+        Lists the labels the owner gave to people, each with the exact `value` to pass to other
+        operations (`pseudo:` plus the label). To find a person the user named, match what the user
+        said against the label or one of its `spoken_forms` (for example "operator 1" for
+        "Operator 1"), use the `value` exactly, and ask the user when more than one label fits.
+        Sorted by label. Empty in the refs-only mode. The owner's own person is not listed.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Pseudonym' }
+        default: { $ref: '#/components/responses/Error' }
+
   /users:
     get:
       operationId: listUsers
+      x-tunnus-listing: true
+      x-tunnus-restricted-response:
+        type: object
+        required: [items, next_cursor]
+        additionalProperties: false
+        properties:
+          items:
+            type: array
+            items: { $ref: '#/components/schemas/RestrictedListedUser' }
+          next_cursor: { $ref: '#/components/schemas/NextCursor' }
       x-tunnus-cli: users list
       tags: [users]
       summary: List users, ordered by email
@@ -134,7 +193,7 @@ paths:
         filters. Search (`q`, `email`) never matches the agent placeholder address. In a restricted
         MCP identity mode only people are listed: any other `account_type`, or `owner`, gets
         `400 invalid_request`. Ordered by email, people without an address last (then by id). Paging
-        is keyset on that order; every user appears once.
+        is keyset on that order; every user appears once. In a restricted MCP identity mode the order is random for each listing, and people are given as references (or `self`), never by their details.
       parameters:
         - name: q
           x-tunnus-sensitive-user-search: true
@@ -176,10 +235,12 @@ paths:
           schema: { type: boolean }
         - name: activates_after
           in: query
+          x-tunnus-restricted-hidden: true
           description: Inclusive lower bound on `activates_at`
           schema: { $ref: '#/components/schemas/Timestamp' }
         - name: activates_before
           in: query
+          x-tunnus-restricted-hidden: true
           description: Exclusive upper bound on `activates_at`
           schema: { $ref: '#/components/schemas/Timestamp' }
         - name: has_disables_at
@@ -188,20 +249,24 @@ paths:
           schema: { type: boolean }
         - name: disables_after
           in: query
+          x-tunnus-restricted-hidden: true
           description: Inclusive lower bound on `disables_at`
           schema: { $ref: '#/components/schemas/Timestamp' }
         - name: disables_before
           in: query
+          x-tunnus-restricted-hidden: true
           description: Exclusive upper bound on `disables_at`
           schema: { $ref: '#/components/schemas/Timestamp' }
         - name: account_type
           in: query
+          x-tunnus-restricted-hidden: true
           description: >-
             Which accounts to list. Defaults to `person`, or to `agent` when `owner` is given. The
             default is applied by the handler, so the spec carries no default value.
           schema: { type: string, enum: [person, agent, all] }
         - name: owner
           in: query
+          x-tunnus-restricted-hidden: true
           description: Only the agents of this owner (the owner's user ID, or email in open mode). Implies `account_type=agent` when `account_type` is not given
           schema: { $ref: '#/components/schemas/UserRef' }
         - { $ref: '#/components/parameters/Limit' }
@@ -223,6 +288,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
     post:
       operationId: createUser
+      x-tunnus-restricted-response: { $ref: '#/components/schemas/RestrictedUserAnswer' }
       x-tunnus-cli: users create
       tags: [users]
       summary: Create a user
@@ -248,6 +314,7 @@ paths:
       - { $ref: '#/components/parameters/UserId' }
     get:
       operationId: getUser
+      x-tunnus-restricted-response: { $ref: '#/components/schemas/RestrictedUserAnswer' }
       x-tunnus-cli: users get
       tags: [users]
       summary: Get a user
@@ -260,6 +327,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
     patch:
       operationId: updateUser
+      x-tunnus-restricted-response: { $ref: '#/components/schemas/RestrictedUserAnswer' }
       x-tunnus-cli: users update
       tags: [users]
       summary: Update email, display name, status or admin flag
@@ -321,6 +389,7 @@ paths:
       - { $ref: '#/components/parameters/UserId' }
     post:
       operationId: enableUserTotp
+      x-tunnus-restricted: false
       x-tunnus-cli: users enable-totp
       x-tunnus-mcp: false
       tags: [users]
@@ -368,6 +437,14 @@ paths:
       - { $ref: '#/components/parameters/UserId' }
     get:
       operationId: listUserGroups
+      x-tunnus-restricted-response:
+        type: object
+        required: [items]
+        additionalProperties: false
+        properties:
+          items:
+            type: array
+            items: { $ref: '#/components/schemas/RestrictedMembership' }
       x-tunnus-cli: users groups
       tags: [memberships]
       summary: List a user's group memberships, ordered by group name
@@ -495,6 +572,16 @@ paths:
       - { $ref: '#/components/parameters/GroupId' }
     get:
       operationId: listGroupMembers
+      x-tunnus-listing: true
+      x-tunnus-restricted-response:
+        type: object
+        required: [items, next_cursor]
+        additionalProperties: false
+        properties:
+          items:
+            type: array
+            items: { $ref: '#/components/schemas/RestrictedMembership' }
+          next_cursor: { $ref: '#/components/schemas/NextCursor' }
       x-tunnus-cli: groups members
       tags: [memberships]
       summary: List a group's members, ordered by email
@@ -524,6 +611,7 @@ paths:
       - { $ref: '#/components/parameters/UserId' }
     put:
       operationId: grantMembership
+      x-tunnus-restricted-response: { $ref: '#/components/schemas/RestrictedMembership' }
       x-tunnus-cli: groups grant
       tags: [memberships]
       summary: Add a user to a group
@@ -606,6 +694,7 @@ paths:
   /invitations:
     get:
       operationId: listInvitations
+      x-tunnus-restricted: false
       x-tunnus-cli: invitations list
       x-tunnus-mcp: false
       tags: [invitations]
@@ -719,18 +808,24 @@ paths:
   /audit-events:
     get:
       operationId: listAuditEvents
+      x-tunnus-restricted-response:
+        type: object
+        required: [items, next_cursor]
+        additionalProperties: false
+        properties:
+          items:
+            type: array
+            items: { $ref: '#/components/schemas/RestrictedAuditEvent' }
+          next_cursor: { $ref: '#/components/schemas/NextCursor' }
       x-tunnus-cli: audit list
       tags: [audit]
       summary: List audit events, newest first
       description: >-
         In a restricted MCP identity mode, events that involve an agent (as actor or target, or by
         naming an agent in `details`) are left out, so agents never appear in that listing. In a
-        restricted MCP identity mode, inside `details` (nested too), a value under a user-identifying
-        key (such as `user_id`, `actor_user_id`, `granted_by` or `created_by`) is replaced by the
-        caller's representation of that user, or `redacted` when there is no such person (for example
-        a deleted user). Any other user id or address in `details` that belongs to a person is replaced
-        the same way, and an address that belongs to no person becomes `redacted`. Other ids, such as
-        group or token ids, are kept.
+        restricted MCP identity mode, an answer keeps only `status` and `error` of
+        `details`, and no user id: people are not shown by any stable mark (docs/mcp-unlinkable-identities.md).
+        `target_id` is shown only for groups, group rules, clients, services and signing keys.
       parameters:
         - name: action
           in: query
@@ -738,6 +833,7 @@ paths:
           schema: { type: string, minLength: 1, maxLength: 100 }
         - name: actor_user_id
           x-tunnus-user-reference: true
+          x-tunnus-restricted-hidden: true
           in: query
           schema: { type: string, format: uuid }
         - name: target_type
@@ -1176,7 +1272,118 @@ components:
           format: uuid
         - $ref: '#/components/schemas/Email'
         - type: string
-          pattern: '^(pseudo:[a-zA-Z0-9_-]+|ref:[a-zA-Z0-9_-]+)$'
+          pattern: '^(self|pseudo:[^\r\n]{1,100}|ref:[A-Za-z0-9_-]+)$'
+
+    RestrictedUser:
+      description: A person in a restricted MCP identity mode. The id is the form the caller used (`self`, `pseudo:<label>`) or a reference of this session. Nothing else of the person is shown.
+      type: object
+      required: [id, account_type, status, is_admin, has_signed_in, groups]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        is_self: { type: boolean, enum: [true] }
+        account_type: { type: string, enum: [person, agent] }
+        status: { $ref: '#/components/schemas/UserStatus' }
+        is_admin: { type: boolean }
+        has_signed_in: { type: boolean, description: Whether the person has ever signed in }
+        groups:
+          type: array
+          items: { type: string }
+
+    RestrictedListedUser:
+      description: A person in a listing of a restricted MCP identity mode. Groups are left out, since a group combination would join two sessions.
+      type: object
+      required: [id, account_type, status, is_admin, has_signed_in]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        is_self: { type: boolean, enum: [true] }
+        account_type: { type: string, enum: [person, agent] }
+        status: { $ref: '#/components/schemas/UserStatus' }
+        is_admin: { type: boolean }
+        has_signed_in: { type: boolean }
+
+    RestrictedPseudonymUser:
+      description: A person named by a label of a restricted MCP identity mode (`pseudo:`).
+      type: object
+      required: [id, status, groups]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^pseudo:' }
+        status: { $ref: '#/components/schemas/UserStatus' }
+        groups:
+          type: array
+          items: { type: string }
+
+    RestrictedUserAnswer:
+      description: One person in a restricted answer, by reference, `self` or label.
+      anyOf:
+        - $ref: '#/components/schemas/RestrictedUser'
+        - $ref: '#/components/schemas/RestrictedPseudonymUser'
+
+    RestrictedMembership:
+      description: A membership in a restricted MCP identity mode. No e-mail address, name or grant details.
+      type: object
+      required: [user_id, group_id, group_name]
+      additionalProperties: false
+      properties:
+        user_id: { type: string }
+        is_self: { type: boolean, enum: [true] }
+        group_id: { type: integer }
+        group_name: { type: string }
+
+    RestrictedMe:
+      description: The caller in a restricted MCP identity mode. No id, token or contact details.
+      type: object
+      required: [user, identity_mode]
+      additionalProperties: false
+      properties:
+        user:
+          type: object
+          required: [id, is_self, account_type, status, is_admin, groups]
+          additionalProperties: false
+          properties:
+            id: { type: string, enum: [self] }
+            is_self: { type: boolean, enum: [true] }
+            account_type: { type: string, enum: [person, agent] }
+            status: { $ref: '#/components/schemas/UserStatus' }
+            is_admin: { type: boolean }
+            groups:
+              type: array
+              items: { type: string }
+        identity_mode: { type: string, enum: [pseudo_ref, ref_only] }
+
+    RestrictedAuditEvent:
+      description: An audit event in a restricted MCP identity mode.
+      type: object
+      required: [id, at, action, target_type, by_self, details]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        at: { $ref: '#/components/schemas/Timestamp' }
+        action: { type: string }
+        target_type: { type: [string, 'null'] }
+        target_id: { type: string }
+        by_self: { type: boolean, description: Whether the owner made the change }
+        details:
+          type: object
+          additionalProperties: false
+          properties:
+            status: { type: integer }
+            error: { type: string }
+
+    Pseudonym:
+      description: A label the owner gave to a person. `value` is the exact text to pass to other operations.
+      type: object
+      required: [label, value, spoken_forms]
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 100 }
+        value: { type: string, pattern: '^pseudo:' }
+        spoken_forms:
+          type: array
+          maxItems: 10
+          items: { type: string, minLength: 1, maxLength: 100 }
 
     GroupRef:
       description: Group numeric ID or unique group name
@@ -1279,7 +1486,7 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Email'
             - type: string
-              pattern: '^(pseudo:[a-zA-Z0-9_-]+|ref:[a-zA-Z0-9_-]+)$'
+              pattern: '^(pseudo:[^\r\n]{1,100}|ref:[A-Za-z0-9_-]+)$'
               x-tunnus-user-reference: 'allow_unlinked'
         display_name:
           $ref: '#/components/schemas/DisplayName'
@@ -1614,6 +1821,7 @@ components:
           items: { type: string, enum: [next_key_missing] }
 
     AuditEvent:
+      x-tunnus-audit-record: true
       type: object
       required: [id, at, actor_user_id, action, target_type, target_id, ip, details]
       additionalProperties: false

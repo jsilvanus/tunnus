@@ -12,6 +12,7 @@ import {
   addMcpPseudonym,
   createMcpIdentityRefForSubject,
   createMcpIdentitySubject,
+  ensureMcpIdentitySubjectForOwner,
   setMcpIdentityMode,
 } from '../src/mcp/identity.js';
 import { csrfToken, seal } from '../src/web/sealed.js';
@@ -65,16 +66,35 @@ async function mcpJwt(userId) {
  * @param {string} [token]
  */
 async function rpc(method, params, token = t.token) {
+  /** @type {Record<string, string>} */
+  const headers = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    authorization: `Bearer ${token}`,
+  };
+  if (sessionId && method !== 'initialize') headers['mcp-session-id'] = sessionId;
   const res = await fetch(`${t.issuer}/mcp`, {
     method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      authorization: `Bearer ${token}`,
-    },
+    headers,
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
+  if (method === 'initialize') sessionId = res.headers.get('mcp-session-id');
   return { status: res.status, body: /** @type {any} */ (await res.json().catch(() => ({}))) };
+}
+
+/**
+ * The MCP session of this test's client (the `Mcp-Session-Id` of the last `initialize`).
+ * @type {string | null}
+ */
+let sessionId = null;
+
+/** Start this test's MCP session (`initialize`): references work only with it. */
+async function startSession() {
+  await rpc('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'hardening-test', version: '0.0.0' },
+  });
 }
 
 /**
@@ -283,6 +303,7 @@ describe('2. web commit identity and restricted-mode lists', () => {
     });
     const scope = adminScope();
     await setMcpIdentityMode(t.pool, scope, 'ref_only');
+    await startSession();
     try {
       await unlock(t.adminId);
       const staged = await callTool('createUser', { body: { ref: `ref:${minted.handle}` } });
@@ -313,7 +334,6 @@ describe('2. web commit identity and restricted-mode lists', () => {
       ownerUserId: t.adminId,
       subjectId: await personSubjectId(),
       pseudonym: 'Hardening Alias',
-      preferred: true,
     });
     await setMcpIdentityMode(t.pool, scope, 'pseudo_ref');
     try {
@@ -425,9 +445,10 @@ describe('4. audit details: deleted users and non-ASCII addresses', () => {
     expect(text).not.toContain('Zoë');
     expect(text).not.toContain("O'Brien");
     expect(text).not.toContain(PERSON_EMAIL);
-    expect(event.details.user_id).toBe('redacted');
-    expect(event.details.granted_by).toBe('redacted');
-    expect(event.details.nested.created_by).toBe('redacted');
+    // Restricted answers keep only status and error of the details (docs/mcp-unlinkable-identities.md).
+    expect(event.details).toEqual({});
+    expect(event).not.toHaveProperty('actor_user_id');
+    expect(event.by_self).toBe(true);
   });
 });
 
@@ -435,14 +456,27 @@ describe('5. one representation per user in a response', () => {
   it('gives every entry for the same person the same ref in a restricted commit-list response', async () => {
     const scope = adminScope();
     await unlock(t.adminId);
-    for (let i = 0; i < 25; i++) {
-      await stageDbMcpAction(t.pool, {
-        userId: t.adminId,
-        action: UPDATE_USER(personId, { title: `Parallel ${i}` }),
-      });
-    }
     await setMcpIdentityMode(t.pool, scope, 'ref_only');
+    await startSession();
     try {
+      // Staged through the endpoint, so each entry keeps its session and form (`identity`).
+      const subject = await ensureMcpIdentitySubjectForOwner(t.pool, {
+        ownerUserId: t.adminId,
+        userId: personId,
+      });
+      const minted = await createMcpIdentityRefForSubject(t.pool, {
+        ownerUserId: t.adminId,
+        authKind: 'admin_token',
+        authClientKey: tokenId,
+        subjectId: subject.id,
+      });
+      for (let i = 0; i < 25; i++) {
+        const staged = await callTool('updateUser', {
+          userId: `ref:${minted.handle}`,
+          body: { title: `Parallel ${i}` },
+        });
+        expect(staged.isError, textOf(staged)).toBeFalsy();
+      }
       const res = await callTool('getCommitList');
       const refs = new Set(
         /** @type {any} */ (res.structuredContent).commitList.map(
@@ -450,7 +484,7 @@ describe('5. one representation per user in a response', () => {
         ),
       );
       expect(refs.size).toBe(1);
-      expect([...refs][0]).toMatch(/^ref:/);
+      expect([...refs][0]).toBe(`ref:${minted.handle}`);
     } finally {
       await setMcpIdentityMode(t.pool, scope, 'open');
       await unlock(t.adminId);
@@ -474,13 +508,14 @@ describe('5b. one representation per user in an admin API response', () => {
       }
       const res = await t.api('GET', '/audit-events?limit=100');
       expect(res.status).toBe(200);
-      const actors = new Set(
-        res.body.items
-          .filter((/** @type {any} */ e) => e.action.startsWith('test.hardening_actor_'))
-          .map((/** @type {any} */ e) => e.actor_user_id),
+      const rows = res.body.items.filter((/** @type {any} */ e) =>
+        e.action.startsWith('test.hardening_actor_'),
       );
-      expect(actors.size).toBe(1);
-      expect([...actors][0]).toMatch(/^ref:/);
+      expect(rows.length).toBe(25);
+      // No person is named in an audit answer: the actor is only shown as by_self.
+      expect(
+        rows.every((/** @type {any} */ e) => e.by_self === false && !('actor_user_id' in e)),
+      ).toBe(true);
     } finally {
       await setMcpIdentityMode(t.pool, scope, 'open');
     }
