@@ -257,3 +257,13 @@ describe('tools over MCP', () => {
     );
   });
 });
+
+describe('restricted modes do not offer listInvitations', () => {
+  it('leaves it out in ref_only and pseudo_ref, and keeps it in open', () => {
+    for (const mode of ['ref_only', 'pseudo_ref']) {
+      const names = mcpTools(spec, mode).map((t) => t.name);
+      expect(names, mode).not.toContain('listInvitations');
+    }
+    expect(mcpTools(spec).map((t) => t.name)).toContain('listInvitations');
+  });
+});
