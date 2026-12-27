@@ -241,7 +241,7 @@ const RUN_BUSY = 'A run of the commit list is in progress. Try again in a moment
  *   opsById: Map<string, any>,
  *   ip?: string | null,
  * }} options
- * @returns {Promise<{ ok: true, executed: any[] } | { ok: false, busy?: true, error: string, executed: any[] }>}
+ * @returns {Promise<{ ok: true, executed: any[], skipped?: string[] } | { ok: false, busy?: true, error: string, executed: any[] }>}
  */
 export async function executeDbMcpCommitList(pool, { userId, callApi, opsById, ip = null }) {
   if (!userId) return { ok: false, error: 'User is required to execute commit list', executed: [] };
@@ -291,12 +291,22 @@ export async function executeDbMcpCommitList(pool, { userId, callApi, opsById, i
     // Labels that moved since staging: their entries do not run (read in this transaction).
     const moved = await movedLabelEntries(client, userId, list);
 
+    // Staged-only entries (an invitation) run only on the changes page: they stay on the list, and the
+    // entries after them still run.
+    /** @type {any[]} */
+    const kept = [];
+    const isStagedOnly = (/** @type {any} */ item) =>
+      opsById.get(item.operationId)?.stagedOnly === true;
     while (remaining.length > 0) {
+      if (isStagedOnly(remaining[0])) {
+        kept.push(remaining.shift());
+        continue;
+      }
       const item = remaining[0];
       if (moved.has(item.id)) {
         await client.query(
           'UPDATE mcp_state SET commit_list = $1::jsonb, updated_at = now() WHERE user_id = $2',
-          [JSON.stringify(remaining), userId],
+          [JSON.stringify([...kept, ...remaining]), userId],
         );
         await client.query('COMMIT');
         return {
@@ -309,7 +319,7 @@ export async function executeDbMcpCommitList(pool, { userId, callApi, opsById, i
       if (!op) {
         await client.query(
           'UPDATE mcp_state SET commit_list = $1::jsonb, updated_at = now() WHERE user_id = $2',
-          [JSON.stringify(remaining), userId],
+          [JSON.stringify([...kept, ...remaining]), userId],
         );
         await client.query('COMMIT');
         return {
@@ -331,7 +341,7 @@ export async function executeDbMcpCommitList(pool, { userId, callApi, opsById, i
       } catch (err) {
         await client.query(
           'UPDATE mcp_state SET commit_list = $1::jsonb, updated_at = now() WHERE user_id = $2',
-          [JSON.stringify(remaining), userId],
+          [JSON.stringify([...kept, ...remaining]), userId],
         );
         await client.query('COMMIT');
         const errMsg = err instanceof ApiError ? err.message : String(err);
@@ -344,8 +354,8 @@ export async function executeDbMcpCommitList(pool, { userId, callApi, opsById, i
     }
 
     await client.query(
-      "UPDATE mcp_state SET commit_list = '[]'::jsonb, updated_at = now() WHERE user_id = $1",
-      [userId],
+      'UPDATE mcp_state SET commit_list = $1::jsonb, updated_at = now() WHERE user_id = $2',
+      [JSON.stringify(kept), userId],
     );
     await client.query('COMMIT');
 
@@ -356,7 +366,7 @@ export async function executeDbMcpCommitList(pool, { userId, callApi, opsById, i
       details: { count: executed.length, executedIds: executed.map((e) => e.id) },
     });
 
-    return { ok: true, executed };
+    return { ok: true, executed, skipped: kept.map((item) => item.id) };
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;

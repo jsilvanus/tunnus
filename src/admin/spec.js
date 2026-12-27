@@ -109,3 +109,21 @@ export function listOperations(spec) {
   }
   return out;
 }
+
+/**
+ * The operation ids marked `x-tunnus-staged-only: true`: they are staged in the MCP and run from the
+ * changes page, and have no REST route.
+ * @param {any} spec
+ * @returns {Set<string>}
+ */
+export function stagedOnlyOperationIds(spec) {
+  const out = new Set();
+  for (const item of Object.values(spec.paths ?? {})) {
+    for (const op of Object.values(/** @type {any} */ (item))) {
+      if (op && typeof op === 'object' && op['x-tunnus-staged-only'] === true && op.operationId) {
+        out.add(op.operationId);
+      }
+    }
+  }
+  return out;
+}

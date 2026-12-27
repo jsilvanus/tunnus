@@ -56,6 +56,7 @@ describe('tool list', () => {
         'listGroupRules',
         'createGroupRule',
         'deleteGroupRule',
+        'createInvitation',
         'listInvitations',
         'revokeInvitation',
         'listKeys',
@@ -179,7 +180,14 @@ describe('tools over MCP', () => {
   it('lists the tools through the SDK client', async () => {
     const { client } = await connect({ spec, callApi: async () => ({ status: 200, body: {} }) });
     const listed = await client.listTools();
-    expect(listed.tools.map((t) => t.name).sort()).toEqual(tools.map((t) => t.name).sort());
+    // The local program (no state store) does not offer a staged-only tool: it runs on the changes page only.
+    expect(listed.tools.map((t) => t.name).sort()).toEqual(
+      tools
+        .filter((t) => !t.operation?.stagedOnly)
+        .map((t) => t.name)
+        .sort(),
+    );
+    expect(listed.tools.map((t) => t.name)).not.toContain('createInvitation');
     const getUser = listed.tools.find((t) => t.name === 'getUser');
     expect(getUser?.annotations?.readOnlyHint).toBe(true);
   });

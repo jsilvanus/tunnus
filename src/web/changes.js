@@ -4,6 +4,7 @@ import { isStaffUser } from './staff.js';
 import { checkEntries } from '../mcp/checks.js';
 import { reason, reasonText } from '../mcp/reasons.js';
 import { removeDbMcpEntry, runDbMcpSelection } from '../mcp/commitRun.js';
+import { createInvitation } from '../invitations.js';
 import { movedLabelEntries } from '../mcp/identity.js';
 import { userRefsOf, sentencesFor } from '../mcp/describe.js';
 import { parseSelection, selectionValue } from '../mcp/entries.js';
@@ -242,6 +243,7 @@ async function loadView(deps, acct, ctx, { ticked = null } = {}) {
  * @param {import('express').Router} router
  * @param {{
  *   config: any,
+ *   hasFreshProof?: (req: any, acct: any) => boolean,
  *   pool: import('pg').Pool,
  *   form: import('express').RequestHandler,
  *   resolveAccount: (req: any, res: any) => Promise<any>,
@@ -252,7 +254,7 @@ async function loadView(deps, acct, ctx, { ticked = null } = {}) {
  * }} deps
  */
 export function registerChangesRoutes(router, deps) {
-  const { config, pool, form, resolveAccount, ctxOf } = deps;
+  const { config, pool, form, resolveAccount, ctxOf, hasFreshProof } = deps;
   const base = config.basePath;
   const back = (/** @type {string} */ query) => `${base}/account/changes${query}`;
 
@@ -356,6 +358,20 @@ export function registerChangesRoutes(router, deps) {
           }),
         ip: req.ip ?? null,
         actorUserId: acct.user.id,
+        // A staged invitation is made with the same fresh proof the invitations page asks for.
+        createInvite: async (/** @type {string} */ userId, /** @type {any} */ body) => {
+          if (!hasFreshProof?.(req, acct) && !acct.freshEmail) {
+            throw new Error('fresh_proof_required');
+          }
+          const made = await createInvitation({ pool, config }, userId, {
+            purpose: body?.purpose,
+            groupIds: body?.groupIds,
+            maxUses: body?.maxUses,
+            days: body?.days,
+            ip: req.ip ?? null,
+          });
+          return { url: `${config.issuer}/invite/${made.token}`, groups: made.groups };
+        },
       });
     }
     // POST/redirect/GET: the result is shown by the page the redirect opens (see runResults.js).
@@ -663,7 +679,7 @@ function renderRunResult(tr, run) {
     ? `<ul>${run.executed.map((/** @type {any} */ e) => `<li>${sentence(e)}</li>`).join('')}</ul>`
     : '';
   const failed = run.failed
-    ? `<p class="err-box">${sentence(run.failed)} — ${esc(tr('changes_result_error', { error: run.failed.error }))}</p>`
+    ? `<p class="err-box">${sentence(run.failed)} — ${esc(run.failed.error === 'fresh_proof_required' ? tr('changes_invite_stale_proof') : tr('changes_result_error', { error: run.failed.error }))}</p>`
     : '';
   const checks = run.checks.length
     ? `<ul>${run.checks
@@ -673,5 +689,8 @@ function renderRunResult(tr, run) {
         )
         .join('')}</ul>`
     : '';
-  return `<div class="run-result"><p><strong>${esc(head)}</strong></p>${executed}${failed}${checks}</div>`;
+  const links = (run.links ?? [])
+    .map((/** @type {any} */ l) => `<p>${esc(tr('changes_invite_link', { url: l.url }))}</p>`)
+    .join('');
+  return `<div class="run-result"><p><strong>${esc(head)}</strong></p>${executed}${failed}${checks}${links}</div>`;
 }

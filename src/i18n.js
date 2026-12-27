@@ -56,6 +56,8 @@ const messages = {
     mcp_sentence_updateGroup: 'Update group {group}{tail}',
     mcp_sentence_deleteGroup: 'Delete group {group}',
     mcp_sentence_createGroupRule: 'Members of {sources} also become members of {implied}',
+    mcp_sentence_createInvitation:
+      'Create an invitation for groups {groups}, {uses} use(s), valid for {days} day(s), purpose: {purpose}',
     mcp_sentence_deleteGroupRule: 'Delete group rule {id}',
     mcp_sentence_revokeInvitation: 'Revoke invitation {id}',
     mcp_sentence_rotateKeys: 'Rotate signing keys',
@@ -144,6 +146,9 @@ const messages = {
     account_mcp_direct_on: 'Direct running: on, {minutes} min left',
     changes_warn_needed: '{list} depend on this one. Untick them too, or the run will stop.',
     changes_result_ran: 'Ran {count} change(s).',
+    changes_invite_link: 'Invitation link (shown only here, copy it now): {url}',
+    changes_invite_stale_proof:
+      'A fresh sign-in is needed to create an invitation. Sign in again with your passkey or an emailed code, then run it again.',
     changes_result_partial:
       'Ran {count} change(s), then stopped at a change that failed. That one and the rest stay on the list.',
     changes_result_failed: 'The first change failed. Nothing ran; it stays on the list.',
@@ -758,6 +763,8 @@ const messages = {
     mcp_sentence_updateGroup: 'Päivitä ryhmä {group}{tail}',
     mcp_sentence_deleteGroup: 'Poista ryhmä {group}',
     mcp_sentence_createGroupRule: 'Ryhmien {sources} jäsenistä tulee myös ryhmän {implied} jäseniä',
+    mcp_sentence_createInvitation:
+      'Luo kutsu ryhmille {groups}, {uses} käyttökertaa, voimassa {days} päivää, tarkoitus: {purpose}',
     mcp_sentence_deleteGroupRule: 'Poista ryhmäsääntö {id}',
     mcp_sentence_revokeInvitation: 'Peruuta kutsu {id}',
     mcp_sentence_rotateKeys: 'Vaihda allekirjoitusavaimet',
@@ -846,6 +853,9 @@ const messages = {
     account_mcp_direct_on: 'Suoraajo: päällä, {minutes} min jäljellä',
     changes_warn_needed: '{list} tarvitsee tämän. Poista valinta sieltä myös, muuten ajo pysähtyy.',
     changes_result_ran: 'Ajettiin {count} muutosta.',
+    changes_invite_link: 'Kutsulinkki (näkyy vain tässä, kopioi se nyt): {url}',
+    changes_invite_stale_proof:
+      'Kutsun luomiseen tarvitaan uusi kirjautuminen. Kirjaudu uudelleen passkeyllä tai sähköpostikoodilla ja aja muutos uudelleen.',
     changes_result_partial:
       'Ajettiin {count} muutosta, ja ajo pysähtyi muutokseen, joka epäonnistui. Se ja loput jäävät listalle.',
     changes_result_failed: 'Ensimmäinen muutos epäonnistui. Mitään ei ajettu; se jää listalle.',
@@ -1465,6 +1475,8 @@ const messages = {
     mcp_sentence_updateGroup: 'Uppdatera gruppen {group}{tail}',
     mcp_sentence_deleteGroup: 'Radera gruppen {group}',
     mcp_sentence_createGroupRule: 'Medlemmar i {sources} blir också medlemmar i {implied}',
+    mcp_sentence_createInvitation:
+      'Skapa en inbjudan till grupperna {groups}, {uses} användning(ar), giltig i {days} dag(ar), syfte: {purpose}',
     mcp_sentence_deleteGroupRule: 'Radera gruppregel {id}',
     mcp_sentence_revokeInvitation: 'Återkalla inbjudan {id}',
     mcp_sentence_rotateKeys: 'Rotera signeringsnycklarna',
@@ -1553,6 +1565,9 @@ const messages = {
     account_mcp_direct_on: 'Direktkörning: på, {minutes} min kvar',
     changes_warn_needed: '{list} behöver den här. Avmarkera dem också, annars stoppar körningen.',
     changes_result_ran: 'Körde {count} ändring(ar).',
+    changes_invite_link: 'Inbjudningslänk (visas bara här, kopiera den nu): {url}',
+    changes_invite_stale_proof:
+      'En ny inloggning behövs för att skapa en inbjudan. Logga in igen med passkey eller en e-postkod och kör ändringen igen.',
     changes_result_partial:
       'Körde {count} ändring(ar) och stoppade vid en ändring som misslyckades. Den och resten finns kvar i listan.',
     changes_result_failed:

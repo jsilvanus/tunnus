@@ -165,3 +165,7 @@ The admin API answers the MCP credentials of a restricted mode (`pseudo_ref`, `r
 - **Pseudonym lookups** (a read that names a person by a `pseudo:` value) write an audit event `mcp.pseudonym_lookup` (actor, target user, `operation`, `pseudonym_id`). If it cannot be written, the read fails.
 - **`GET /pseudonyms`** (`listPseudonyms`, restricted only) gives `{ items: [{ label, value, spoken_forms }] }` sorted by label, without the owner's own subject. It is empty in `ref_only`.
 - **Email in strings.** An e-mail address left in any string of a restricted answer becomes `redacted`.
+
+## Staged-only operations
+
+`createInvitation` (`POST /invitations`) is marked `x-tunnus-staged-only: true` in `openapi.yaml`. It has **no REST route** and no CLI command, so an admin token cannot create an invitation directly. The MCP stages the request (group ids, uses, days, purpose), and it runs only on the changes page, as the signed-in leader, under the invitations rules and the fresh sign-in check. The link is shown only on that page. A window direct call, `executeCommitList` and `tunnus mcp commit` leave these entries on the list and say so, and the entries after them still run.

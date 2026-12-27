@@ -392,6 +392,10 @@ export function restrictedView(
   const mapped = op
     ? mapOperationReferences(op, source.params ?? {}, source.body, viewRef)
     : { params: source.params ?? {}, body: source.body };
+  if (item.operationId === 'createInvitation' && mapped.body && typeof mapped.body === 'object') {
+    // The purpose is typed by a leader and may name a person. Another session of this owner does not see it.
+    mapped.body = { ...mapped.body, purpose: 'not shown' };
+  }
   return {
     id: item.id,
     operationId: item.operationId,
@@ -509,7 +513,10 @@ export function createMcpServer({
   const remote = remoteIdentity !== null;
   const identityMode = remoteIdentity?.mode ?? identity?.mode ?? 'open';
   const restricted = identityMode !== 'open';
-  const tools = mcpTools(spec, identityMode);
+  // A staged-only tool runs only on the changes page, so the local program does not offer it.
+  const tools = mcpTools(spec, identityMode).filter(
+    (t) => !(!stateStore && t.operation?.stagedOnly === true),
+  );
   const byName = new Map(tools.map((t) => [t.name, t]));
   const operations = clientOperations(spec);
   const opsById = new Map(operations.map((o) => [o.operationId, o]));
@@ -665,9 +672,17 @@ export function createMcpServer({
       if (stateStore?.executeCommitList) {
         const res = await stateStore.executeCommitList({ userId, callApi, opsById });
         if (!res.ok) return errorResult(res.error);
+        const left = res.skipped?.length ?? 0;
         return {
           content: [
-            { type: 'text', text: `Executed ${res.executed.length} action(s) from commit list.` },
+            {
+              type: 'text',
+              text:
+                `Executed ${res.executed.length} action(s) from commit list.` +
+                (left > 0
+                  ? ` ${left} invitation(s) stay on the list: they run only on the changes page at ${resolvedAccountUrl}.`
+                  : ''),
+            },
           ],
           structuredContent: { executed: res.executed },
         };
@@ -733,7 +748,8 @@ export function createMcpServer({
 
     if (isMutative) {
       const state = await getState();
-      if (identityMode === 'open' && isFixedTimeRunning(state)) {
+      // A staged-only operation (an invitation) never runs directly: it is staged, and runs on the changes page.
+      if (identityMode === 'open' && isFixedTimeRunning(state) && !tool.operation.stagedOnly) {
         // Direct execution allowed by active fixed-time window ONLY in open mode
         try {
           const res = await callApi(tool.operation, {

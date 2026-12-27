@@ -18,6 +18,9 @@ info:
     - `x-tunnus-cli` is the CLI command (`tunnus users list`).
     - `x-tunnus-destructive: true` marks operations that cannot be undone.
       The MCP server leaves them out and the CLI asks for confirmation.
+    - `x-tunnus-staged-only: true` marks an operation that has no REST route
+      and no CLI command. The MCP stages it; it runs only from the changes page
+      as the signed-in person (`createInvitation`).
     - `x-tunnus-mcp: false` leaves an operation out of the MCP server for
       another reason (admin token values must not pass through an AI
       client's context).
@@ -721,6 +724,50 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Invitation' }
                   next_cursor: { $ref: '#/components/schemas/NextCursor' }
+        default: { $ref: '#/components/responses/Error' }
+
+    post:
+      operationId: createInvitation
+      x-tunnus-staged-only: true
+      x-tunnus-cli: invitations create
+      tags: [invitations]
+      summary: Create an invitation
+      description: >-
+        No REST route: this operation is staged in the MCP and runs only from the changes page, as the
+        signed-in leader, under the same rules as the invitations page. The link is shown on that page
+        only. No link is returned here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose, groupIds, maxUses, days]
+              additionalProperties: false
+              properties:
+                purpose:
+                  type: string
+                  description: A role or task, never a person's name.
+                  minLength: 1
+                  maxLength: 100
+                  pattern: '\S'
+                groupIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items: { type: integer, minimum: 1 }
+                maxUses:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                  description: Default limit; the server's INVITE_MAX_USES may be lower.
+                days:
+                  type: integer
+                  minimum: 1
+                  maximum: 30
+                  description: Default limit; the server's INVITE_MAX_DAYS may be lower.
+      responses:
+        '201': { description: Created }
         default: { $ref: '#/components/responses/Error' }
 
   /invitations/{invitationId}:
