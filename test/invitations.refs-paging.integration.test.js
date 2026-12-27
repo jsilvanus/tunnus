@@ -36,7 +36,7 @@ beforeAll(async () => {
     leaders,
     rota,
   ]);
-  for (let n = 1; n <= 6; n++) {
+  for (let n = 1; n <= 10; n++) {
     await createInvitation({ pool: t.pool, config: t.config }, t.adminId, {
       purpose: `Helpers ${n}`,
       groupIds: [rota],
@@ -83,7 +83,7 @@ async function wholeOrder(session) {
 
 describe('restricted listing of invitations: order and cursors', () => {
   it('lists every invitation in one page-by-page walk', async () => {
-    expect(await wholeOrder('walk-a')).toHaveLength(6);
+    expect(await wholeOrder('walk-a')).toHaveLength(10);
   });
 
   it('gives sessions different orders, so position does not name the same invitation', async () => {
