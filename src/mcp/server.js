@@ -746,15 +746,10 @@ export function createMcpServer({
     }
     const isMutative = tool.operation.method !== 'get';
 
-    if (isMutative && tool.operation.stagedOnly) {
-      return errorResult(
-        `An invitation runs only on the changes page. Stage it here, then run it at ${resolvedAccountUrl} as the signed-in leader.`,
-      );
-    }
-
     if (isMutative) {
       const state = await getState();
-      if (identityMode === 'open' && isFixedTimeRunning(state)) {
+      // A staged-only operation (an invitation) never runs directly: it is staged, and runs on the changes page.
+      if (identityMode === 'open' && isFixedTimeRunning(state) && !tool.operation.stagedOnly) {
         // Direct execution allowed by active fixed-time window ONLY in open mode
         try {
           const res = await callApi(tool.operation, {
