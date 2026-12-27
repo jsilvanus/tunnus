@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { AgentAccountError } from '../agentRules.js';
 import { audit } from '../audit.js';
+import { BUSY, withStateRow } from './stateRow.js';
 
 export const MCP_IDENTITY_MODES = Object.freeze(['open', 'pseudo_ref', 'ref_only']);
 export const DEFAULT_MCP_REF_TTL_MS = 24 * 60 * 60 * 1000;
@@ -683,7 +684,46 @@ export function cleanPseudonymText(value, what) {
 }
 
 /**
- * Add a label to an owner-owned subject. Labels are unique per owner, ignoring case.
+ * The spoken forms as the owner gives them: each cleaned like a label, duplicates ignored (case
+ * insensitively), at most MAX_SPOKEN_FORMS.
+ * @param {unknown} spokenForms
+ * @returns {string[]}
+ */
+export function cleanSpokenForms(spokenForms) {
+  if (!Array.isArray(spokenForms)) throw new Error('Invalid spoken forms');
+  /** @type {Set<string>} */
+  const seen = new Set();
+  /** @type {string[]} */
+  const forms = [];
+  for (const raw of spokenForms) {
+    const form = cleanPseudonymText(raw, 'spoken form');
+    const key = normalizeAlias(form);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    forms.push(form);
+  }
+  if (forms.length > MAX_SPOKEN_FORMS) {
+    throw new Error(`At most ${MAX_SPOKEN_FORMS} spoken forms`);
+  }
+  return forms;
+}
+
+/**
+ * The text field of the pseudonyms page: spoken forms separated by commas.
+ * @param {unknown} text
+ * @returns {string[]}
+ */
+export function splitSpokenFormText(text) {
+  if (typeof text !== 'string') return [];
+  return text
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Add a label to an owner-owned subject. Labels are unique per owner, ignoring case. The owner's
+ * own subject takes no label: the assistant always sees the owner as `self`.
  * @param {import('pg').Pool} pool
  * @param {{ ownerUserId: string, subjectId: string, pseudonym: string, spokenForms?: string[] }} input
  */
@@ -692,20 +732,19 @@ export async function addMcpPseudonym(
   { ownerUserId, subjectId, pseudonym, spokenForms = [] },
 ) {
   const value = cleanPseudonymText(pseudonym, 'pseudonym');
-  if (!Array.isArray(spokenForms)) throw new Error('Invalid spoken forms');
-  if (spokenForms.length > MAX_SPOKEN_FORMS) {
-    throw new Error(`At most ${MAX_SPOKEN_FORMS} spoken forms`);
-  }
-  const forms = spokenForms.map((form) => cleanPseudonymText(form, 'spoken form'));
+  const forms = cleanSpokenForms(spokenForms);
   const normalized = normalizeAlias(value);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const owned = await client.query(
-      'SELECT id FROM mcp_identity_subjects WHERE id = $1 AND owner_user_id = $2 FOR UPDATE',
+      'SELECT id, tunnus_user_id FROM mcp_identity_subjects WHERE id = $1 AND owner_user_id = $2 FOR UPDATE',
       [subjectId, ownerUserId],
     );
     if (!owned.rows[0]) throw new Error('Identity subject not found');
+    if (owned.rows[0].tunnus_user_id === ownerUserId) {
+      throw new Error('You are always self: the assistant sees you as self, not by a label');
+    }
     const { rows } = await client.query(
       `INSERT INTO mcp_pseudonyms (owner_user_id, subject_id, pseudonym, normalized_pseudonym, spoken_forms)
        VALUES ($1, $2, $3, $4, $5)
@@ -720,6 +759,132 @@ export async function addMcpPseudonym(
   } finally {
     client.release();
   }
+}
+
+/**
+ * Change the spoken forms of one label of the owner. The label itself does not change.
+ * @param {import('pg').Pool} pool
+ * @param {{ ownerUserId: string, pseudonymId: string, spokenForms: string[] }} input
+ */
+export async function updateMcpPseudonymForms(pool, { ownerUserId, pseudonymId, spokenForms }) {
+  const forms = cleanSpokenForms(spokenForms);
+  const { rows } = await pool.query(
+    `UPDATE mcp_pseudonyms SET spoken_forms = $3
+      WHERE id = $1 AND owner_user_id = $2
+      RETURNING id, pseudonym, spoken_forms`,
+    [pseudonymId, ownerUserId, forms],
+  );
+  if (!rows[0]) throw new Error('Pseudonym not found');
+  return rows[0];
+}
+
+/**
+ * The owner's mcp_state row must exist before it can be locked (withStateRow locks no row otherwise).
+ * @param {import('pg').Pool} pool
+ * @param {string} ownerUserId
+ */
+async function ensureStateRow(pool, ownerUserId) {
+  await pool.query(
+    `INSERT INTO mcp_state (user_id, fixed_time_until, list_locked, commit_list)
+     VALUES ($1, NULL, false, '[]'::jsonb) ON CONFLICT (user_id) DO NOTHING`,
+    [ownerUserId],
+  );
+}
+
+/**
+ * Move one label of the owner to another Tunnus person. Only the label and its spoken forms move:
+ * it gets a new id on that person's owner-directory subject, and the old row is deleted, in one
+ * transaction. Notes, references and the other labels stay with the old person. Waits for a run
+ * in progress (the owner's mcp_state row) and answers `busy` when it does not finish in time.
+ * @param {import('pg').Pool} pool
+ * @param {{ ownerUserId: string, pseudonymId: string, userId?: string, subjectId?: string, ip?: string | null, waitMs?: number }} input
+ * @returns {Promise<{ ok: true, pseudonymId: string } | { ok: false, busy: true }>}
+ */
+export async function moveMcpPseudonym(
+  pool,
+  { ownerUserId, pseudonymId, userId, subjectId, ip = null, waitMs },
+) {
+  let target = typeof userId === 'string' ? userId : '';
+  if (!target && typeof subjectId === 'string') {
+    const { rows } = await pool.query(
+      'SELECT tunnus_user_id FROM mcp_identity_subjects WHERE id = $1 AND owner_user_id = $2',
+      [subjectId, ownerUserId],
+    );
+    if (!rows[0]) throw new Error('Identity subject not found');
+    if (!rows[0].tunnus_user_id) throw new Error('Only a Tunnus person can take a label');
+    target = rows[0].tunnus_user_id;
+  }
+  if (!target || !UUID_PATTERN.test(target)) throw new Error('Select a person');
+  if (target.toLowerCase() === ownerUserId.toLowerCase()) {
+    throw new Error('You are always self: a label cannot be moved to you');
+  }
+  await ensureStateRow(pool, ownerUserId);
+  const outcome = await withStateRow(
+    pool,
+    ownerUserId,
+    async (client) => {
+      const { rows: people } = await client.query(
+        'SELECT account_type, status FROM users WHERE id = $1',
+        [target],
+      );
+      if (!people[0] || people[0].status !== 'active') {
+        throw new Error('The person is not an active account');
+      }
+      if (people[0].account_type !== 'person') {
+        throw new AgentAccountError('An agent account cannot be linked to an identity');
+      }
+      const { rows: current } = await client.query(
+        `SELECT p.pseudonym, p.spoken_forms, s.tunnus_user_id
+           FROM mcp_pseudonyms p
+           JOIN mcp_identity_subjects s ON s.id = p.subject_id AND s.owner_user_id = p.owner_user_id
+          WHERE p.id = $1 AND p.owner_user_id = $2
+          FOR UPDATE OF p`,
+        [pseudonymId, ownerUserId],
+      );
+      if (!current[0]) throw new Error('Pseudonym not found');
+      if (current[0].tunnus_user_id === target) {
+        throw new Error('The label already belongs to this person');
+      }
+      const { rows: subjectRows } = await client.query(
+        `INSERT INTO mcp_identity_subjects (owner_user_id, tunnus_user_id)
+         VALUES ($1, $2)
+         ON CONFLICT (owner_user_id, tunnus_user_id) WHERE tunnus_user_id IS NOT NULL
+         DO UPDATE SET updated_at = now()
+         RETURNING id`,
+        [ownerUserId, target],
+      );
+      // Delete first: the normalized label is unique per owner, so the new row cannot coexist with it.
+      await client.query('DELETE FROM mcp_pseudonyms WHERE id = $1 AND owner_user_id = $2', [
+        pseudonymId,
+        ownerUserId,
+      ]);
+      const { rows } = await client.query(
+        `INSERT INTO mcp_pseudonyms (owner_user_id, subject_id, pseudonym, normalized_pseudonym, spoken_forms)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id`,
+        [
+          ownerUserId,
+          subjectRows[0].id,
+          current[0].pseudonym,
+          normalizeAlias(current[0].pseudonym),
+          current[0].spoken_forms,
+        ],
+      );
+      const newId = String(rows[0].id);
+      await audit(client, {
+        actorUserId: ownerUserId,
+        action: 'mcp.pseudonym_moved',
+        targetType: 'user',
+        targetId: target,
+        ip,
+        details: { pseudonym_id: newId },
+      });
+      return { ok: /** @type {const} */ (true), pseudonymId: newId };
+    },
+    { waitMs },
+  );
+  if (outcome === BUSY) return { ok: false, busy: true };
+  return outcome;
 }
 
 /**
@@ -792,16 +957,28 @@ export async function ensureMcpIdentitySubjectForOwner(pool, { ownerUserId, user
 }
 
 /**
- * Delete one pseudonym belonging to an owner.
+ * Delete one pseudonym belonging to an owner. Waits for a run in progress (the owner's mcp_state
+ * row) and answers `busy` when it does not finish in time.
  * @param {import('pg').Pool} pool
- * @param {{ ownerUserId: string, pseudonymId: string }} input
+ * @param {{ ownerUserId: string, pseudonymId: string, waitMs?: number }} input
+ * @returns {Promise<{ ok: true, deleted: boolean } | { ok: false, busy: true }>}
  */
-export async function deleteMcpPseudonym(pool, { ownerUserId, pseudonymId }) {
-  const { rowCount } = await pool.query(
-    'DELETE FROM mcp_pseudonyms WHERE id = $1 AND owner_user_id = $2',
-    [pseudonymId, ownerUserId],
+export async function deleteMcpPseudonym(pool, { ownerUserId, pseudonymId, waitMs }) {
+  await ensureStateRow(pool, ownerUserId);
+  const outcome = await withStateRow(
+    pool,
+    ownerUserId,
+    async (client) => {
+      const { rowCount } = await client.query(
+        'DELETE FROM mcp_pseudonyms WHERE id = $1 AND owner_user_id = $2',
+        [pseudonymId, ownerUserId],
+      );
+      return { ok: /** @type {const} */ (true), deleted: Boolean(rowCount) };
+    },
+    { waitMs },
   );
-  return Boolean(rowCount);
+  if (outcome === BUSY) return { ok: false, busy: true };
+  return outcome;
 }
 
 /**

@@ -110,8 +110,11 @@ import {
   extendMcpIdentityRef,
   linkMcpIdentitySubject,
   listMcpIdentityDirectory,
+  moveMcpPseudonym,
   revokeMcpIdentityRef,
   setMcpIdentityMode,
+  splitSpokenFormText,
+  updateMcpPseudonymForms,
 } from '../mcp/identity.js';
 
 const FRESH_EMAIL_MS = 10 * 60 * 1000;
@@ -644,7 +647,7 @@ export function createAccountRouter({
       mcpIdentities = {
         subjects: subjectsForMcp,
         clients,
-        users: userRowsForMcp.rows,
+        users: userRowsForMcp.rows.filter((u) => u.id !== acct.user.id),
       };
     }
 
@@ -1494,8 +1497,9 @@ export function createAccountRouter({
       mcpIdentityPage(ctxOf(req), {
         basePath: config.basePath,
         csrf: acct.csrf,
+        ownerId: acct.user.id,
         subjects,
-        users: userRows.rows,
+        users: userRows.rows.filter((u) => u.id !== acct.user.id),
         clients,
         notice: typeof req.query.notice === 'string' ? req.query.notice : undefined,
         error: typeof req.query.error === 'string' ? req.query.error : undefined,
@@ -1503,6 +1507,20 @@ export function createAccountRouter({
     );
   });
 
+  // Shown when a run of the commit list holds the state row.
+  const BUSY_NOTICE = 'A run of the commit list is in progress. Try again in a moment.';
+  /**
+   * The message of a refusal made by the identity code. Database errors (they carry a code) and
+   * anything else get the fallback.
+   * @param {unknown} err
+   * @param {string} fallback
+   */
+  const identityErrorText = (err, fallback) => {
+    const { message, code } = /** @type {any} */ (err) ?? {};
+    return typeof message === 'string' && message.length > 0 && code === undefined
+      ? message
+      : fallback;
+  };
   /**
    * @param {any} res
    * @param {string} message
@@ -1591,10 +1609,56 @@ export function createAccountRouter({
         ownerUserId: acct.user.id,
         subjectId: String(req.body.subjectId ?? ''),
         pseudonym: String(req.body.pseudonym ?? ''),
+        spokenForms: splitSpokenFormText(req.body.spokenForms),
       });
-      identityRedirect(res, 'Pseudonym added.');
-    } catch {
-      identityRedirect(res, 'Could not add pseudonym. Check that it is unique and valid.', true);
+      identityRedirect(res, 'Label added.');
+    } catch (err) {
+      identityRedirect(
+        res,
+        identityErrorText(err, 'Could not add the label. Check that it is unique and valid.'),
+        true,
+      );
+    }
+  });
+
+  router.post('/account/mcp-identities/pseudonyms/forms', form, async (req, res) => {
+    const acct = await resolveAccount(req, res);
+    if (!acct) return void res.redirect(302, `${config.basePath}/account`);
+    if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf))
+      return void res.status(403).send('Invalid CSRF token');
+    if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
+    try {
+      await updateMcpPseudonymForms(pool, {
+        ownerUserId: acct.user.id,
+        pseudonymId: String(req.body.pseudonymId ?? ''),
+        spokenForms: splitSpokenFormText(req.body.spokenForms),
+      });
+      identityRedirect(res, 'Spoken forms saved.');
+    } catch (err) {
+      identityRedirect(res, identityErrorText(err, 'Could not save the spoken forms.'), true);
+    }
+  });
+
+  router.post('/account/mcp-identities/pseudonyms/move', form, async (req, res) => {
+    const acct = await resolveAccount(req, res);
+    if (!acct) return void res.redirect(302, `${config.basePath}/account`);
+    if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf))
+      return void res.status(403).send('Invalid CSRF token');
+    if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
+    try {
+      const outcome = await moveMcpPseudonym(pool, {
+        ownerUserId: acct.user.id,
+        pseudonymId: String(req.body.pseudonymId ?? ''),
+        userId: String(req.body.userId ?? ''),
+        ip: req.ip ?? null,
+      });
+      if (!outcome.ok) return void identityRedirect(res, BUSY_NOTICE, true);
+      identityRedirect(
+        res,
+        'Label moved. Notes, references and other labels stay with the old person.',
+      );
+    } catch (err) {
+      identityRedirect(res, identityErrorText(err, 'Could not move the label.'), true);
     }
   });
 
@@ -1604,11 +1668,12 @@ export function createAccountRouter({
     if (!validCsrf(config.keyEncryptionSecret, acct.sid, req.body.csrf))
       return void res.status(403).send('Invalid CSRF token');
     if (!isStaffUser(acct.user)) return void res.status(403).send('Forbidden: admin only');
-    await deleteMcpPseudonym(pool, {
+    const outcome = await deleteMcpPseudonym(pool, {
       ownerUserId: acct.user.id,
       pseudonymId: String(req.body.pseudonymId ?? ''),
     });
-    identityRedirect(res, 'Pseudonym deleted.');
+    if (!outcome.ok) return void identityRedirect(res, BUSY_NOTICE, true);
+    identityRedirect(res, 'Label deleted.');
   });
 
   router.post('/account/mcp-identities/link', form, async (req, res) => {
@@ -1756,6 +1821,11 @@ export function createAccountRouter({
         let email = text;
         if (userQuery.rows[0]) {
           const u = userQuery.rows[0];
+          if (u.id === acct.user.id) {
+            throw new Error(
+              'You are always self: no reference is made for the owner. Use self in the client.',
+            );
+          }
           displayName = u.display_name || u.email || u.id;
           email = u.email;
           const subj = await ensureMcpIdentitySubjectForOwner(pool, {
