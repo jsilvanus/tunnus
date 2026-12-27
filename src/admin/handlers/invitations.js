@@ -1,8 +1,12 @@
 import { AdminError } from '../errors.js';
-import { notFound } from '../handlerHelpers.js';
+import { listingCursor, listingKeyOf, notFound } from '../handlerHelpers.js';
 import { decodeCursor, page } from '../paging.js';
 import { invitationJson } from '../serialize.js';
-import { listAllInvitations, revokeAnyInvitation } from '../../invitations.js';
+import {
+  listAllInvitations,
+  listInvitationsInOrder,
+  revokeAnyInvitation,
+} from '../../invitations.js';
 
 /** @typedef {import('../types.js').HandlerContext} HandlerContext */
 /** @typedef {import('../types.js').HandlerResult} HandlerResult */
@@ -38,6 +42,23 @@ export const handlers = {
    */
   async listInvitations(ctx) {
     const { limit } = ctx.query;
+    // Restricted modes: a random order per listing, sealed to this session (like listUsers).
+    const identityMode = /** @type {any} */ (ctx).identityMode;
+    if (identityMode && identityMode !== 'open') {
+      const listing = listingCursor(ctx.query.cursor, ctx.config.keyEncryptionSecret, ctx);
+      const rows = await listInvitationsInOrder(ctx.pool, {
+        limit: limit + 1,
+        seed: listing.seed,
+        after: listing.after,
+      });
+      const result = page(
+        rows,
+        limit,
+        listingKeyOf(listing.seed, listing.sessionHash),
+        ctx.config.keyEncryptionSecret,
+      );
+      return { body: { items: result.items.map(invitationJson), next_cursor: result.next_cursor } };
+    }
     const after = keysetOf(ctx.query.cursor, ctx.config.keyEncryptionSecret);
     const rows = await listAllInvitations(ctx.pool, { limit: limit + 1, after });
     const result = page(

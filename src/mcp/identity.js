@@ -495,7 +495,8 @@ function createCall(pool, scope, mode, sessionHash) {
     const session = await ensureSession();
     const { rows } = await pool.query(
       `SELECT r.invitation_id FROM mcp_invitation_refs r
-        WHERE r.session_id = $1 AND r.handle = $2 AND r.expires_at > now()`,
+         JOIN mcp_identity_sessions s ON s.id = r.session_id
+        WHERE r.session_id = $1 AND r.handle = $2 AND s.expires_at > now()`,
       [session.id, value.slice(4)],
     );
     if (!rows[0]) throw UNKNOWN_REFERENCE();
@@ -511,17 +512,16 @@ function createCall(pool, scope, mode, sessionHash) {
     const session = await ensureSession();
     const find = () =>
       pool.query(
-        `SELECT handle FROM mcp_invitation_refs
-          WHERE session_id = $1 AND invitation_id = $2 AND expires_at > now()`,
+        `SELECT handle FROM mcp_invitation_refs WHERE session_id = $1 AND invitation_id = $2`,
         [session.id, invitationId],
       );
     const existing = await find();
     if (existing.rows[0]) return `inv:${existing.rows[0].handle}`;
     await pool.query(
-      `INSERT INTO mcp_invitation_refs (handle, session_id, invitation_id, expires_at)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO mcp_invitation_refs (handle, session_id, invitation_id)
+       VALUES ($1, $2, $3)
        ON CONFLICT (session_id, invitation_id) DO NOTHING`,
-      [randomBytes(32).toString('base64url'), session.id, invitationId, session.expires_at],
+      [randomBytes(32).toString('base64url'), session.id, invitationId],
     );
     const { rows } = await find();
     if (!rows[0]) throw new Error('Could not create a reference');
@@ -1382,7 +1382,8 @@ export async function projectOperationOutput(op, body, projector) {
 
 /**
  * The restricted answer of listInvitations: no id, inviter, purpose or dates. Each invitation is a
- * reference of this session, listed in an order that differs per session. Days left are whole days.
+ * reference of this session. The rows arrive already in the session's seeded order (the handler).
+ * Days left are whole days.
  * Groups and uses can still make an invitation recognisable; they never lead to a person.
  * @param {any} body
  * @param {{ representInvitation: (invitationId: string) => Promise<string>, ownerUserId: string }} projector
@@ -1399,9 +1400,6 @@ export async function projectInvitationList(body, projector) {
       by_self: String(inv.inviter_id).toLowerCase() === String(projector.ownerUserId).toLowerCase(),
     })),
   );
-  const orderKey = (/** @type {string} */ reference) =>
-    createHash('sha256').update(reference, 'utf8').digest('hex');
-  items.sort((a, b) => (orderKey(a.reference) < orderKey(b.reference) ? -1 : 1));
   return { items, next_cursor: body?.next_cursor ?? null };
 }
 
