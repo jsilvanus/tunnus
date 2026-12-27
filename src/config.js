@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { findLocalLogoFile, findLocalFaviconFile } from './branding.js';
 import { parseDiscoveryUpstreams } from './services/discoveryFederation.js';
+import { DEFAULT_THEME_COLORS, normalizeHex, setBrandTheme } from './web/theme.js';
 import { isIP } from 'node:net';
 
 /**
@@ -376,7 +377,7 @@ export function loadConfig(env = process.env, io = {}) {
 
   const trustProxy = parseTrustProxy(env.TRUST_PROXY ?? 'false');
   const passkeys = loadPasskeysConfig(env, issuer);
-  return {
+  const config = {
     issuer,
     basePath,
     databaseUrl: /** @type {string} */ (env.DATABASE_URL),
@@ -437,7 +438,14 @@ export function loadConfig(env = process.env, io = {}) {
       return {
         name: env.BRAND_NAME ?? 'Tunnus',
         logoUrl,
-        color: env.BRAND_COLOR ?? '#1f4e79',
+        color: normalizeHex(env.BRAND_COLOR) ?? DEFAULT_THEME_COLORS.primary,
+        themeColors: {
+          secondary: normalizeHex(env.BRAND_SECONDARY_COLOR) ?? DEFAULT_THEME_COLORS.secondary,
+          success: normalizeHex(env.BRAND_SUCCESS_COLOR) ?? DEFAULT_THEME_COLORS.success,
+          warning: normalizeHex(env.BRAND_WARNING_COLOR) ?? DEFAULT_THEME_COLORS.warning,
+          danger: normalizeHex(env.BRAND_DANGER_COLOR) ?? DEFAULT_THEME_COLORS.danger,
+          info: normalizeHex(env.BRAND_INFO_COLOR) ?? DEFAULT_THEME_COLORS.info,
+        },
         privacyNoticeUrl: env.PRIVACY_NOTICE_URL ?? '',
         copyright: (env.BRAND_COPYRIGHT ?? env.BRAND_COPYRIGHT_NOTICE ?? '').trim(),
         tagline: (env.BRAND_TAGLINE ?? env.BRAND_SUBTITLE ?? '').trim(),
@@ -488,6 +496,8 @@ export function loadConfig(env = process.env, io = {}) {
       cimdAllowedHosts,
     },
   };
+  setBrandTheme(config.brand);
+  return config;
 }
 
 /** @typedef {ReturnType<typeof loadConfig>} Config */

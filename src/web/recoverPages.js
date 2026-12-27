@@ -22,7 +22,7 @@ export function recoverStartPage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'recover_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'recover_title'))}</h2>
 <p>${esc(t(locale, 'recover_for', { name: p.name ?? '' }))}</p>
 <p class="inv-muted">${esc(t(locale, 'recover_help'))}</p>
@@ -48,7 +48,7 @@ export function recoverPasskeyPage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'recover_passkey_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'recover_passkey_title'))}</h2>
 <p>${esc(t(locale, 'recover_passkey_help'))}</p>
 ${p.error ? `<p class="inv-error">${esc(t(locale, p.error))}</p>` : ''}
@@ -101,7 +101,7 @@ export function peoplePage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'people_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'people_title'))}</h2>
 <p><a href="${base}/account/invitations">${esc(t(locale, 'invitations_back'))}</a></p>
 <p class="inv-muted">${esc(t(locale, 'people_help'))}</p>
@@ -123,7 +123,7 @@ export function recoveryLinkPage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'recovery_link_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'recovery_link_title'))}</h2>
 <p><strong>${esc(t(locale, 'recovery_link_for', { name: p.name ?? '—' }))}</strong></p>
 <div class="inv-box"><p>${esc(t(locale, 'recovery_link_warning'))}</p></div>

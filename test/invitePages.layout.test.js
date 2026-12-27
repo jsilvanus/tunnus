@@ -22,14 +22,16 @@ const LONG = 'x'.repeat(60);
 
 describe('the table styles of the invitation pages', () => {
   it('shows rows as blocks below 600 px and keeps the table above it', () => {
-    expect(STYLE).toContain('@media (max-width:600px)');
-    expect(STYLE).toContain('content:attr(data-label)');
-    expect(STYLE).toContain('.inv-table td.inv-wide{overflow-wrap:anywhere}');
+    expect(STYLE()).toContain('@media (max-width:600px)');
+    expect(STYLE()).toContain('content:attr(data-label)');
+    expect(STYLE()).toContain('.inv-table td.inv-wide{overflow-wrap:anywhere}');
   });
 
   it('breaks words only in the purpose', () => {
-    expect(STYLE).toContain('.inv-table th,.inv-table td{overflow-wrap:normal;word-break:normal}');
-    expect(STYLE).not.toMatch(/\.inv-table td\{[^}]*anywhere/);
+    expect(STYLE()).toContain(
+      '.inv-table th,.inv-table td{overflow-wrap:normal;word-break:normal}',
+    );
+    expect(STYLE()).not.toMatch(/\.inv-table td\{[^}]*anywhere/);
   });
 });
 

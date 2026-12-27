@@ -1,23 +1,10 @@
 import { t } from '../i18n.js';
+import { themeRootCss, profileAvatarColors } from './theme.js';
 
 /** @param {unknown} s */
 export function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
-
-const DEFAULT_PROFILE_COLORS = [
-  '#be123c',
-  '#9d174d',
-  '#7e22ce',
-  '#4338ca',
-  '#1d4ed8',
-  '#0369a1',
-  '#0f766e',
-  '#15803d',
-  '#a16207',
-  '#b45309',
-  '#c2410c',
-];
 
 /** @param {unknown} name */
 export function profileInitials(name) {
@@ -40,7 +27,8 @@ export function profileColor(name) {
     .toLowerCase();
   let hash = 0;
   for (const char of value) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return DEFAULT_PROFILE_COLORS[hash % DEFAULT_PROFILE_COLORS.length];
+  const colors = profileAvatarColors();
+  return colors[hash % colors.length];
 }
 
 /**
@@ -80,37 +68,37 @@ export function layout({ config, locale }, title, body, opts = {}) {
 <html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="${esc(brand.color)}">${faviconHtml}${opts.refreshSeconds ? `\n<meta http-equiv="refresh" content="${Number(opts.refreshSeconds)}">` : ''}
 <title>${esc(title)} · ${esc(brand.name)}</title>
-<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}
-button{background:${esc(brand.color)};color:#fff;border:0;padding:.6rem 1rem;border-radius:.3rem;font:inherit;cursor:pointer}
-button.alt{background:#475569;color:#fff}
+<style>${themeRootCss()}body{font:16px system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}
+button{background:var(--tn-primary);color:var(--tn-primary-on);border:0;padding:.6rem 1rem;border-radius:.3rem;font:inherit;cursor:pointer}
+button.alt{background:var(--tn-secondary);color:var(--tn-secondary-on)}
 button.secondary{background:none;color:inherit;text-decoration:underline;padding-left:0}
 .actions form+form{margin-top:.6rem}
-input{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:.4rem 0 1rem}.err{color:#b00020}
+input{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:.4rem 0 1rem}.err{color:var(--tn-danger)}
 .brand-header--right{display:flex;align-items:center;justify-content:space-between;gap:1rem}
 .brand-header--right h1{margin:0}
 .brand-header--right .tagline{margin:.25rem 0 0}
 .brand-header--right img{flex:none;margin-inline-start:auto}
-.error-box{border-inline-start:4px solid #b00020;background:#fef2f2;padding:.85rem 1rem;border-radius:.35rem;margin:1rem 0}
-.error-details{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#1e293b}
+.error-box{border-inline-start:4px solid var(--tn-danger);background:var(--tn-danger-bg);padding:.85rem 1rem;border-radius:.35rem;margin:1rem 0}
+.error-details{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--tn-text)}
 .error-actions{margin-top:.75rem;display:flex;align-items:center;gap:.5rem}
 .copy{position:relative;display:inline-flex;align-items:center;gap:.5rem}
-.copy-button{display:inline-flex;align-items:center;gap:.4rem;min-inline-size:24px;min-block-size:24px;padding:.45rem .8rem;font-size:.9rem;background:#fff;color:#1e293b;border:1px solid #cbd5e1;border-radius:.3rem}
-.copy-button:hover{background:#f8fafc;border-color:#94a3b8}
-.copy-button:focus-visible{outline:2px solid ${esc(brand.color)};outline-offset:2px}
+.copy-button{display:inline-flex;align-items:center;gap:.4rem;min-inline-size:24px;min-block-size:24px;padding:.45rem .8rem;font-size:.9rem;background:var(--tn-white);color:var(--tn-text);border:1px solid var(--tn-border);border-radius:.3rem}
+.copy-button:hover{background:var(--tn-surface);border-color:var(--tn-border-2)}
+.copy-button:focus-visible{outline:2px solid var(--tn-primary);outline-offset:2px}
 .copy-button .icon-check{display:none}
 .copy-button[data-copied] .icon-copy{display:none}
 .copy-button[data-copied] .icon-check{display:inline}
-.copy-button[data-copied]{background:#dcfce7;color:#166534;border-color:#86efac}
-.copy-button[data-failed]{background:#fee2e2;color:#991b1b;border-color:#fca5a5}
-.tip{font-size:.85rem;color:#334155;opacity:0;transition:opacity .15s ease}
+.copy-button[data-copied]{background:var(--tn-success-bg);color:var(--tn-success-text);border-color:var(--tn-success-border)}
+.copy-button[data-failed]{background:var(--tn-danger-bg);color:var(--tn-danger-text);border-color:var(--tn-danger-border)}
+.tip{font-size:.85rem;color:var(--tn-text-2);opacity:0;transition:opacity .15s ease}
 .copy-button[data-copied]+.tip,.copy-button[data-failed]+.tip{opacity:1}
 @media (prefers-reduced-motion:reduce){.tip{transition:opacity .01ms}}
 .code{font-size:2rem;letter-spacing:.3rem;font-weight:600}
-table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.3rem .4rem;border-bottom:1px solid #ddd;overflow-wrap:anywhere}
-.tagline{color:#475569;margin:-0.5rem 0 1.5rem;font-size:1rem}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.3rem .4rem;border-bottom:1px solid var(--tn-border-4);overflow-wrap:anywhere}
+.tagline{color:var(--tn-muted-2);margin:-0.5rem 0 1.5rem;font-size:1rem}
 footer{margin-top:3rem;font-size:.875rem}footer a{color:inherit}
 footer .links a+a{margin-left:.75rem}
-.copyright{color:#64748b;margin:0 0 .5rem}</style>
+.copyright{color:var(--tn-muted);margin:0 0 .5rem}</style>
 </head><body>${headerHtml}${body}
 <footer>
 ${brand.copyright ? `<p class="copyright">${esc(brand.copyright)}</p>\n` : ''}<p class="links">${footerLinks.join(' · ')}</p>
@@ -128,20 +116,22 @@ const errorLine = (error, ctx) => (error ? `<p class="err">${esc(t(ctx.locale, e
  * Styles for the passkey blocks and the passkey page. Kept apart from AGENT_STYLE, which the agent
  * pages use.
  */
-const PASSKEY_STYLE = `<style>
+function PASSKEY_STYLE() {
+  return `<style>${themeRootCss()}
 .pk-block{margin-top:.75rem}
 .pk-block .err:empty{margin:0;padding:0}
-.pk-muted{color:#475569;font-size:.9rem}
+.pk-muted{color:var(--tn-muted-2);font-size:.9rem}
 .pk-list{list-style:none;padding:0;margin:.5rem 0}
-.pk-item{padding:.75rem 0;border-bottom:1px solid #cbd5e1}
+.pk-item{padding:.75rem 0;border-bottom:1px solid var(--tn-border)}
 .pk-item strong{display:block}
 .pk-item .pk-muted{margin:.25rem 0}
 .pk-item form{margin:.5rem 0 0}
 .pk-rename{display:flex;gap:.5rem;align-items:center}
 .pk-rename input{flex:1;min-width:0;margin:0}
 .pk-rename button{flex:none}
-.pk-danger{background:#b00020;color:#fff;border-color:#b00020}
+.pk-danger{background:var(--tn-danger);color:var(--tn-white);border-color:var(--tn-danger)}
 </style>`;
+}
 
 /**
  * Sign-in with a passkey, under a sign-in form. The button is hidden until the script finds that
@@ -155,7 +145,7 @@ export function passkeySigninBlock(ctx, passkey) {
   const { locale, config } = ctx;
   const msg = (/** @type {string} */ key) => esc(t(locale, key));
   const failure = passkey.error ? `<p class="err" role="alert">${msg(passkey.error)}</p>` : '';
-  return `${PASSKEY_STYLE}${failure}
+  return `${PASSKEY_STYLE()}${failure}
 <div hidden class="pk-block" data-passkey="get" data-options-url="${esc(passkey.optionsUrl)}" data-action="${esc(passkey.action)}" data-msg-failed="${msg('passkey_failed')}" data-msg-cancelled="${msg('passkey_cancelled')}" data-msg-exists="${msg('passkey_exists')}" data-msg-busy="${msg('passkey_busy')}">
 <button class="alt" type="button" data-passkey-start>${msg('passkey_signin')}</button>
 <p class="err" role="alert"></p>
@@ -234,9 +224,9 @@ function continueAsBox(ctx, action, agents) {
         `<form method="post" action="${esc(action)}" style="margin:.4rem 0"><input type="hidden" name="agent" value="${esc(a.id)}"><button class="alt" style="white-space:normal;overflow-wrap:anywhere;text-align:left;width:100%">${esc(a.name)}</button></form>`,
     )
     .join('\n');
-  return `\n<div style="margin-top:1.2rem;border-top:1px solid #ccc;padding-top:1rem">
+  return `\n<div style="margin-top:1.2rem;border-top:1px solid var(--tn-border-3);padding-top:1rem">
 <h3 style="margin:0 0 .3rem">${esc(t(locale, 'continue_as_agents_title'))}</h3>
-<p style="margin:.2rem 0 .6rem;color:#64748b;font-size:.9rem">${esc(t(locale, 'continue_as_agents_help'))}</p>
+<p style="margin:.2rem 0 .6rem;color:var(--tn-muted);font-size:.9rem">${esc(t(locale, 'continue_as_agents_help'))}</p>
 ${forms}
 </div>`;
 }
@@ -360,7 +350,7 @@ export function linkInvalidPage(ctx) {
     t(ctx.locale, 'link_title'),
     `<p class="err">${esc(t(ctx.locale, 'link_invalid'))}</p>
 <div class="actions" style="margin-top:1.5rem">
-<a href="${esc(returnUrl)}" class="button" style="display:inline-block;padding:.6rem 1.2rem;background:#1f4e79;color:#fff;border-radius:.375rem;text-decoration:none;font-weight:600">${esc(t(ctx.locale, 'signin'))}</a>
+<a href="${esc(returnUrl)}" class="button" style="display:inline-block;padding:.6rem 1.2rem;background:var(--tn-primary);color:var(--tn-white);border-radius:.375rem;text-decoration:none;font-weight:600">${esc(t(ctx.locale, 'signin'))}</a>
 </div>`,
   );
 }
@@ -663,26 +653,28 @@ ${body}`,
 /**
  * Agent accounts (docs/agent-accounts-plan.md, phase 3). Plain forms, no script.
  */
-const AGENT_STYLE = `<style>
+function AGENT_STYLE() {
+  return `<style>${themeRootCss()}
 body{max-width:48rem}
 .agent-check{display:flex;align-items:center;gap:.5rem;margin:.4rem 0;font-weight:normal}
 .agent-check input[type=checkbox],.agent-check input[type=radio]{width:auto;margin:0;flex:none}
-.agent-box{border:1px solid #ccc;border-radius:.4rem;padding:1rem;margin-top:1.5rem}
+.agent-box{border:1px solid var(--tn-border-3);border-radius:.4rem;padding:1rem;margin-top:1.5rem}
 .agent-box h3,.agent-box h4{margin-top:0}
-.agent-group-box{border:1px solid #cbd5e1;border-radius:.35rem;padding:.5rem .9rem;margin:.4rem 0 1rem}
+.agent-group-box{border:1px solid var(--tn-border);border-radius:.35rem;padding:.5rem .9rem;margin:.4rem 0 1rem}
 .agent-group-box legend{padding:0 .3rem}
-.agent-state{display:inline-block;padding:.15rem .4rem;border-radius:.25rem;font-size:.8rem;font-weight:600;background:#f1f5f9;color:#334155}
-.agent-state-active{background:#d4edda;color:#155724}
-.agent-state-paused{background:#fff3cd;color:#856404}
-.agent-state-expired,.agent-state-admin_disabled{background:#f8d7da;color:#842029}
-.agent-muted{color:#64748b;font-size:.9rem}
+.agent-state{display:inline-block;padding:.15rem .4rem;border-radius:.25rem;font-size:.8rem;font-weight:600;background:var(--tn-surface-2);color:var(--tn-text-2)}
+.agent-state-active{background:var(--tn-success-bg);color:var(--tn-success-text)}
+.agent-state-paused{background:var(--tn-warning-bg);color:var(--tn-warning-text)}
+.agent-state-expired,.agent-state-admin_disabled{background:var(--tn-danger-bg);color:var(--tn-danger-text)}
+.agent-muted{color:var(--tn-muted);font-size:.9rem}
 .agent-rows{list-style:none;padding:0;margin:.4rem 0}
 .agent-row{margin:.7rem 0}
 .agent-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .agent-row-name{display:block}
 .agent-row-meta{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:.25rem}
-.agent-danger{background:#b00020}
+.agent-danger{background:var(--tn-danger)}
 </style>`;
+}
 
 /** @param {Ctx} ctx @param {string} state */
 function agentStateLabel(ctx, state) {
@@ -706,11 +698,11 @@ function agentDate(ctx, date) {
 
 /** @param {string} message */
 const agentNotice = (message) =>
-  `<p style="color:#0f5132;background:#d1e7dd;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(message)}</p>`;
+  `<p style="color:var(--tn-success-text);background:var(--tn-success-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(message)}</p>`;
 
 /** @param {string} message */
 const agentError = (message) =>
-  `<p style="color:#842029;background:#f8d7da;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(message)}</p>`;
+  `<p style="color:var(--tn-danger-text);background:var(--tn-danger-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(message)}</p>`;
 
 /**
  * The "Agents" section of the account page. Shown only when agents are enabled and the person may
@@ -728,7 +720,7 @@ export function accountAgentsSection(ctx, p) {
         )
         .join('')}</ul>`
     : `<p class="agent-muted">${esc(t(locale, 'account_agents_none'))}</p>`;
-  return `${AGENT_STYLE}<div class="agent-box">
+  return `${AGENT_STYLE()}<div class="agent-box">
 <h3>${esc(t(locale, 'account_agents_title'))}</h3>
 <p class="agent-muted" style="margin-top:0">${esc(t(locale, 'account_agents_help'))}</p>
 ${rows}
@@ -893,7 +885,7 @@ ${groupsBlock}
   return layout(
     ctx,
     t(locale, 'account_agents_title'),
-    `${AGENT_STYLE}
+    `${AGENT_STYLE()}
 <h2>${esc(t(locale, 'account_agents_title'))}</h2>
 <p><a href="${base}/account">${esc(t(locale, 'agents_back_account'))}</a> · <a href="${base}/account/agents/approve">${esc(t(locale, 'agents_approve_link'))}</a></p>
 <p class="agent-muted">${esc(t(locale, 'account_agents_help'))}</p>
@@ -996,7 +988,7 @@ ${pauseOrResume}
   return layout(
     ctx,
     agent.name,
-    `${AGENT_STYLE}
+    `${AGENT_STYLE()}
 <p><a href="${esc(p.basePath)}/account/agents">${esc(t(locale, 'agents_back_agents'))}</a></p>
 <h2 style="overflow-wrap:anywhere">${esc(agent.name)}</h2>
 <p>${agentStateBadge(ctx, agent.state)}</p>
@@ -1032,7 +1024,7 @@ export function agentManagedPage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'agents_managed_title'),
-    `${AGENT_STYLE}
+    `${AGENT_STYLE()}
 <div class="agent-box" style="margin-top:0"><h2 style="margin-top:0">${esc(t(locale, 'agents_managed_title'))}</h2>
 <p>${esc(t(locale, 'agents_managed_body'))}</p>${owner}
 <form method="post" action="${esc(p.basePath)}/account/logout" style="margin-top:1rem">
@@ -1075,7 +1067,7 @@ export function agentLoginCodePage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'agent_login_title'),
-    `${AGENT_STYLE}
+    `${AGENT_STYLE()}
 <h2 style="margin-top:0">${esc(t(locale, 'agent_login_title'))}</h2>
 <p><strong>${esc(t(locale, 'agents_approve_app'))}:</strong> ${esc(p.clientName)}</p>
 <p>${esc(t(locale, 'agent_login_instruction'))}</p>
@@ -1131,7 +1123,7 @@ export function agentApproveCodePage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'agents_approve_title'),
-    `${AGENT_STYLE}
+    `${AGENT_STYLE()}
 <h2 style="margin-top:0">${esc(t(locale, 'agents_approve_title'))}</h2>
 <p><a href="${base}/account/agents">${esc(t(locale, 'agents_back_agents'))}</a></p>
 <p class="agent-muted">${esc(t(locale, 'agents_approve_help'))}</p>
@@ -1191,7 +1183,7 @@ ${agentCaution(locale)}
   return layout(
     ctx,
     t(locale, 'agents_approve_title'),
-    `${AGENT_STYLE}
+    `${AGENT_STYLE()}
 <h2 style="margin-top:0">${esc(t(locale, 'agents_approve_confirm_title'))}</h2>
 <div class="agent-box" style="margin-top:0">
 <p style="margin-top:0"><strong>${esc(t(locale, 'agents_approve_app'))}:</strong> ${esc(p.client.name)}</p>
@@ -1213,7 +1205,7 @@ export function agentApproveDonePage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'agents_approve_done_title'),
-    `${AGENT_STYLE}
+    `${AGENT_STYLE()}
 <h2 style="margin-top:0">${esc(t(locale, 'agents_approve_done_title'))}</h2>
 ${agentNotice(t(locale, 'agents_approve_done'))}
 <p><a href="${esc(p.basePath)}/account/agents">${esc(t(locale, 'agents_back_agents'))}</a></p>`,
@@ -1320,7 +1312,7 @@ export function accountPage(ctx, p) {
         .map((g) => `<div>${esc(g)}</div>`)
         .join('');
       const moreText = t(locale, 'account_groups_see_more', { count: String(sorted.length - 5) });
-      groupsHtml = `${first5}<details style="margin-top:.3rem"><summary style="cursor:pointer;color:#7e003e;font-size:.9rem">${esc(moreText)}</summary><div style="margin-top:.2rem">${rest}</div></details>`;
+      groupsHtml = `${first5}<details style="margin-top:.3rem"><summary style="cursor:pointer;color:var(--tn-primary);font-size:.9rem">${esc(moreText)}</summary><div style="margin-top:.2rem">${rest}</div></details>`;
     }
   }
   const groupsRow = p.groups.length
@@ -1332,7 +1324,7 @@ export function accountPage(ctx, p) {
   if (p.mcp) {
     const waiting = p.mcp.commitList.length;
     const link = `${esc(p.basePath)}/account/changes`;
-    mcpSection = `<div style="border:1px solid #ccc;border-radius:.4rem;padding:1rem;margin-top:1.5rem">
+    mcpSection = `<div style="border:1px solid var(--tn-border-3);border-radius:.4rem;padding:1rem;margin-top:1.5rem">
 <h3 style="margin-top:0">${esc(t(locale, 'account_mcp_title'))}</h3>
 <p style="margin:.3rem 0"><strong>${esc(t(locale, 'account_mcp_waiting', { count: String(waiting) }))}</strong></p>
 <p style="margin:.5rem 0 0"><a href="${link}">${esc(t(locale, 'account_mcp_review'))}</a></p>
@@ -1341,22 +1333,22 @@ export function accountPage(ctx, p) {
 
   const apps = p.apps ?? [];
   const appNoticeBanner = p.appNotice
-    ? `<p style="color:#0f5132;background:#d1e7dd;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.appNotice)}</p>`
+    ? `<p style="color:var(--tn-success-text);background:var(--tn-success-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.appNotice)}</p>`
     : '';
 
   let appsContent;
   if (apps.length === 0) {
-    appsContent = `<p style="color:#666;font-size:.9rem">${esc(t(locale, 'account_apps_none'))}</p>`;
+    appsContent = `<p style="color:var(--tn-muted-3);font-size:.9rem">${esc(t(locale, 'account_apps_none'))}</p>`;
   } else {
     const rows = apps
       .map((app) => {
         const idSubtitle =
           app.clientName !== app.clientId
-            ? `<br><small style="color:#666">${esc(app.clientId)}</small>`
+            ? `<br><small style="color:var(--tn-muted-3)">${esc(app.clientId)}</small>`
             : '';
         const scopesStr = app.scopes.length ? esc(app.scopes.join(', ')) : '—';
         const mcpBadge = app.isMcp
-          ? ` <span style="display:inline-block;padding:.1rem .3rem;border-radius:.2rem;font-size:.7rem;font-weight:600;background:#e0f2fe;color:#0369a1">MCP</span>`
+          ? ` <span style="display:inline-block;padding:.1rem .3rem;border-radius:.2rem;font-size:.7rem;font-weight:600;background:var(--tn-info-bg);color:var(--tn-info-text)">MCP</span>`
           : '';
         const identityForm = app.isMcp
           ? '<form method="post" action="' +
@@ -1381,11 +1373,11 @@ export function accountPage(ctx, p) {
           : '';
         const resourcesStr =
           app.resources && app.resources.length > 0
-            ? `<br><small style="color:#555"><em>${esc(t(locale, 'account_apps_resources'))}:</em> ${esc(app.resources.join(', '))}</small>`
+            ? `<br><small style="color:var(--tn-muted-3)"><em>${esc(t(locale, 'account_apps_resources'))}:</em> ${esc(app.resources.join(', '))}</small>`
             : '';
         return `<tr>
 <td><strong>${esc(app.clientName)}</strong>${mcpBadge}${idSubtitle}</td>
-<td><small style="color:#555">${scopesStr}</small>${resourcesStr}${identityForm}</td>
+<td><small style="color:var(--tn-muted-3)">${scopesStr}</small>${resourcesStr}${identityForm}</td>
 <td style="text-align:right">
 <form method="post" action="${esc(p.basePath)}/account/apps/revoke" style="display:inline">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
@@ -1413,7 +1405,7 @@ ${rows}
 </div>`;
   }
 
-  const appsSection = `<div style="border:1px solid #ccc;border-radius:.4rem;padding:1rem;margin-top:1.5rem">
+  const appsSection = `<div style="border:1px solid var(--tn-border-3);border-radius:.4rem;padding:1rem;margin-top:1.5rem">
 <h3 style="margin-top:0">${esc(t(locale, 'account_apps_title'))}</h3>
 ${appNoticeBanner}
 ${appsContent}
@@ -1453,7 +1445,7 @@ ${appsContent}
 
     let activeRefsTable;
     if (allActiveRefs.length === 0) {
-      activeRefsTable = `<p style="color:#64748b;font-size:.85rem;margin:.5rem 0">No active temporary references.</p>`;
+      activeRefsTable = `<p style="color:var(--tn-muted);font-size:.85rem;margin:.5rem 0">No active temporary references.</p>`;
     } else {
       const rows = allActiveRefs
         .map((r) => {
@@ -1464,8 +1456,8 @@ ${appsContent}
           return `<tr>
 <td><strong>${esc(r.subjectLabel)}</strong></td>
 <td><code>ref:${esc(r.handle)}</code> <button type="button" class="copy-btn" data-copy="ref:${esc(r.handle)}" aria-label="Copy reference ref:${esc(r.handle)}">📋 Copy</button></td>
-<td><small style="color:#64748b">${esc(r.client)}</small></td>
-<td><small style="color:#64748b">${diffHours}h left</small></td>
+<td><small style="color:var(--tn-muted)">${esc(r.client)}</small></td>
+<td><small style="color:var(--tn-muted)">${diffHours}h left</small></td>
 </tr>`;
         })
         .join('\n');
@@ -1478,42 +1470,42 @@ ${appsContent}
 </div>`;
     }
 
-    mcpIdentitiesSection = `<div style="border:1px solid #ccc;border-radius:.4rem;padding:1rem;margin-top:1.5rem">
+    mcpIdentitiesSection = `<div style="border:1px solid var(--tn-border-3);border-radius:.4rem;padding:1rem;margin-top:1.5rem">
 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem">
 <h3 style="margin:0">MCP Pseudonyms & References</h3>
 <a href="${esc(p.basePath)}/account/mcp-identities" style="font-size:.85rem;font-weight:600">Open full MCP directory & settings →</a>
 </div>
-<p style="color:#64748b;font-size:.85rem;margin:.4rem 0">${esc(REFERENCES_NOTE)}</p>
+<p style="color:var(--tn-muted);font-size:.85rem;margin:.4rem 0">${esc(REFERENCES_NOTE)}</p>
 <p class="reminder" role="note" style="font-size:.85rem;margin:.4rem 0">${esc(LABELS_REMINDER)}</p>
 
-<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:.4rem;padding:1rem;margin:1rem 0">
+<div style="background:var(--tn-surface);border:1px solid var(--tn-border);border-radius:.4rem;padding:1rem;margin:1rem 0">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.5rem">
     <strong style="font-size:1rem">⚡ Quick Bulk Reference Creator</strong>
-    <span style="font-size:.8rem;color:#64748b">Type user emails/names & press Enter</span>
+    <span style="font-size:.8rem;color:var(--tn-muted)">Type user emails/names & press Enter</span>
   </div>
   <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem">
     <div style="flex:1;min-width:14rem">
-      <label style="font-size:.8rem;color:#475569;display:block;margin-bottom:.2rem">MCP Credential</label>
-      <select id="quick-bulk-cred" style="width:100%;padding:.45rem;font:inherit;border-radius:.3rem;border:1px solid #cbd5e1">${clientOptions}</select>
+      <label style="font-size:.8rem;color:var(--tn-muted-2);display:block;margin-bottom:.2rem">MCP Credential</label>
+      <select id="quick-bulk-cred" style="width:100%;padding:.45rem;font:inherit;border-radius:.3rem;border:1px solid var(--tn-border)">${clientOptions}</select>
     </div>
     <div style="flex:2;min-width:18rem">
-      <label style="font-size:.8rem;color:#475569;display:block;margin-bottom:.2rem">Type User (Enter to add)</label>
-      <input id="quick-bulk-input" list="quick-bulk-users-dl" placeholder="Type email or name, then press Enter..." autocomplete="off" style="margin:0;padding:.45rem;border:1px solid #cbd5e1;border-radius:.3rem">
+      <label style="font-size:.8rem;color:var(--tn-muted-2);display:block;margin-bottom:.2rem">Type User (Enter to add)</label>
+      <input id="quick-bulk-input" list="quick-bulk-users-dl" placeholder="Type email or name, then press Enter..." autocomplete="off" style="margin:0;padding:.45rem;border:1px solid var(--tn-border);border-radius:.3rem">
       <datalist id="quick-bulk-users-dl">${userDatalistOptions}</datalist>
     </div>
   </div>
   <div style="margin-bottom:.6rem">
-    <label style="font-size:.8rem;color:#475569;display:block;margin-bottom:.2rem">Recipients / Subjects to create refs for:</label>
+    <label style="font-size:.8rem;color:var(--tn-muted-2);display:block;margin-bottom:.2rem">Recipients / Subjects to create refs for:</label>
     <div id="quick-bulk-chips" class="chip-container">
-      <span style="color:#94a3b8;font-size:.85rem;padding:.2rem">Type email or name, then press Enter...</span>
+      <span style="color:var(--tn-border-2);font-size:.85rem;padding:.2rem">Type email or name, then press Enter...</span>
     </div>
   </div>
   <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
-    <button type="button" id="quick-bulk-btn" data-csrf="${esc(p.csrf)}" data-basepath="${esc(p.basePath)}" style="background:#0284c7;font-weight:600;padding:.5rem 1rem">⚡ Create Refs & Copy to Clipboard</button>
+    <button type="button" id="quick-bulk-btn" data-csrf="${esc(p.csrf)}" data-basepath="${esc(p.basePath)}" style="background:var(--tn-info);font-weight:600;padding:.5rem 1rem">⚡ Create Refs & Copy to Clipboard</button>
     <button type="button" id="quick-bulk-clear" class="secondary" style="font-size:.85rem">Clear</button>
-    <span style="font-size:.75rem;color:#64748b">Shortcut: press <strong>Ctrl+Enter</strong> anytime</span>
+    <span style="font-size:.75rem;color:var(--tn-muted)">Shortcut: press <strong>Ctrl+Enter</strong> anytime</span>
   </div>
-  <div id="quick-bulk-banner" style="display:none;margin-top:.75rem;padding:.75rem;border-radius:.35rem;background:#dcfce7;border:1px solid #86efac;color:#166534"></div>
+  <div id="quick-bulk-banner" style="display:none;margin-top:.75rem;padding:.75rem;border-radius:.35rem;background:var(--tn-success-bg);border:1px solid var(--tn-success-border);color:var(--tn-success-text)"></div>
 </div>
 
 <h4 style="margin:1rem 0 .4rem 0">Active References (${allActiveRefs.length})</h4>
@@ -1525,10 +1517,10 @@ ${activeRefsTable}
   if (p.adminUsers) {
     const { adminUsers } = p;
     const adminNoticeBanner = adminUsers.notice
-      ? `<p style="color:#0f5132;background:#d1e7dd;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(adminUsers.notice)}</p>`
+      ? `<p style="color:var(--tn-success-text);background:var(--tn-success-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(adminUsers.notice)}</p>`
       : '';
     const adminErrorBanner = adminUsers.error
-      ? `<p style="color:#842029;background:#f8d7da;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(adminUsers.error)}</p>`
+      ? `<p style="color:var(--tn-danger-text);background:var(--tn-danger-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(adminUsers.error)}</p>`
       : '';
 
     const userDatalistOptions = (adminUsers.users || [])
@@ -1561,10 +1553,10 @@ ${activeRefsTable}
 </li>`,
             )
             .join('\n')
-        : `<li style="color:#666"><em>${esc(t(locale, 'account_admin_users_no_groups'))}</em></li>`;
+        : `<li style="color:var(--tn-muted-3)"><em>${esc(t(locale, 'account_admin_users_no_groups'))}</em></li>`;
 
-      userDetail = `<div style="background:#f8f9fa;border:1px solid #ddd;border-radius:.4rem;padding:1rem;margin-top:1rem">
-<h4 style="margin:0 0 .5rem 0">${esc(u.display_name || u.email || u.id)} ${u.email ? `<small style="color:#666;font-weight:normal">(${esc(u.email)})</small>` : ''}</h4>
+      userDetail = `<div style="background:var(--tn-surface-4);border:1px solid var(--tn-border-4);border-radius:.4rem;padding:1rem;margin-top:1rem">
+<h4 style="margin:0 0 .5rem 0">${esc(u.display_name || u.email || u.id)} ${u.email ? `<small style="color:var(--tn-muted-3);font-weight:normal">(${esc(u.email)})</small>` : ''}</h4>
 <p style="margin:.3rem 0"><strong>${esc(t(locale, 'account_admin_users_groups'))}:</strong></p>
 <ul style="list-style:none;padding:0;margin:.5rem 0">
 ${groupItems}
@@ -1581,10 +1573,10 @@ ${allGroupDatalistOptions}
 </form>
 </div>`;
     } else if (adminUsers.userSearch) {
-      userDetail = `<p style="color:#666;font-size:.9rem;margin-top:.5rem"><em>${esc(t(locale, 'account_admin_users_not_found', { query: adminUsers.userSearch }))}</em></p>`;
+      userDetail = `<p style="color:var(--tn-muted-3);font-size:.9rem;margin-top:.5rem"><em>${esc(t(locale, 'account_admin_users_not_found', { query: adminUsers.userSearch }))}</em></p>`;
     }
 
-    adminSection = `<div style="border:1px solid #ccc;border-radius:.4rem;padding:1rem;margin-top:1.5rem">
+    adminSection = `<div style="border:1px solid var(--tn-border-3);border-radius:.4rem;padding:1rem;margin-top:1.5rem">
 <h3 style="margin-top:0">${esc(t(locale, 'account_admin_users_title'))}</h3>
 ${adminNoticeBanner}
 ${adminErrorBanner}
@@ -1594,7 +1586,7 @@ ${adminErrorBanner}
 ${userDatalistOptions}
 </datalist>
 <button class="alt" style="padding:.4rem .8rem">${esc(t(locale, 'account_admin_users_find'))}</button>
-${adminUsers.userSearch ? `<a href="${esc(p.basePath)}/account" style="font-size:.85rem;color:#666;text-decoration:none">${esc(t(locale, 'account_admin_users_clear'))}</a>` : ''}
+${adminUsers.userSearch ? `<a href="${esc(p.basePath)}/account" style="font-size:.85rem;color:var(--tn-muted-3);text-decoration:none">${esc(t(locale, 'account_admin_users_clear'))}</a>` : ''}
 </form>
 ${userDetail}
 </div>`;
@@ -1602,21 +1594,21 @@ ${userDetail}
 
   const statusBadge =
     p.isActive !== false
-      ? `<span style="display:inline-block;padding:.2rem .4rem;border-radius:.25rem;font-size:.8rem;font-weight:600;background:#d4edda;color:#155724">${esc(t(locale, 'account_status_active'))}</span>`
-      : `<span style="display:inline-block;padding:.2rem .4rem;border-radius:.25rem;font-size:.8rem;font-weight:600;background:#fff3cd;color:#856404">${esc(t(locale, 'account_status_inactive'))}</span>`;
+      ? `<span style="display:inline-block;padding:.2rem .4rem;border-radius:.25rem;font-size:.8rem;font-weight:600;background:var(--tn-success-bg);color:var(--tn-success-text)">${esc(t(locale, 'account_status_active'))}</span>`
+      : `<span style="display:inline-block;padding:.2rem .4rem;border-radius:.25rem;font-size:.8rem;font-weight:600;background:var(--tn-warning-bg);color:var(--tn-warning-text)">${esc(t(locale, 'account_status_inactive'))}</span>`;
 
   const titleRow = `<tr><th>${esc(t(locale, 'title'))}</th><td>${esc(p.title || '—')}</td></tr>`;
   const phoneRow = `<tr><th>${esc(t(locale, 'phone_number'))}</th><td>${esc(p.phoneNumber || '—')}</td></tr>`;
   const statusRow = `<tr><th>${esc(t(locale, 'account_status'))}</th><td>${statusBadge}</td></tr>`;
   const profileNotice = p.profileNotice
-    ? `<p style="color:#0f5132;background:#d1e7dd;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.profileNotice)}</p>`
+    ? `<p style="color:var(--tn-success-text);background:var(--tn-success-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.profileNotice)}</p>`
     : '';
   const initials = profileInitials(p.displayName);
   const defaultProfileColor = profileColor(p.displayName);
   // The avatar keeps its size in a flex row on phones (flex-shrink 0), or it turns into an oval.
   const profilePhotoHtml = p.profilePhoto
-    ? `<img src="${esc(p.profilePhoto)}" alt="${esc(p.displayName)}" width="128" height="128" style="flex-shrink:0;width:128px;height:128px;object-fit:cover;border-radius:50%;border:1px solid #cbd5e1">`
-    : `<div role="img" aria-label="${esc(p.displayName)}" style="flex-shrink:0;width:128px;height:128px;border-radius:50%;background:${defaultProfileColor};display:flex;align-items:center;justify-content:center;color:#fff;font-size:3rem;font-weight:700;letter-spacing:.05em;border:1px solid #cbd5e1">${esc(initials)}</div>`;
+    ? `<img src="${esc(p.profilePhoto)}" alt="${esc(p.displayName)}" width="128" height="128" style="flex-shrink:0;width:128px;height:128px;object-fit:cover;border-radius:50%;border:1px solid var(--tn-border)">`
+    : `<div role="img" aria-label="${esc(p.displayName)}" style="flex-shrink:0;width:128px;height:128px;border-radius:50%;background:${defaultProfileColor};display:flex;align-items:center;justify-content:center;color:var(--tn-white);font-size:3rem;font-weight:700;letter-spacing:.05em;border:1px solid var(--tn-border)">${esc(initials)}</div>`;
   const removeProfilePhoto = p.profilePhoto
     ? `<form method="post" action="${esc(p.basePath)}/account/profile-photo/remove" style="margin:.6rem 0 0">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
@@ -1632,7 +1624,7 @@ ${profilePhotoHtml}
 <input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp" required style="max-width:18rem">
 <button>${esc(t(locale, 'account_profile_photo_upload'))}</button>
 </form>
-<small style="color:#64748b">${esc(t(locale, 'account_profile_photo_help'))}</small>
+<small style="color:var(--tn-muted)">${esc(t(locale, 'account_profile_photo_help'))}</small>
 ${removeProfilePhoto}
 </div>
 </div>`;
@@ -1652,7 +1644,7 @@ ${removeProfilePhoto}
       ? 'account_inactive_notice'
       : '';
   const inactiveNotice = noticeKey
-    ? `<div style="background:#fff3cd;color:#856404;border:1px solid #ffeeba;padding:.8rem 1rem;border-radius:.4rem;margin:1rem 0">${esc(t(locale, noticeKey))}</div>`
+    ? `<div style="background:var(--tn-warning-bg);color:var(--tn-warning-text);border:1px solid var(--tn-warning-bg);padding:.8rem 1rem;border-radius:.4rem;margin:1rem 0">${esc(t(locale, noticeKey))}</div>`
     : '';
 
   return layout(
@@ -1663,13 +1655,13 @@ ${inactiveNotice}
 ${p.emailNotice ? agentNotice(p.emailNotice) : ''}
 ${profileNotice}
 ${profilePhotoSection}
-<style>
+<style>${themeRootCss()}
 .acct-table th{overflow-wrap:normal;word-break:normal}
 @media (max-width:600px){
 .acct-table,.acct-table tbody,.acct-table tr,.acct-table th,.acct-table td{display:block;width:100%}
-.acct-table tr{border-bottom:1px solid #ddd;padding:.3rem 0}
+.acct-table tr{border-bottom:1px solid var(--tn-border-4);padding:.3rem 0}
 .acct-table th,.acct-table td{border:0;padding:.1rem 0}
-.acct-table th{color:#475569;font-size:.85rem;padding-top:.4rem}
+.acct-table th{color:var(--tn-muted-2);font-size:.85rem;padding-top:.4rem}
 .acct-table td{overflow-wrap:break-word}
 }
 </style>
@@ -1740,40 +1732,40 @@ ${errorLine(p.error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></
 }
 
 function mcpScriptAndStyles() {
-  return `<style>
+  return `<style>${themeRootCss()}
 body{max-width:64rem}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.copy-btn{font:inherit;padding:.2rem .45rem;font-size:.75rem;border-radius:.25rem;cursor:pointer;background:#e2e8f0;color:#1e293b;border:1px solid #cbd5e1;display:inline-flex;align-items:center;gap:.25rem;transition:background-color .15s,border-color .15s}
-.copy-btn:hover{background:#cbd5e1}
-.copy-btn.copied{background:#dcfce7 !important;color:#166534 !important;border-color:#86efac !important}
-.chip-container{display:flex;flex-wrap:wrap;gap:.35rem;padding:.4rem;border:1px solid #cbd5e1;border-radius:.35rem;background:#fff;min-height:2.5rem;align-items:center}
-.chip{display:inline-flex;align-items:center;gap:.35rem;background:#f1f5f9;color:#334155;padding:.2rem .5rem;border-radius:1rem;font-size:.8rem;border:1px solid #e2e8f0}
-.chip-remove{background:none;border:none;color:#94a3b8;cursor:pointer;padding:0;font-size:.95rem;line-height:1}
-.chip-remove:hover{color:#dc2626}
+.copy-btn{font:inherit;padding:.2rem .45rem;font-size:.75rem;border-radius:.25rem;cursor:pointer;background:var(--tn-surface-3);color:var(--tn-text);border:1px solid var(--tn-border);display:inline-flex;align-items:center;gap:.25rem;transition:background-color .15s,border-color .15s}
+.copy-btn:hover{background:var(--tn-border)}
+.copy-btn.copied{background:var(--tn-success-bg) !important;color:var(--tn-success-text) !important;border-color:var(--tn-success-border) !important}
+.chip-container{display:flex;flex-wrap:wrap;gap:.35rem;padding:.4rem;border:1px solid var(--tn-border);border-radius:.35rem;background:var(--tn-white);min-height:2.5rem;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:.35rem;background:var(--tn-surface-2);color:var(--tn-text-2);padding:.2rem .5rem;border-radius:1rem;font-size:.8rem;border:1px solid var(--tn-surface-3)}
+.chip-remove{background:none;border:none;color:var(--tn-border-2);cursor:pointer;padding:0;font-size:.95rem;line-height:1}
+.chip-remove:hover{color:var(--tn-danger-text)}
 .compact-table{width:100%;border-collapse:collapse;font-size:.85rem;margin-top:.5rem}
-.compact-table th{background:#f8fafc;border-bottom:2px solid #cbd5e1;padding:.4rem .5rem;text-align:left}
-.compact-table td{padding:.4rem .5rem;border-bottom:1px solid #e2e8f0;vertical-align:top}
+.compact-table th{background:var(--tn-surface);border-bottom:2px solid var(--tn-border);padding:.4rem .5rem;text-align:left}
+.compact-table td{padding:.4rem .5rem;border-bottom:1px solid var(--tn-surface-3);vertical-align:top}
 .badge{display:inline-block;padding:.15rem .35rem;border-radius:.25rem;font-size:.7rem;font-weight:600}
-.badge-blue{background:#e0f2fe;color:#0369a1}
-.badge-gray{background:#f1f5f9;color:#475569}
-.badge-green{background:#dcfce7;color:#166534}
-.reminder{background:#fffbeb;border:1px solid #fcd34d;border-radius:.4rem;padding:.6rem .75rem;font-size:.9rem;margin:.5rem 0 .75rem;color:#78350f}
-.hint{font-size:.78rem;color:#64748b;margin:.2rem 0 .4rem}
-.label-block{border:1px solid #e2e8f0;border-radius:.3rem;padding:.4rem .5rem;margin:.3rem 0;background:#fff}
+.badge-blue{background:var(--tn-info-bg);color:var(--tn-info)}
+.badge-gray{background:var(--tn-surface-2);color:var(--tn-muted-2)}
+.badge-green{background:var(--tn-success-bg);color:var(--tn-success-text)}
+.reminder{background:var(--tn-warning-bg);border:1px solid var(--tn-warning-border);border-radius:.4rem;padding:.6rem .75rem;font-size:.9rem;margin:.5rem 0 .75rem;color:var(--tn-warning-text)}
+.hint{font-size:.78rem;color:var(--tn-muted);margin:.2rem 0 .4rem}
+.label-block{border:1px solid var(--tn-surface-3);border-radius:.3rem;padding:.4rem .5rem;margin:.3rem 0;background:var(--tn-white)}
 .label-head{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem}
 .label-head code{overflow-wrap:anywhere}
-.label-forms{font-size:.8rem;color:#475569;margin-top:.2rem;overflow-wrap:anywhere}
+.label-forms{font-size:.8rem;color:var(--tn-muted-2);margin-top:.2rem;overflow-wrap:anywhere}
 .label-actions{display:flex;flex-wrap:wrap;gap:.5rem .75rem;align-items:flex-start;margin-top:.3rem}
 .label-edit{flex:0 0 auto}
 .label-edit[open]{flex:1 1 100%}
-.label-edit>summary,.add-label>summary{cursor:pointer;font-size:.78rem;color:#0284c7;font-weight:600;white-space:nowrap}
-.edit-form{margin:.4rem 0;padding:.5rem;background:#f8fafc;border:1px solid #cbd5e1;border-radius:.3rem;text-align:left}
+.label-edit>summary,.add-label>summary{cursor:pointer;font-size:.78rem;color:var(--tn-info);font-weight:600;white-space:nowrap}
+.edit-form{margin:.4rem 0;padding:.5rem;background:var(--tn-surface);border:1px solid var(--tn-border);border-radius:.3rem;text-align:left}
 .edit-form .field{display:block;font-size:.8rem;margin:0 0 .25rem}
 .edit-form input,.edit-form select{display:block;width:100%;box-sizing:border-box;margin:.15rem 0 .2rem;padding:.35rem;font:inherit;font-size:.85rem}
 .edit-form .hint{margin:0 0 .4rem}
 .edit-form button+.hint{margin-top:.4rem}
 .inline-form{display:inline;margin:0}
-.danger-link{padding:0;font-size:.78rem;color:#b91c1c;background:none;border:0;text-decoration:underline;cursor:pointer}
+.danger-link{padding:0;font-size:.78rem;color:var(--tn-danger-text);background:none;border:0;text-decoration:underline;cursor:pointer}
 .add-label{display:inline-block;margin-top:.3rem}
 .dir-table th,.dir-table td{min-width:0}
 .dir-table th:nth-child(2),.dir-table td[data-label="Person"]{min-width:12rem;overflow-wrap:break-word}
@@ -1787,9 +1779,9 @@ body{max-width:64rem}
 .dir-table thead{display:none}
 .dir-table table,.dir-table tbody,.dir-table tr,.dir-table td{display:block;width:100%;box-sizing:border-box}
 .dir-table td code{overflow-wrap:anywhere}
-.dir-table tr{border:1px solid #cbd5e1;border-radius:.4rem;margin:.6rem 0;padding:.4rem .5rem;background:#fff}
+.dir-table tr{border:1px solid var(--tn-border);border-radius:.4rem;margin:.6rem 0;padding:.4rem .5rem;background:var(--tn-white)}
 .dir-table td{border:0;padding:.2rem 0}
-.dir-table td[data-label]::before{content:attr(data-label);display:block;font-size:.7rem;color:#64748b;text-transform:uppercase;letter-spacing:.02em}
+.dir-table td[data-label]::before{content:attr(data-label);display:block;font-size:.7rem;color:var(--tn-muted);text-transform:uppercase;letter-spacing:.02em}
 .dir-table td.cb{padding:0 0 .2rem}
 .dir-table td.cb::before{content:none}
 .dir-table td.cb{text-align:left}
@@ -1852,7 +1844,7 @@ body{max-width:64rem}
     chipsBox.innerHTML = '';
     if (chips.length === 0) {
       var ph = document.createElement('span');
-      ph.style.color = '#94a3b8';
+      ph.style.color = 'var(--tn-border-2)';
       ph.style.fontSize = '.85rem';
       ph.style.padding = '.2rem';
       ph.textContent = 'Type email or name, then press Enter...';
@@ -2110,7 +2102,7 @@ export function mcpIdentityPage(ctx, p) {
       (c) =>
         '<form method="post" action="' +
         esc(p.basePath) +
-        '/account/mcp/identity-mode" style="margin:.5rem 0;padding:.5rem;border:1px solid #ddd;border-radius:.3rem">' +
+        '/account/mcp/identity-mode" style="margin:.5rem 0;padding:.5rem;border:1px solid var(--tn-border-4);border-radius:.3rem">' +
         '<input type="hidden" name="csrf" value="' +
         esc(p.csrf) +
         '">' +
@@ -2221,7 +2213,7 @@ export function mcpIdentityPage(ctx, p) {
 
       const pseudonymsHtml = aliases.length
         ? aliases.map((a) => labelBlock(a, s, own)).join('')
-        : '<span style="color:#94a3b8;font-size:.8rem">—</span>';
+        : '<span style="color:var(--tn-border-2);font-size:.8rem">—</span>';
 
       const refsHtml = activeRefs.length
         ? activeRefs
@@ -2231,32 +2223,32 @@ export function mcpIdentityPage(ctx, p) {
                 Math.round((new Date(r.expires_at).getTime() - Date.now()) / (1000 * 60 * 60)),
               );
               return `
-      <div style="display:inline-flex;align-items:center;gap:.35rem;margin:.15rem 0;background:#f8fafc;border:1px solid #cbd5e1;padding:.15rem .4rem;border-radius:.25rem;font-size:.8rem">
+      <div style="display:inline-flex;align-items:center;gap:.35rem;margin:.15rem 0;background:var(--tn-surface);border:1px solid var(--tn-border);padding:.15rem .4rem;border-radius:.25rem;font-size:.8rem">
         <code>ref:${esc(r.handle)}</code>
         <button type="button" class="copy-btn" data-copy="ref:${esc(r.handle)}" aria-label="Copy reference ref:${esc(r.handle)}" style="padding:.1rem .35rem;font-size:.75rem">📋 Copy</button>
-        <span style="font-size:.75rem;color:#64748b">${esc(r.auth_client_key || r.auth_kind)} · ${diffHours}h left</span>
+        <span style="font-size:.75rem;color:var(--tn-muted)">${esc(r.auth_client_key || r.auth_kind)} · ${diffHours}h left</span>
         <form method="post" action="${esc(p.basePath)}/account/mcp-identities/refs/extend" style="display:inline;margin:0">
           <input type="hidden" name="csrf" value="${esc(p.csrf)}"><input type="hidden" name="refId" value="${esc(r.id)}">
           <button class="alt" style="padding:.1rem .3rem;font-size:.7rem" title="Extend 24 hours">+24h</button>
         </form>
         <form method="post" action="${esc(p.basePath)}/account/mcp-identities/refs/revoke" style="display:inline;margin:0">
           <input type="hidden" name="csrf" value="${esc(p.csrf)}"><input type="hidden" name="refId" value="${esc(r.id)}">
-          <button class="secondary" style="padding:.1rem .2rem;font-size:.7rem;color:#dc2626;text-decoration:none" title="Revoke reference">Revoke</button>
+          <button class="secondary" style="padding:.1rem .2rem;font-size:.7rem;color:var(--tn-danger-text);text-decoration:none" title="Revoke reference">Revoke</button>
         </form>
       </div>`;
             })
             .join('<br>')
-        : '<span style="color:#94a3b8;font-size:.8rem">—</span>';
+        : '<span style="color:var(--tn-border-2);font-size:.8rem">—</span>';
 
       const subjectBadge = own
         ? `<div style="margin-top:.2rem"><span class="badge badge-blue">You (self)</span></div>
 <div class="hint">The assistant always sees you as self.</div>`
         : s.tunnus_user_id
-          ? `<div style="font-size:.75rem;color:#64748b"><span class="badge badge-green">Linked</span> ${esc(s.email || s.tunnus_user_id)}</div>`
-          : `<div style="font-size:.75rem;color:#64748b"><span class="badge badge-gray">External</span></div>`;
+          ? `<div style="font-size:.75rem;color:var(--tn-muted)"><span class="badge badge-green">Linked</span> ${esc(s.email || s.tunnus_user_id)}</div>`
+          : `<div style="font-size:.75rem;color:var(--tn-muted)"><span class="badge badge-gray">External</span></div>`;
 
       const actions = own
-        ? '<span style="color:#94a3b8;font-size:.8rem">—</span>'
+        ? '<span style="color:var(--tn-border-2);font-size:.8rem">—</span>'
         : `<details class="add-label">
   <summary>+ Label</summary>
   <form method="post" action="${esc(p.basePath)}/account/mcp-identities/pseudonyms" class="edit-form">
@@ -2299,10 +2291,10 @@ ${selectBox}
     .join('\n');
 
   const notice = p.notice
-    ? `<p style="color:#0f5132;background:#d1e7dd;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.notice)}</p>`
+    ? `<p style="color:var(--tn-success-text);background:var(--tn-success-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.notice)}</p>`
     : '';
   const error = p.error
-    ? `<p class="err" style="background:#f8d7da;padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.error)}</p>`
+    ? `<p class="err" style="background:var(--tn-danger-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.error)}</p>`
     : '';
 
   return layout(
@@ -2310,48 +2302,48 @@ ${selectBox}
     'MCP pseudonyms and references',
     `<p><a href="${esc(p.basePath)}/account">← Back to Account</a></p>
 <h2>MCP Pseudonyms & References Directory</h2>
-<p style="color:#475569">Labels and temporary references are private to this account. ${esc(REFERENCES_NOTE)}</p>
+<p style="color:var(--tn-muted-2)">Labels and temporary references are private to this account. ${esc(REFERENCES_NOTE)}</p>
 ${notice}${error}
 
-<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:.4rem;padding:1rem;margin:1rem 0">
+<div style="background:var(--tn-surface);border:1px solid var(--tn-border);border-radius:.4rem;padding:1rem;margin:1rem 0">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.5rem">
     <strong style="font-size:1rem">⚡ Quick Bulk Reference Creator</strong>
-    <span style="font-size:.8rem;color:#64748b">Type user emails/names & press Enter</span>
+    <span style="font-size:.8rem;color:var(--tn-muted)">Type user emails/names & press Enter</span>
   </div>
   <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.5rem">
     <div style="flex:1;min-width:14rem">
-      <label style="font-size:.8rem;color:#475569;display:block;margin-bottom:.2rem">MCP Credential</label>
-      <select id="quick-bulk-cred" style="width:100%;padding:.45rem;font:inherit;border-radius:.3rem;border:1px solid #cbd5e1">${clientOptions}</select>
+      <label style="font-size:.8rem;color:var(--tn-muted-2);display:block;margin-bottom:.2rem">MCP Credential</label>
+      <select id="quick-bulk-cred" style="width:100%;padding:.45rem;font:inherit;border-radius:.3rem;border:1px solid var(--tn-border)">${clientOptions}</select>
     </div>
     <div style="flex:2;min-width:18rem">
-      <label style="font-size:.8rem;color:#475569;display:block;margin-bottom:.2rem">Type User (Enter to add)</label>
-      <input id="quick-bulk-input" list="quick-bulk-users-dl" placeholder="Type email or name, then press Enter..." autocomplete="off" style="margin:0;padding:.45rem;border:1px solid #cbd5e1;border-radius:.3rem">
+      <label style="font-size:.8rem;color:var(--tn-muted-2);display:block;margin-bottom:.2rem">Type User (Enter to add)</label>
+      <input id="quick-bulk-input" list="quick-bulk-users-dl" placeholder="Type email or name, then press Enter..." autocomplete="off" style="margin:0;padding:.45rem;border:1px solid var(--tn-border);border-radius:.3rem">
       <datalist id="quick-bulk-users-dl">${userDatalistOptions}</datalist>
     </div>
   </div>
   <div style="margin-bottom:.6rem">
-    <label style="font-size:.8rem;color:#475569;display:block;margin-bottom:.2rem">Recipients / Subjects to create refs for:</label>
+    <label style="font-size:.8rem;color:var(--tn-muted-2);display:block;margin-bottom:.2rem">Recipients / Subjects to create refs for:</label>
     <div id="quick-bulk-chips" class="chip-container">
-      <span style="color:#94a3b8;font-size:.85rem;padding:.2rem">Type email or name, then press Enter...</span>
+      <span style="color:var(--tn-border-2);font-size:.85rem;padding:.2rem">Type email or name, then press Enter...</span>
     </div>
   </div>
   <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
-    <button type="button" id="quick-bulk-btn" data-csrf="${esc(p.csrf)}" data-basepath="${esc(p.basePath)}" style="background:#0284c7;font-weight:600;padding:.5rem 1rem">⚡ Create Refs & Copy to Clipboard</button>
+    <button type="button" id="quick-bulk-btn" data-csrf="${esc(p.csrf)}" data-basepath="${esc(p.basePath)}" style="background:var(--tn-info);font-weight:600;padding:.5rem 1rem">⚡ Create Refs & Copy to Clipboard</button>
     <button type="button" id="quick-bulk-clear" class="secondary" style="font-size:.85rem">Clear</button>
-    <span style="font-size:.75rem;color:#64748b">Shortcut: press <strong>Ctrl+Enter</strong> anytime</span>
+    <span style="font-size:.75rem;color:var(--tn-muted)">Shortcut: press <strong>Ctrl+Enter</strong> anytime</span>
   </div>
-  <div id="quick-bulk-banner" style="display:none;margin-top:.75rem;padding:.75rem;border-radius:.35rem;background:#dcfce7;border:1px solid #86efac;color:#166534"></div>
+  <div id="quick-bulk-banner" style="display:none;margin-top:.75rem;padding:.75rem;border-radius:.35rem;background:var(--tn-success-bg);border:1px solid var(--tn-success-border);color:var(--tn-success-text)"></div>
 </div>
 
 <div style="margin-top:1.5rem">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.5rem">
     <h3 style="margin:0">Identity Directory (${p.subjects.length})</h3>
-    <input type="search" id="dir-filter" placeholder="🔍 Search directory..." style="max-width:18rem;margin:0;padding:.35rem .6rem;font-size:.85rem;border:1px solid #cbd5e1;border-radius:.3rem">
+    <input type="search" id="dir-filter" placeholder="🔍 Search directory..." style="max-width:18rem;margin:0;padding:.35rem .6rem;font-size:.85rem;border:1px solid var(--tn-border);border-radius:.3rem">
   </div>
   <p class="reminder" role="note">${esc(LABELS_REMINDER)}</p>
 
-  <div id="bulk-action-bar" style="display:none;background:#eff6ff;border:1px solid #bfdbfe;padding:.4rem .75rem;border-radius:.35rem;margin-bottom:.75rem;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
-    <span style="font-weight:600;font-size:.85rem;color:#1e40af"><span id="selected-rows-count">0</span> row(s) selected</span>
+  <div id="bulk-action-bar" style="display:none;background:var(--tn-info-bg);border:1px solid var(--tn-info-bg);padding:.4rem .75rem;border-radius:.35rem;margin-bottom:.75rem;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+    <span style="font-weight:600;font-size:.85rem;color:var(--tn-info)"><span id="selected-rows-count">0</span> row(s) selected</span>
     <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
       <button type="button" class="copy-btn" id="btn-copy-selected-refs">📋 Copy Selected Active Refs</button>
       <button type="button" class="copy-btn" id="btn-copy-selected-pseudos">📋 Copy Selected Pseudonyms</button>
@@ -2371,13 +2363,13 @@ ${notice}${error}
       </tr>
     </thead>
     <tbody>
-      ${directoryRows || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:1rem">No identity subjects yet.</td></tr>'}
+      ${directoryRows || '<tr><td colspan="5" style="text-align:center;color:var(--tn-muted);padding:1rem">No identity subjects yet.</td></tr>'}
     </tbody>
   </table>
   </div>
 </div>
 
-<details style="border:1px solid #e2e8f0;border-radius:.4rem;padding:.75rem;margin-top:1.5rem">
+<details style="border:1px solid var(--tn-surface-3);border-radius:.4rem;padding:.75rem;margin-top:1.5rem">
 <summary style="cursor:pointer;font-weight:600">Add External / Custom Identity Subject</summary>
 <form method="post" action="${esc(p.basePath)}/account/mcp-identities/subjects" style="margin-top:.75rem">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
@@ -2388,12 +2380,12 @@ ${notice}${error}
 </form>
 </details>
 
-<details style="border:1px solid #e2e8f0;border-radius:.4rem;padding:.75rem;margin-top:.75rem">
+<details style="border:1px solid var(--tn-surface-3);border-radius:.4rem;padding:.75rem;margin-top:.75rem">
 <summary style="cursor:pointer;font-weight:600">MCP Client Identity Modes</summary>
 <div style="margin-top:.75rem">${modeLegend}${clientSettings || '<p>No active MCP credentials found.</p>'}</div>
 </details>
 
-<details style="border:1px solid #e2e8f0;border-radius:.4rem;padding:.75rem;margin-top:.75rem">
+<details style="border:1px solid var(--tn-surface-3);border-radius:.4rem;padding:.75rem;margin-top:.75rem">
 <summary style="cursor:pointer;font-weight:600">Create Single Reference (Manual)</summary>
 <form method="post" action="${esc(p.basePath)}/account/mcp-identities/refs" style="margin-top:.75rem">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
@@ -2512,7 +2504,7 @@ ${passkeyVerify}`;
   return layout(
     ctx,
     t(locale, 'passkeys_title'),
-    `${PASSKEY_STYLE}<h2>${esc(t(locale, 'passkeys_title'))}</h2>
+    `${PASSKEY_STYLE()}<h2>${esc(t(locale, 'passkeys_title'))}</h2>
 <p><a href="${base}/account">${esc(t(locale, 'passkeys_back'))}</a></p>
 <p>${esc(t(locale, 'passkeys_help'))}</p>
 ${p.notice ? agentNotice(t(locale, p.notice)) : ''}${p.error ? agentError(t(locale, p.error)) : ''}

@@ -91,7 +91,7 @@ describe('accountPage groups rendering', () => {
     );
     expect(html).toContain('<details style="margin-top:.3rem">');
     expect(html).toContain(
-      '<summary style="cursor:pointer;color:#7e003e;font-size:.9rem">See more (2)</summary>',
+      '<summary style="cursor:pointer;color:var(--tn-primary);font-size:.9rem">See more (2)</summary>',
     );
     expect(html).toContain('<div style="margin-top:.2rem"><div>orange</div><div>zebra</div></div>');
   });
