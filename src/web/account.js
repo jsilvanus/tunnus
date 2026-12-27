@@ -209,6 +209,74 @@ function extractMultipartField(contentType, body, fieldName) {
 }
 
 /**
+ * The host and path of an address without the scheme, e.g. `ptv.example.org/mcp`. An odd value is
+ * returned as it is.
+ * @param {string} address
+ * @returns {string}
+ */
+function hostAndPath(address) {
+  try {
+    const url = new URL(address);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return address;
+    return `${url.host}${url.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return address;
+  }
+}
+
+/**
+ * @typedef {{ address: string, label: string, detail: string }} AppAddress
+ */
+
+/**
+ * What the apps list shows for each address a grant reaches: the admin MCP (named after the brand),
+ * the name of a registered service with that MCP or base URL, or else the host and path. A failed
+ * lookup shows the host and path; it never breaks the page.
+ * @param {import('pg').Pool} pool
+ * @param {{ mcp: { resourceUrl: string }, brand?: { name?: string } }} config
+ * @param {string[]} addresses
+ * @param {import('../i18n.js').Locale} locale
+ * @returns {Promise<Map<string, AppAddress>>}
+ */
+async function appAddressInfo(pool, config, addresses, locale) {
+  /** @type {Map<string, string>} */
+  const names = new Map();
+  if (addresses.length > 0) {
+    try {
+      const { rows } = await pool.query(
+        `SELECT name, mcp_url, endpoint_url FROM discovery_services
+          WHERE disabled = false AND (mcp_url = ANY($1::text[]) OR endpoint_url = ANY($1::text[]))
+          ORDER BY name`,
+        [addresses],
+      );
+      // An MCP address names the service first; the base URL is only the fallback.
+      for (const r of rows) {
+        if (addresses.includes(r.mcp_url) && !names.has(r.mcp_url)) names.set(r.mcp_url, r.name);
+      }
+      for (const r of rows) {
+        if (addresses.includes(r.endpoint_url) && !names.has(r.endpoint_url)) {
+          names.set(r.endpoint_url, r.name);
+        }
+      }
+    } catch (err) {
+      logger.warn({ err: errorFields(err) }, 'app address lookup failed');
+    }
+  }
+  const brand = config.brand?.name || 'Tunnus';
+  /** @type {Map<string, AppAddress>} */
+  const out = new Map();
+  for (const address of addresses) {
+    const detail = hostAndPath(address);
+    const label =
+      address === config.mcp.resourceUrl
+        ? t(locale, 'account_apps_admin_mcp', { brand })
+        : names.get(address) || detail;
+    out.set(address, { address, label, detail });
+  }
+  return out;
+}
+
+/**
  * Self-service account pages (`<issuer>/account`) for viewing profile and managing TOTP.
  * @param {{
  *   config: import('../config.js').Config,
@@ -506,7 +574,8 @@ export function createAccountRouter({
         WHERE type = 'Grant'
           AND payload->>'accountId' = $1
           AND (expires_at IS NULL OR expires_at > now())
-        ORDER BY (payload->>'iat')::bigint DESC NULLS LAST, id DESC`,
+        ORDER BY CASE WHEN jsonb_typeof(payload->'iat') = 'number'
+                      THEN (payload->>'iat')::bigint END DESC NULLS LAST, id DESC`,
       [acct.user.id],
     );
 
@@ -516,36 +585,45 @@ export function createAccountRouter({
         .filter((row) => grantReachesAdminMcp(row.payload, config.mcp.resourceUrl))
         .map((row) => row.payload.clientId),
     );
+    // Every client with an unexpired grant gets one row, first-party clients too. The rows are built
+    // from the grants: scopes from the openid scope, addresses from the resources keys with a scope.
+    /** @type {Map<string, { clientId: string, clientName: string, scopes: Set<string>, addresses: Set<string>, issuedAt: number | null }>} */
     const appsMap = new Map();
     const provider = getProvider ? getProvider() : null;
     for (const row of grantRows) {
-      const clientId = row.payload?.clientId;
-      if (!clientId) continue;
+      const payload = row.payload;
+      const clientId = payload?.clientId;
+      if (typeof clientId !== 'string' || !clientId) continue;
       if (!appsMap.has(clientId)) {
+        const grantName = typeof payload.clientName === 'string' ? payload.clientName.trim() : '';
         appsMap.set(clientId, {
           clientId,
-          clientName: clientId,
+          clientName: grantName || clientId,
           scopes: new Set(),
-          resources: new Set(),
+          addresses: new Set(),
+          issuedAt: null,
         });
       }
       const item = appsMap.get(clientId);
-      if (row.payload.openid?.scope) {
-        for (const s of String(row.payload.openid.scope).split(' ')) {
+      if (!item) continue;
+      if (typeof payload.openid?.scope === 'string') {
+        for (const s of payload.openid.scope.split(' ')) {
           if (s) item.scopes.add(s);
         }
       }
-      if (row.payload.resources) {
-        if (Array.isArray(row.payload.resources)) {
-          for (const r of row.payload.resources) {
-            if (typeof r === 'string' && r) item.resources.add(r);
-            else if (r && typeof r === 'object' && r.indicator) item.resources.add(r.indicator);
-          }
-        } else if (typeof row.payload.resources === 'object') {
-          for (const r of Object.keys(row.payload.resources)) {
-            if (r) item.resources.add(r);
-          }
+      /** @type {unknown} */
+      const resources = payload.resources;
+      if (resources && typeof resources === 'object' && !Array.isArray(resources)) {
+        for (const [address, scope] of Object.entries(
+          /** @type {Record<string, unknown>} */ (resources),
+        )) {
+          if (address && typeof scope === 'string' && scope.trim()) item.addresses.add(address);
         }
+      }
+      // The sign-in time of the access: the newest grant's issue time.
+      const iat = typeof payload.iat === 'number' ? payload.iat : NaN;
+      if (Number.isFinite(iat) && (item.issuedAt === null || iat > item.issuedAt)) {
+        item.issuedAt = iat;
       }
     }
 
@@ -605,41 +683,39 @@ export function createAccountRouter({
       };
     }
 
-    /** @type {Array<{ clientId: string, clientName: string, scopes: string[], resources?: string[], isMcp: boolean, adminMcp: boolean, identityMode?: string, identityChosen?: boolean }>} */
+    /** @type {Array<{ clientId: string, clientName: string, scopes: string[], resources: AppAddress[], issuedAt: string | null, isMcp: boolean, adminMcp: boolean, identityChosen?: boolean }>} */
     const apps = [];
+    const allAddresses = [
+      ...new Set(Array.from(appsMap.values()).flatMap((i) => [...i.addresses])),
+    ];
+    const addressInfo = await appAddressInfo(pool, config, allAddresses, ctx.locale);
     for (const [clientId, item] of appsMap) {
-      let isFirstParty = false;
       if (provider?.Client) {
         try {
           const client = await provider.Client.find(clientId);
           if (client) {
             item.clientName = client.clientName || client.client_name || clientId;
-            isFirstParty = Boolean(client.first_party);
           }
         } catch {
           // ignore
         }
       }
-      const hasMcp = item.scopes.has('mcp');
       const adminMcp = adminMcpClientIds.has(clientId);
-      // Show external/third-party apps (e.g. ChatGPT, MCP clients); omit internal SSO first-party apps (e.g. Vuorot)
-      if (hasMcp || !isFirstParty) {
-        apps.push({
-          clientId: item.clientId,
-          clientName: item.clientName,
-          scopes: Array.from(item.scopes),
-          resources: Array.from(item.resources || []),
-          isMcp: hasMcp,
-          adminMcp,
-          // The identity mode applies to the admin MCP only: other clients get no mode here.
-          ...(adminMcp
-            ? {
-                identityMode: identityModes.get(clientId)?.mode ?? defaultMcpIdentityMode('oauth'),
-                identityChosen: identityModes.get(clientId)?.chosen ?? true,
-              }
-            : {}),
-        });
-      }
+      const issued = item.issuedAt === null ? null : new Date(item.issuedAt * 1000);
+      apps.push({
+        clientId: item.clientId,
+        clientName: item.clientName,
+        scopes: Array.from(item.scopes),
+        resources: Array.from(
+          item.addresses,
+          (address) => addressInfo.get(address) ?? { address, label: address, detail: address },
+        ),
+        issuedAt: issued && !Number.isNaN(issued.getTime()) ? issued.toISOString() : null,
+        isMcp: item.scopes.has('mcp'),
+        adminMcp,
+        // Only the admin MCP client gets a chosen flag: the identity names are set on the MCP identities page.
+        ...(adminMcp ? { identityChosen: identityModes.get(clientId)?.chosen ?? true } : {}),
+      });
     }
 
     if (isStaffUser(acct.user)) {
@@ -695,6 +771,7 @@ export function createAccountRouter({
       freshEmail: acct.freshEmail,
       csrf: acct.csrf,
       apps,
+      isStaff: isStaffUser(acct.user),
       appNotice: typeof req.query.app_notice === 'string' ? req.query.app_notice : undefined,
       profileNotice:
         typeof req.query.profile_notice === 'string' ? req.query.profile_notice : undefined,

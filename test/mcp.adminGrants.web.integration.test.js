@@ -153,13 +153,16 @@ describe('the MCP identities page with a grant for another address', () => {
 });
 
 describe('the account apps page with a grant for another address', () => {
-  it('still lists the other app as a connected app, without an identity mode', async () => {
+  it('still lists the other app as a connected app, without an identity link', async () => {
     const html = await (await fetch(`${t.issuer}/account`, { headers: { cookie } })).text();
     // The apps list shows the client id (no provider client is loaded here).
     expect(html).toContain('app-other');
-    expect(html).toContain('https://other.example.org/mcp');
-    // Only the admin-MCP client has a mode form (and it is chosen now, so no notice either).
-    expect(html.match(/\/account\/mcp\/identity-mode" style/g)).toHaveLength(1);
+    // The address shows as host and path, with no link.
+    expect(html).toContain('other.example.org/mcp');
+    expect(html).not.toContain('https://other.example.org/mcp');
+    // Only the admin-MCP client gets the link to the names page (and it is chosen now, so no notice).
+    expect(html.match(/Choose how names are shown/g)).toHaveLength(1);
+    expect(html).not.toContain('/account/mcp/identity-mode');
     expect(html).not.toContain('Open because no mode was ever chosen');
   });
 });

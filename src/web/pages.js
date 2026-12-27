@@ -1238,12 +1238,13 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  *     clientId: string,
  *     clientName: string,
  *     scopes: string[],
- *     resources?: string[],
+ *     resources?: Array<{ address: string, label: string, detail: string }>,
+ *     issuedAt?: string | null,
  *     isMcp?: boolean,
  *     adminMcp?: boolean,
- *     identityMode?: string,
  *     identityChosen?: boolean,
  *   }>,
+ *   isStaff?: boolean,
  *   appNotice?: string,
  *   mcp?: {
  *     fixedTimeRunning: boolean,
@@ -1339,6 +1340,27 @@ export function accountPage(ctx, p) {
     ? `<p style="color:var(--tn-success-text);background:var(--tn-success-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.appNotice)}</p>`
     : '';
 
+  // Scope names in plain words. openid is left out, and mcp shows through the addresses instead.
+  const SCOPE_WORDS = new Map([
+    ['email', 'account_apps_scope_email'],
+    ['profile', 'account_apps_scope_profile'],
+    ['phone', 'account_apps_scope_phone'],
+    ['groups', 'account_apps_scope_groups'],
+    ['offline_access', 'account_apps_scope_offline'],
+  ]);
+  /** @param {string} scope */
+  const scopeWord = (scope) => {
+    const key = SCOPE_WORDS.get(scope);
+    return key ? t(locale, key) : scope;
+  };
+  /** @param {string | null} iso */
+  const signedInText = (iso) => {
+    const date = iso ? new Date(iso) : null;
+    return date && !Number.isNaN(date.getTime())
+      ? date.toLocaleDateString(locale, { day: 'numeric', month: 'numeric', year: 'numeric' })
+      : '—';
+  };
+
   let appsContent;
   if (apps.length === 0) {
     appsContent = `<p style="color:var(--tn-muted-3);font-size:.9rem">${esc(t(locale, 'account_apps_none'))}</p>`;
@@ -1349,43 +1371,34 @@ export function accountPage(ctx, p) {
           app.clientName !== app.clientId
             ? `<br><small style="color:var(--tn-muted-3)">${esc(app.clientId)}</small>`
             : '';
-        const scopesStr = app.scopes.length ? esc(app.scopes.join(', ')) : '—';
         const mcpBadge = app.isMcp
           ? ` <span style="display:inline-block;padding:.1rem .3rem;border-radius:.2rem;font-size:.7rem;font-weight:600;background:var(--tn-info-bg);color:var(--tn-info-text)">MCP</span>`
           : '';
-        // The identity mode is for the admin MCP only (app.adminMcp), not for every MCP-scope app.
-        const identityForm = app.adminMcp
-          ? '<form method="post" action="' +
-            esc(p.basePath) +
-            '/account/mcp/identity-mode" style="margin-top:.5rem">' +
-            '<input type="hidden" name="csrf" value="' +
-            esc(p.csrf) +
-            '"><input type="hidden" name="clientId" value="' +
-            esc(app.clientId) +
-            '">' +
-            '<label style="font-size:.8rem">MCP identity mode<select name="mode">' +
-            '<option value="open" ' +
-            (app.identityMode === 'open' ? 'selected' : '') +
-            '>Open (real names)</option>' +
-            '<option value="pseudo_ref" ' +
-            (app.identityMode === 'pseudo_ref' ? 'selected' : '') +
-            '>Pseudonym + refs</option>' +
-            '<option value="ref_only" ' +
-            (app.identityMode === 'ref_only' ? 'selected' : '') +
-            '>Refs only</option>' +
-            '</select></label><button class="alt" style="padding:.25rem .5rem;font-size:.8rem">Save</button>' +
-            (app.identityChosen === false
-              ? '<br><small class="hint">Open because no mode was ever chosen. Choose one.</small>'
-              : '') +
-            '</form>'
-          : '';
-        const resourcesStr =
-          app.resources && app.resources.length > 0
-            ? `<br><small style="color:var(--tn-muted-3)"><em>${esc(t(locale, 'account_apps_resources'))}:</em> ${esc(app.resources.join(', '))}</small>`
+        const items = [
+          ...app.scopes
+            .filter((s) => s !== 'openid' && s !== 'mcp')
+            .map((s) => `<li>${esc(scopeWord(s))}</li>`),
+          ...(app.resources ?? []).map(
+            (r) =>
+              `<li>${esc(r.label)}${r.detail && r.detail !== r.label ? `<br><small style="color:var(--tn-muted-3)">${esc(r.detail)}</small>` : ''}</li>`,
+          ),
+        ];
+        const accessHtml = items.length
+          ? `<ul style="margin:0;padding-left:1.1rem;font-size:.9rem">${items.join('')}</ul>`
+          : `<small style="color:var(--tn-muted-3)">${esc(t(locale, 'account_apps_signin_only'))}</small>`;
+        // Names are chosen on the MCP identities page, for staff only (it answers 403 to others).
+        const identityLink =
+          app.adminMcp && p.isStaff
+            ? `<p style="margin:.4rem 0 0;font-size:.85rem"><a href="${esc(p.basePath)}/account/mcp-identities">${esc(t(locale, 'account_apps_identity_link'))}</a>${
+                app.identityChosen === false
+                  ? `<br><small class="hint">${esc(t(locale, 'account_apps_never_chosen'))}</small>`
+                  : ''
+              }</p>`
             : '';
         return `<tr>
-<td><strong>${esc(app.clientName)}</strong>${mcpBadge}${idSubtitle}</td>
-<td><small style="color:var(--tn-muted-3)">${scopesStr}</small>${resourcesStr}${identityForm}</td>
+<td data-label="${esc(t(locale, 'account_apps_app'))}"><strong>${esc(app.clientName)}</strong>${mcpBadge}${idSubtitle}</td>
+<td data-label="${esc(t(locale, 'account_apps_access'))}">${accessHtml}${identityLink}</td>
+<td data-label="${esc(t(locale, 'account_apps_signed_in'))}"><small>${esc(signedInText(app.issuedAt ?? null))}</small></td>
 <td style="text-align:right">
 <form method="post" action="${esc(p.basePath)}/account/apps/revoke" style="display:inline">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
@@ -1397,12 +1410,24 @@ export function accountPage(ctx, p) {
       })
       .join('\n');
 
-    appsContent = `<div style="overflow-x:auto">
-<table style="width:100%;font-size:.9rem">
+    appsContent = `<style>
+.apps-table th{overflow-wrap:normal;word-break:normal}
+@media (max-width:600px){
+.apps-table,.apps-table tbody,.apps-table tr,.apps-table td{display:block;width:100%}
+.apps-table thead{display:none}
+.apps-table tr{border-bottom:1px solid var(--tn-border-4);padding:.5rem 0}
+.apps-table td{border:0;padding:.15rem 0;overflow-wrap:break-word}
+.apps-table td[data-label]::before{content:attr(data-label);display:block;font-size:.75rem;color:var(--tn-muted-2);text-transform:uppercase;letter-spacing:.02em}
+.apps-table td[style]{text-align:left!important;padding-top:.4rem}
+}
+</style>
+<div style="overflow-x:auto">
+<table class="apps-table" style="width:100%;font-size:.9rem">
 <thead>
 <tr>
 <th>${esc(t(locale, 'account_apps_app'))}</th>
-<th>${esc(t(locale, 'account_apps_permissions'))}</th>
+<th>${esc(t(locale, 'account_apps_access'))}</th>
+<th>${esc(t(locale, 'account_apps_signed_in'))}</th>
 <th></th>
 </tr>
 </thead>
@@ -1413,11 +1438,16 @@ ${rows}
 </div>`;
   }
 
+  // The general link to the MCP identities page is for staff only.
+  const identitiesLink = p.isStaff
+    ? `<p><a href="${esc(p.basePath)}/account/mcp-identities">${esc(t(locale, 'account_mcp_link'))}</a></p>`
+    : '';
   const appsSection = `<div style="border:1px solid var(--tn-border-3);border-radius:.4rem;padding:1rem;margin-top:1.5rem">
 <h3 style="margin-top:0">${esc(t(locale, 'account_apps_title'))}</h3>
+<p style="color:var(--tn-muted-3);font-size:.9rem;margin:.3rem 0 .8rem">${esc(t(locale, 'account_apps_intro'))}</p>
 ${appNoticeBanner}
 ${appsContent}
-<p><a href="${esc(p.basePath)}/account/mcp-identities">${esc(t(locale, 'account_mcp_link'))}</a></p>
+${identitiesLink}
 </div>`;
 
   let mcpIdentitiesSection = '';

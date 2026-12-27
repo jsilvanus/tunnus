@@ -481,13 +481,15 @@ describe('the account pages', () => {
     expect(body).not.toContain(tr('en', 'account_email_add_first'));
   });
 
-  it('the account page links to MCP pseudonyms with the translated text', async () => {
+  it('the account page does not link to MCP pseudonyms for a person who is not staff', async () => {
+    // The link to the MCP identities page is for staff only (that page answers 403 to others).
     const who = await invited('mcplink');
     const auth = newAuth();
     await enroll(who, auth);
     const b = await accountSignIn(auth);
     const { body } = await b.go(`${t.issuer}/account`);
-    expect(body).toContain(tr('en', 'account_mcp_link'));
+    expect(body).not.toContain(tr('en', 'account_mcp_link'));
+    expect(body).not.toContain('/account/mcp-identities');
   });
 
   it('removing a passkey sends no notice mail to a person without an address', async () => {

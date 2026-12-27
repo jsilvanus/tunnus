@@ -77,6 +77,7 @@ The MCP identities page and the MCP part of the account page list an OAuth clien
 
 - A client with a grant for another address is still listed as a connected app on the account page, and can still be revoked there. It gets no identity mode, no notice, no references and no label on these pages. Saving a mode or creating references for it answers "MCP credential not found." or "Unknown client".
 - A client that lists the admin address in `allowed_resources` gets its grant for it (see `docs/deployment.md`, `first_party`).
+- Other apps with a grant (first-party ones too) are in the same list on the account page, under "Apps you are signed in to", without a names setting. See `docs/security.md`, "Apps you are signed in to".
 
 ## Upgrading
 
