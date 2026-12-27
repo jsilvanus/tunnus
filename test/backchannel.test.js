@@ -10,6 +10,20 @@ import { createProvider, createResourceServerInfoResolver } from '../src/oidc/pr
 
 const KEY_SECRET = 'test-key-encryption-secret-01234567890123456789';
 
+/**
+ * The error the resolver throws for a refused resource (undefined when it does not throw).
+ * @param {() => unknown} fn
+ * @returns {any}
+ */
+function refusalOf(fn) {
+  try {
+    fn();
+  } catch (err) {
+    return err;
+  }
+  return undefined;
+}
+
 describe('createLogoutToken', () => {
   const { priv, pub } = generateKey();
   const config = /** @type {any} */ ({ issuer: 'https://id.example.org' });
@@ -369,10 +383,12 @@ describe('multi-resource indicator support in provider', () => {
     });
 
     // 5. Disallowed resource indicator returns undefined
-    const disallowed = await getResourceServerInfo({}, 'https://malicious.example.org/mcp', {
-      clientId: 'regular-client',
-    });
-    expect(disallowed).toBeUndefined();
+    const disallowed = refusalOf(() =>
+      getResourceServerInfo({}, 'https://malicious.example.org/mcp', {
+        clientId: 'regular-client',
+      }),
+    );
+    expect(disallowed?.error).toBe('invalid_target');
   });
 
   it('dispatchSessionBackchannelLogouts sends logout_token with sid to session clients', async () => {

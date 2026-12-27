@@ -140,6 +140,9 @@ export const SERVICE_TOKEN_TTL = 600;
 
 /**
  * Create the getResourceServerInfo resolver for RFC 8707 / RFC 9728 resource indicators.
+ * A refused resource throws invalid_target: oidc-provider turns that into an error response to
+ * the client (a redirect at /auth, a 400 at the token endpoint). Returning nothing makes the
+ * library fail with a server error instead.
  * @param {{ config: import('../config.js').Config, clients: Record<string, any>[] }} deps
  */
 export function createResourceServerInfoResolver({ config, clients }) {
@@ -163,19 +166,19 @@ export function createResourceServerInfoResolver({ config, clients }) {
       ) {
         throw new oidcErrors.InvalidTarget('resource not allowed for this client');
       }
-      return {
+      return /** @type {import('oidc-provider').ResourceServer} */ ({
         scope: scopes.join(' '),
         audience: resourceIndicator,
         accessTokenTTL: SERVICE_TOKEN_TTL,
         accessTokenFormat: 'jwt',
         jwt: { sign: { alg: 'RS256' } },
-      };
+      });
     }
 
     // First: a first-party client that does not list the admin MCP address is refused here, before
     // the origin and prefix branches below, which would allow it by a shared origin.
     if (refusesUnlistedAdminMcp(c, clients, config.mcp?.resourceUrl, resourceIndicator)) {
-      return /** @type {any} */ (undefined);
+      throw new oidcErrors.InvalidTarget('resource not allowed for this client');
     }
 
     const rawClient = clients?.find((cl) => cl.client_id === (c?.clientId || c?.client_id));
@@ -240,15 +243,15 @@ export function createResourceServerInfoResolver({ config, clients }) {
       }
     }
 
-    if (!isAllowed) return /** @type {any} */ (undefined);
+    if (!isAllowed) throw new oidcErrors.InvalidTarget('resource not allowed for this client');
 
-    return {
+    return /** @type {import('oidc-provider').ResourceServer} */ ({
       scope: ctx?.oidc ? 'openid offline_access email profile phone groups mcp' : 'mcp',
       audience: resourceIndicator,
       accessTokenTTL: 3600,
       accessTokenFormat: 'jwt',
       jwt: { sign: { alg: 'RS256' } },
-    };
+    });
   };
 }
 

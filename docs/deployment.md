@@ -86,6 +86,7 @@ Each entry supports the allowlisted OpenID Connect metadata fields plus Tunnus f
   Sharing the origin of the issuer or of a redirect URI is not enough, and the request gets
   `invalid_target`. Other clients (and the extra MCP addresses in `MCP_RESOURCE_URLS`) are not
   affected by this rule.
+  A refused address, for any client, is answered with `invalid_target`: a redirect to the client's own redirect URI at `/auth`, a 400 at the token endpoint.
 - `always_include_groups`: the `groups` claim is returned without the client asking
   for the `groups` scope. It works on `GET /auth`, the only authorization method
   served. Pushed requests and request objects are not enabled; a client that uses

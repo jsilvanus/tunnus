@@ -312,6 +312,20 @@ describe('createAdminAuth with OAuth JWT', () => {
   });
 });
 
+/**
+ * The error the resolver throws for a refused resource (undefined when it does not throw).
+ * @param {() => unknown} fn
+ * @returns {any}
+ */
+function refusalOf(fn) {
+  try {
+    fn();
+  } catch (err) {
+    return err;
+  }
+  return undefined;
+}
+
 describe('createResourceServerInfoResolver MCP token lifetime', () => {
   it('returns 3600s TTL and RS256 JWT format for MCP resource indicator', () => {
     const resolver = createResourceServerInfoResolver({
@@ -349,24 +363,31 @@ describe('createResourceServerInfoResolver: first-party clients and the admin MC
   it('refuses a first-party client that does not list the admin address', () => {
     const resolver = resolverFor();
     const client = { clientId: 'fp', first_party: true };
-    expect(resolver({}, ADMIN, client)).toBeUndefined();
+    expect(refusalOf(() => resolver({}, ADMIN, client))?.error).toBe('invalid_target');
   });
 
   it('refuses it also when the origin is allowed or a redirect URI shares Tunnus origin', () => {
     const clients = [{ client_id: 'fp', first_party: true, redirect_uris: [`${ISSUER}/cb`] }];
     const client = { clientId: 'fp', first_party: true, redirect_uris: [`${ISSUER}/cb`] };
     expect(
-      resolverFor({ allowedResourceOrigins: [ISSUER] }, clients)({}, ADMIN, client),
-    ).toBeUndefined();
-    expect(resolverFor({}, clients)({}, ADMIN, client)).toBeUndefined();
+      refusalOf(() => resolverFor({ allowedResourceOrigins: [ISSUER] }, clients)({}, ADMIN, client))
+        ?.error,
+    ).toBe('invalid_target');
+    expect(refusalOf(() => resolverFor({}, clients)({}, ADMIN, client))?.error).toBe(
+      'invalid_target',
+    );
   });
 
   it('refuses it when first_party is only on the registered client', () => {
     const clients = [{ client_id: 'fp', first_party: true }];
-    expect(resolverFor({}, clients)({}, ADMIN, { clientId: 'fp' })).toBeUndefined();
+    expect(refusalOf(() => resolverFor({}, clients)({}, ADMIN, { clientId: 'fp' }))?.error).toBe(
+      'invalid_target',
+    );
     expect(
-      resolverFor({}, clients)({ oidc: { client: { clientId: 'fp' } } }, ADMIN, undefined),
-    ).toBeUndefined();
+      refusalOf(() =>
+        resolverFor({}, clients)({ oidc: { client: { clientId: 'fp' } } }, ADMIN, undefined),
+      )?.error,
+    ).toBe('invalid_target');
   });
 
   it('allows a first-party client that lists the admin address exactly', () => {
@@ -386,6 +407,8 @@ describe('createResourceServerInfoResolver: first-party clients and the admin MC
 
   it('still refuses another first-party address that no branch allows', () => {
     const client = { clientId: 'fp', first_party: true };
-    expect(resolverFor()({}, 'https://elsewhere.example.org/mcp', client)).toBeUndefined();
+    expect(
+      refusalOf(() => resolverFor()({}, 'https://elsewhere.example.org/mcp', client))?.error,
+    ).toBe('invalid_target');
   });
 });
