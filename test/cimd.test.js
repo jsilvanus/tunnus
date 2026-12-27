@@ -45,7 +45,14 @@ describe('CIMD & Multi-Resource Configuration', () => {
     expect(resolver({}, 'https://gw3.example.org/mcp', null)?.audience).toBe(
       'https://gw3.example.org/mcp',
     );
-    expect(resolver({}, 'https://other.example.org/mcp', null)).toBeUndefined();
+    expect(() => resolver({}, 'https://other.example.org/mcp', null)).toThrow();
+    let refused = /** @type {any} */ (undefined);
+    try {
+      resolver({}, 'https://other.example.org/mcp', null);
+    } catch (err) {
+      refused = err;
+    }
+    expect(refused?.error).toBe('invalid_target');
   });
 
   it('enforces CIMD loopback and host allow-list rules', async () => {
