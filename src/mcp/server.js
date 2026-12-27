@@ -392,6 +392,21 @@ export function restrictedView(
   const mapped = op
     ? mapOperationReferences(op, source.params ?? {}, source.body, viewRef)
     : { params: source.params ?? {}, body: source.body };
+  // An invitation reference shows only in the session that staged it. The stored id never shows.
+  /** @param {unknown} value */
+  const viewInvitation = (value) =>
+    typeof value === 'string' &&
+    value.startsWith('inv:') &&
+    identity &&
+    sessionHash !== null &&
+    identity.session === sessionHash
+      ? value
+      : REDACTED_MCP_USER;
+  for (const p of op?.pathParams ?? []) {
+    if (p.invitationReference === true && Object.hasOwn(source.params ?? {}, p.name)) {
+      mapped.params = { ...mapped.params, [p.name]: viewInvitation(source.params[p.name]) };
+    }
+  }
   if (item.operationId === 'createInvitation' && mapped.body && typeof mapped.body === 'object') {
     // The purpose is typed by a leader and may name a person. Another session of this owner does not see it.
     mapped.body = { ...mapped.body, purpose: 'not shown' };
@@ -947,6 +962,7 @@ export function createMcpServer({
         restricted && !remote
           ? await projectOperationOutput(tool.operation, res.body ?? {}, {
               represent: call.representUser,
+              representInvitation: call.representInvitation,
               ownerUserId: userId ?? '',
             })
           : (res.body ?? {});

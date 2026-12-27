@@ -390,6 +390,25 @@ export async function listAllInvitations(pool, { limit, after }) {
 }
 
 /**
+ * The restricted order: by sha256(seed || invitation id), after a hash (keyset). A listing's seed
+ * makes the order differ per listing and per session.
+ * @param {import('pg').Pool} pool
+ * @param {{ limit: number, seed: string, after: string | null }} input
+ */
+export async function listInvitationsInOrder(pool, { limit, seed, after }) {
+  const hashOf = "encode(sha256(convert_to($1::text || i.id::text, 'UTF8')), 'hex')";
+  const { rows } = await pool.query(
+    `${INVITATION_SELECT}
+      WHERE ($2::text IS NULL OR ${hashOf} > $2::text)
+      GROUP BY i.id
+      ORDER BY ${hashOf} ASC
+      LIMIT $3`,
+    [seed, after, limit],
+  );
+  return rows;
+}
+
+/**
  * An administrator revokes any invitation. Idempotent, as the leader's revoke.
  * @param {import('pg').Pool} pool
  * @param {string} id

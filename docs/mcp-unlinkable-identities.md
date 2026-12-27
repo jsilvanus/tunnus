@@ -26,9 +26,11 @@ An assistant can act on "Operator 1" but cannot build up a picture over time of 
    - `getMe`: `{ user: { id: 'self', is_self: true, account_type, status, is_admin, groups }, identity_mode }`. No token.
    - audit event: `id`, `at`, `action`, `target_type`, `target_id` (only for `group`, `group_rule`, `client`, `service`, `signing_key`), `by_self`, and `details` with only `status` and `error`. Events are otherwise a perfect join: a stable id and time beside a reference that changes per session, and a pseudonym lookup beside its target.
    - backstop: an e-mail address left in any string of a restricted answer becomes `redacted` (not in a pseudonym value or label).
-5. **Not available in restricted modes** (`x-tunnus-restricted: false`; hidden from tools, `403 forbidden` in the API): `listAdminTokens` (token ids and names given by people), `createAdminToken` (could make an open token), `listInvitations`, `enableUserTotp`.
+5. **Not available in restricted modes** (`x-tunnus-restricted: false`; hidden from tools, `403 forbidden` in the API): `listAdminTokens` (token ids and names given by people), `createAdminToken` (could make an open token), `enableUserTotp`.
    Hidden parameters (`x-tunnus-restricted-hidden: true`, and every `x-tunnus-sensitive-user-search`; `400` when sent to the API): in `listUsers` `owner`, `account_type`, `activates_after/before`, `disables_after/before` (a date can be found by halving the range, and is then a stable mark); in `listAuditEvents` `actor_user_id`, `target_id`.
-6. **Random order per listing.** The first page draws a random seed; rows are ordered by `sha256(seed || user id)`. The sealed cursor carries the seed, the last hash and the session, and is refused in another session: the same page read in two sessions would join them by position.
+6. **Invitations** are a listing of references (`inv:<handle>`), kept in `mcp_invitation_refs` apart from people. Each session gets its own references, valid as long as the session. A restricted answer gives no id, inviter, purpose or date: only `reference`, `groups`, `uses_left`, `expires_in_days` (whole days), `state` and `by_self`. Order differs per session. A staged revoke stores the real id and shows the reference only in the session that staged it. A raw invitation id is refused in the restricted modes, in the MCP and in the API.
+   Known limit: groups, uses left, days and state can still make an invitation recognisable in two sessions; this never leads to a person.
+7. **Random order per listing.** The first page draws a random seed; rows are ordered by `sha256(seed || user id)`. The sealed cursor carries the seed, the last hash and the session, and is refused in another session: the same page read in two sessions would join them by position.
 
 ## Sessions
 
@@ -68,7 +70,7 @@ Every read that names a person by pseudonym writes `mcp.pseudonym_lookup` (actor
 - Use a pseudonym only as an exact value from `listPseudonyms` (`value`), or from the name the user said when it matches a label or spoken form. Never guess, change case or add to it.
 - Get references only from listings (`listUsers`, `listGroupMembers`) of the same session. A listing gives references, never labels or ids. Two rows are two people.
 - Do not try to join answers: a reference, a label, a date and a group do not identify a person to the client, and must not be matched across calls.
-- Tools and fields that are gone in a restricted mode are not offered: `listAdminTokens`, `createAdminToken`, `listInvitations`, `enableUserTotp`, the hidden filters of `listUsers` and `listAuditEvents`. An operation that is refused answers with a generic text; it does not say why.
+- Tools and fields that are gone in a restricted mode are not offered: `listAdminTokens`, `createAdminToken`, `enableUserTotp`, the hidden filters of `listUsers` and `listAuditEvents`. An operation that is refused answers with a generic text; it does not say why.
 - A reference from before the upgrade (or from another session) is refused: `Unknown or expired user reference`. Use `self`, a label or a new listing.
 
 ## Which clients the page lists

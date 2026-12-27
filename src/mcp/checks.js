@@ -648,10 +648,14 @@ export async function checkEntries(
         case 'revokeInvitation': {
           const { items: invitations, complete } = await listAll('listInvitations');
           // Ids are UUIDs: the same id in any letter case is the same invitation.
-          const wanted = String(params.invitationId ?? '').toLowerCase();
-          const live = invitations.some(
-            (/** @type {any} */ i) => String(i.id ?? '').toLowerCase() === wanted,
-          );
+          // A reference (`inv:`) of a restricted listing is compared as a reference; a raw id is not
+          // in such a listing, so it is not found here.
+          const wanted = String(params.invitationId ?? '');
+          const live = wanted.startsWith('inv:')
+            ? invitations.some((/** @type {any} */ i) => String(i.reference ?? '') === wanted)
+            : invitations.some(
+                (/** @type {any} */ i) => String(i.id ?? '').toLowerCase() === wanted.toLowerCase(),
+              );
           if (!live && complete) reasons.push(reason('check_invitation_not_found'));
           break;
         }

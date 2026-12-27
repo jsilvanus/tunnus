@@ -9,6 +9,7 @@ import { listOperations } from '../admin/spec.js';
  *   sensitiveUserSearch?: boolean,
  *   restrictedHidden?: boolean,
  *   userReference?: boolean,
+ *   invitationReference?: boolean,
  * }} ParamDef
  */
 
@@ -127,6 +128,7 @@ export function clientOperations(spec) {
           p['x-tunnus-sensitive-user-search'] === true ||
           p.schema?.['x-tunnus-sensitive-user-search'] === true,
         userReference: p['x-tunnus-user-reference'] === true,
+        invitationReference: p['x-tunnus-invitation-reference'] === true,
       };
       if (p.in === 'path') pathParams.push(def);
       else queryParams.push(def);
