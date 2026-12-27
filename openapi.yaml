@@ -699,9 +699,8 @@ paths:
   /invitations:
     get:
       operationId: listInvitations
-      x-tunnus-restricted: false
+      x-tunnus-listing: true
       x-tunnus-cli: invitations list
-      x-tunnus-mcp: false
       tags: [invitations]
       summary: List invitations, newest first
       description: Every leader's invitations, without the link token. Ended invitations are listed until the cleanup job deletes them (see docs/invitations-plan.md).
@@ -730,7 +729,6 @@ paths:
     delete:
       operationId: revokeInvitation
       x-tunnus-cli: invitations revoke
-      x-tunnus-mcp: false
       x-tunnus-destructive: true
       tags: [invitations]
       summary: Revoke an invitation
