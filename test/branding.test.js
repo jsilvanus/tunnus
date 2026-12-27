@@ -52,7 +52,7 @@ describe('branding configuration in loadConfig', () => {
   it('provides default branding values', () => {
     const config = loadConfig(MINIMAL, { existsSync: () => false });
     expect(config.brand.name).toBe('Tunnus');
-    expect(config.brand.color).toBe('#1f4e79');
+    expect(config.brand.color).toBe('#7e003e');
     expect(config.brand.copyright).toBe('');
     expect(config.brand.tagline).toBe('');
     expect(config.brand.termsUrl).toBe('');

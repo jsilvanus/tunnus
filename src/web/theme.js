@@ -2,7 +2,7 @@
  * Colour theme for the built-in pages. Every accent colour on a page comes from here, as a CSS
  * custom property (`var(--tn-…)`), so one deployment can change its look with env variables:
  *
- *   BRAND_COLOR           primary   (buttons, links, focus rings, theme-color)   default #1f4e79
+ *   BRAND_COLOR           primary   (buttons, links, focus rings, theme-color)   default #7e003e
  *   BRAND_SECONDARY_COLOR secondary (secondary buttons, profile avatars)         default #475569
  *   BRAND_SUCCESS_COLOR   success   (confirmations, active states)               default #15803d
  *   BRAND_WARNING_COLOR   warning   (caution notices, paused states)             default #b45309
@@ -20,7 +20,7 @@
 
 /** @type {ThemeColors} */
 export const DEFAULT_THEME_COLORS = Object.freeze({
-  primary: '#1f4e79',
+  primary: '#7e003e',
   secondary: '#475569',
   success: '#15803d',
   warning: '#b45309',

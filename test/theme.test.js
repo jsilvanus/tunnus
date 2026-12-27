@@ -26,7 +26,7 @@ afterEach(() => setBrandTheme({}));
 describe('normalizeHex', () => {
   it('accepts #rgb and #rrggbb and lower-cases them', () => {
     expect(normalizeHex('#ABC')).toBe('#aabbcc');
-    expect(normalizeHex(' #1F4E79 ')).toBe('#1f4e79');
+    expect(normalizeHex(' #7E003E ')).toBe('#7e003e');
   });
 
   it('rejects anything else', () => {
