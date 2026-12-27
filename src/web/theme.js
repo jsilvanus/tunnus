@@ -31,6 +31,7 @@ export const DEFAULT_THEME_COLORS = Object.freeze({
 const HEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 /** Expands #rgb to #rrggbb and lower-cases; returns null for anything else. */
+/** @param {unknown} value @returns {string | null} */
 export function normalizeHex(value) {
   if (typeof value !== 'string') return null;
   const v = value.trim();
@@ -40,16 +41,26 @@ export function normalizeHex(value) {
   return `#${full.toLowerCase()}`;
 }
 
+/** @param {string} hex @returns {number[]} */
 function rgb(hex) {
   const n = parseInt(hex.slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-function toHex([r, g, b]) {
-  return `#${[r, g, b].map((c) => Math.round(Math.min(255, Math.max(0, c))).toString(16).padStart(2, '0')).join('')}`;
+/** @param {number[]} rgbValues @returns {string} */
+function toHex(rgbValues) {
+  const [r, g, b] = rgbValues;
+  return `#${[r, g, b]
+    .map((c) =>
+      Math.round(Math.min(255, Math.max(0, c)))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`;
 }
 
 /** Mixes `hex` towards `other` by `weight` (0 = hex, 1 = other). */
+/** @param {string} hex @param {string} other @param {number} weight @returns {string} */
 export function mix(hex, other, weight) {
   const a = rgb(hex);
   const b = rgb(other);
@@ -57,6 +68,7 @@ export function mix(hex, other, weight) {
 }
 
 /** Relative luminance (WCAG) of a #rrggbb colour, 0..1. */
+/** @param {string} hex @returns {number} */
 export function luminance(hex) {
   const lin = rgb(hex).map((c) => {
     const s = c / 255;
@@ -66,12 +78,15 @@ export function luminance(hex) {
 }
 
 /** Text colour that reads on `hex`: the theme's dark or light neutral, whichever contrasts more. */
+/** @param {string} hex @returns {string} */
 export function onColor(hex) {
   return luminance(hex) > 0.4 ? '#1e293b' : '#ffffff';
 }
 
 /** Darkens `hex` until it reads on `bg` at WCAG 4.5:1 (or as dark as it gets). */
+/** @param {string} hex @param {string} bg @returns {string} */
 export function readableShade(hex, bg) {
+  if (contrast(hex, bg) >= 4.5) return hex;
   let weight = 0.25;
   let shade = mix(hex, '#000000', weight);
   while (contrast(shade, bg) < 4.5 && weight < 0.95) {
@@ -82,6 +97,7 @@ export function readableShade(hex, bg) {
 }
 
 /** WCAG contrast ratio between two #rrggbb colours. */
+/** @param {string} a @param {string} b @returns {number} */
 export function contrast(a, b) {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
@@ -91,14 +107,23 @@ export function contrast(a, b) {
  * Builds the full token set from the six base colours.
  * @param {Partial<ThemeColors>} [colors]
  */
+/** @param {Partial<ThemeColors>} [colors] @returns {Record<string, string>} */
 export function buildPalette(colors = {}) {
-  const base = /** @type {ThemeColors} */ ({ ...DEFAULT_THEME_COLORS });
-  for (const key of Object.keys(base)) {
+  const base = { ...DEFAULT_THEME_COLORS };
+  for (const key of /** @type {(keyof ThemeColors)[]} */ (Object.keys(base))) {
     const hex = normalizeHex(colors[key]);
     if (hex) base[key] = hex;
   }
+  /** @type {Record<string, string>} */
   const tok = {};
-  for (const role of /** @type {const} */ (['primary', 'secondary', 'success', 'warning', 'danger', 'info'])) {
+  for (const role of /** @type {const} */ ([
+    'primary',
+    'secondary',
+    'success',
+    'warning',
+    'danger',
+    'info',
+  ])) {
     const c = base[role];
     tok[role] = c;
     tok[`${role}-on`] = onColor(c);
@@ -106,6 +131,8 @@ export function buildPalette(colors = {}) {
     tok[`${role}-border`] = mix(c, '#ffffff', 0.55);
     tok[`${role}-text`] = readableShade(c, tok[`${role}-bg`]);
   }
+  // Links sit on the page background, so they take a shade that reads on white.
+  tok.link = readableShade(base.primary, '#ffffff');
   return tok;
 }
 
@@ -127,9 +154,16 @@ const NEUTRALS = {
   white: '#ffffff',
 };
 
+/** Browser defaults that would otherwise keep their own colours: links, focus rings, form controls. */
+const BASE_RULES =
+  'a{color:var(--tn-link)}a:visited{color:var(--tn-link)}a:hover{color:var(--tn-link);text-decoration-thickness:2px}' +
+  ':focus-visible{outline:2px solid var(--tn-primary);outline-offset:2px}' +
+  'input,select,textarea{accent-color:var(--tn-primary)}';
+
 let current = buildPalette();
 
 /** Sets the theme from the brand config (called once by loadConfig). */
+/** @param {any} brand */
 export function setBrandTheme(brand) {
   current = buildPalette({
     primary: brand?.color,
@@ -152,7 +186,8 @@ export function currentPalette() {
  */
 export function themeRootCss() {
   const entries = [...Object.entries(current), ...Object.entries(NEUTRALS)];
-  return `:root{${entries.map(([k, v]) => `--tn-${k}:${v}`).join(';')}}`;
+  const vars = `:root{${entries.map(([k, v]) => `--tn-${k}:${v}`).join(';')}}`;
+  return `${vars}${BASE_RULES}`;
 }
 
 /** A complete <style> element with the theme variables, for a page that has its own styles. */

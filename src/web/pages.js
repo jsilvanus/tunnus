@@ -6,7 +6,6 @@ export function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-
 /** @param {unknown} name */
 export function profileInitials(name) {
   const words = String(name ?? '')

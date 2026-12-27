@@ -28,7 +28,9 @@ describe('the table styles of the invitation pages', () => {
   });
 
   it('breaks words only in the purpose', () => {
-    expect(STYLE()).toContain('.inv-table th,.inv-table td{overflow-wrap:normal;word-break:normal}');
+    expect(STYLE()).toContain(
+      '.inv-table th,.inv-table td{overflow-wrap:normal;word-break:normal}',
+    );
     expect(STYLE()).not.toMatch(/\.inv-table td\{[^}]*anywhere/);
   });
 });

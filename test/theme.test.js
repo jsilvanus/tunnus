@@ -51,8 +51,16 @@ describe('mix and onColor', () => {
 
 describe('buildPalette', () => {
   it('uses the defaults when nothing is configured', () => {
+    /** @type {Record<string, string>} */
     const p = buildPalette();
-    for (const role of ['primary', 'secondary', 'success', 'warning', 'danger', 'info']) {
+    for (const role of /** @type {const} */ ([
+      'primary',
+      'secondary',
+      'success',
+      'warning',
+      'danger',
+      'info',
+    ])) {
       expect(p[role]).toBe(DEFAULT_THEME_COLORS[role]);
       expect(p[`${role}-bg`]).toMatch(/^#[0-9a-f]{6}$/);
       expect(p[`${role}-on`]).toMatch(/^#[0-9a-f]{6}$|^#[0-9a-f]{3}$/);
@@ -60,6 +68,7 @@ describe('buildPalette', () => {
   });
 
   it('replaces only the colours that are valid', () => {
+    /** @type {Record<string, string>} */
     const p = buildPalette({ primary: '#7e003e', success: 'not-a-colour' });
     expect(p.primary).toBe('#7e003e');
     expect(p.success).toBe(DEFAULT_THEME_COLORS.success);
@@ -80,11 +89,26 @@ describe('theme variables', () => {
 
   it('puts the variables into every page that is rendered through layout', () => {
     setBrandTheme({ color: '#7e003e' });
-    const html = layout(
-      { config: { issuer: 'https://id.example.org', brand: { name: 'T', color: '#7e003e', termsUrl: '', supportUrl: '', copyright: '', tagline: '', faviconUrl: '', logoUrl: '' } }, locale: 'en' },
-      'Sign in',
-      '<p>x</p>',
-    );
+    /** @type {any} */
+    const ctx = {
+      config: {
+        issuer: 'https://id.example.org',
+        brand: {
+          name: 'T',
+          color: '#7e003e',
+          themeColors: {},
+          privacyNoticeUrl: '',
+          termsUrl: '',
+          supportUrl: '',
+          copyright: '',
+          tagline: '',
+          faviconUrl: '',
+          logoUrl: '',
+        },
+      },
+      locale: 'en',
+    };
+    const html = layout(ctx, 'Sign in', '<p>x</p>');
     expect(html).toContain('--tn-primary:#7e003e');
     expect(html).toContain('background:var(--tn-primary)');
   });
@@ -123,7 +147,10 @@ describe('theme configuration in loadConfig', () => {
   });
 
   it('falls back to the defaults for an invalid colour', () => {
-    const config = loadConfig({ ...MINIMAL, BRAND_COLOR: 'hotpink', BRAND_SUCCESS_COLOR: '#zzz' }, {});
+    const config = loadConfig(
+      { ...MINIMAL, BRAND_COLOR: 'hotpink', BRAND_SUCCESS_COLOR: '#zzz' },
+      {},
+    );
     expect(config.brand.color).toBe(DEFAULT_THEME_COLORS.primary);
     expect(config.brand.themeColors.success).toBe(DEFAULT_THEME_COLORS.success);
   });
@@ -132,8 +159,15 @@ describe('theme configuration in loadConfig', () => {
 describe('readable text shades', () => {
   it('darkens a light colour until its text reads on the tint', async () => {
     const { buildPalette, contrast } = await import('../src/web/theme.js');
-    const p = buildPalette({ success: '#86efac', warning: '#fde68a', info: '#c4b5fd', danger: '#fca5a5' });
-    for (const role of ['success', 'warning', 'info', 'danger']) {
+    /** @type {Record<string, string>} */
+    /** @type {Record<string, string>} */
+    const p = buildPalette({
+      success: '#86efac',
+      warning: '#fde68a',
+      info: '#c4b5fd',
+      danger: '#fca5a5',
+    });
+    for (const role of /** @type {const} */ (['success', 'warning', 'info', 'danger'])) {
       expect(contrast(p[`${role}-text`], p[`${role}-bg`])).toBeGreaterThanOrEqual(4.5);
     }
   });
