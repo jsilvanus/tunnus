@@ -158,7 +158,8 @@ const NEUTRALS = {
 const BASE_RULES =
   'a{color:var(--tn-link)}a:visited{color:var(--tn-link)}a:hover{color:var(--tn-link);text-decoration-thickness:2px}' +
   ':focus-visible{outline:2px solid var(--tn-primary);outline-offset:2px}' +
-  'input,select,textarea{accent-color:var(--tn-primary)}';
+  'input,select,textarea{accent-color:var(--tn-primary)}' +
+  'input[type=file]::file-selector-button{background:var(--tn-secondary);color:var(--tn-secondary-on);border:0;padding:.5rem .9rem;margin-inline-end:.6rem;border-radius:.3rem;font:inherit;cursor:pointer}';
 
 let current = buildPalette();
 

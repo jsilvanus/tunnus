@@ -72,7 +72,7 @@ export function layout({ config, locale }, title, body, opts = {}) {
 <style>${themeRootCss()}body{font:16px system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}
 button{background:var(--tn-primary);color:var(--tn-primary-on);border:0;padding:.6rem 1rem;border-radius:.3rem;font:inherit;cursor:pointer}
 button.alt{background:var(--tn-secondary);color:var(--tn-secondary-on)}
-button.secondary{background:none;color:inherit;text-decoration:underline;padding-left:0}
+button.secondary{background:none;color:var(--tn-link);text-decoration:underline;padding-left:0}
 .actions form+form{margin-top:.6rem}
 input{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:.4rem 0 1rem}.err{color:var(--tn-danger)}
 .brand-header--right{display:flex;align-items:center;justify-content:space-between;gap:1rem}
@@ -97,7 +97,7 @@ input{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:.4rem 0
 .code{font-size:2rem;letter-spacing:.3rem;font-weight:600}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.3rem .4rem;border-bottom:1px solid var(--tn-border-4);overflow-wrap:anywhere}
 .tagline{color:var(--tn-muted-2);margin:-0.5rem 0 1.5rem;font-size:1rem}
-footer{margin-top:3rem;font-size:.875rem}footer a{color:inherit}
+footer{margin-top:3rem;font-size:.875rem}footer a{color:var(--tn-link)}
 footer .links a+a{margin-left:.75rem}
 .copyright{color:var(--tn-muted);margin:0 0 .5rem}</style>
 </head><body>${headerHtml}${body}
@@ -227,7 +227,7 @@ function continueAsBox(ctx, action, agents) {
     .join('\n');
   return `\n<div style="margin-top:1.2rem;border-top:1px solid var(--tn-border-3);padding-top:1rem">
 <h3 style="margin:0 0 .3rem">${esc(t(locale, 'continue_as_agents_title'))}</h3>
-<p style="margin:.2rem 0 .6rem;color:var(--tn-muted);font-size:.9rem">${esc(t(locale, 'continue_as_agents_help'))}</p>
+<p style="margin:.2rem 0 .6rem;color:var(--tn-muted-3);font-size:.9rem">${esc(t(locale, 'continue_as_agents_help'))}</p>
 ${forms}
 </div>`;
 }
@@ -1610,11 +1610,10 @@ ${userDetail}
     ? `<p style="color:var(--tn-success-text);background:var(--tn-success-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem">${esc(p.profileNotice)}</p>`
     : '';
   const initials = profileInitials(p.displayName);
-  const defaultProfileColor = profileColor(p.displayName);
   // The avatar keeps its size in a flex row on phones (flex-shrink 0), or it turns into an oval.
   const profilePhotoHtml = p.profilePhoto
     ? `<img src="${esc(p.profilePhoto)}" alt="${esc(p.displayName)}" width="128" height="128" style="flex-shrink:0;width:128px;height:128px;object-fit:cover;border-radius:50%;border:1px solid var(--tn-border)">`
-    : `<div role="img" aria-label="${esc(p.displayName)}" style="flex-shrink:0;width:128px;height:128px;border-radius:50%;background:${defaultProfileColor};display:flex;align-items:center;justify-content:center;color:var(--tn-white);font-size:3rem;font-weight:700;letter-spacing:.05em;border:1px solid var(--tn-border)">${esc(initials)}</div>`;
+    : `<div role="img" aria-label="${esc(p.displayName)}" style="flex-shrink:0;width:128px;height:128px;border-radius:50%;background:var(--tn-primary);display:flex;align-items:center;justify-content:center;color:var(--tn-primary-on);font-size:3rem;font-weight:700;letter-spacing:.05em;border:1px solid var(--tn-border)">${esc(initials)}</div>`;
   const removeProfilePhoto = p.profilePhoto
     ? `<form method="post" action="${esc(p.basePath)}/account/profile-photo/remove" style="margin:.6rem 0 0">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
@@ -1630,7 +1629,7 @@ ${profilePhotoHtml}
 <input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp" required style="max-width:18rem">
 <button>${esc(t(locale, 'account_profile_photo_upload'))}</button>
 </form>
-<small style="color:var(--tn-muted)">${esc(t(locale, 'account_profile_photo_help'))}</small>
+<small style="color:var(--tn-muted-3)">${esc(t(locale, 'account_profile_photo_help'))}</small>
 ${removeProfilePhoto}
 </div>
 </div>`;
