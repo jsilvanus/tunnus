@@ -5,6 +5,7 @@ import { createPool, migrate } from './db.js';
 import { ensureDefaultGroups } from './accounts.js';
 import { ensureSigningKey } from './oidc/keys.js';
 import { syncFromFile } from './clients/store.js';
+import { removeUnreachableUnchosenOauthSettings } from './mcp/adminGrants.js';
 import { createMailerFromConfig } from './mail.js';
 import { startCleanupScheduler } from './jobs/scheduler.js';
 import { startSubjectDeliveryScheduler } from './subjects/delivery.js';
@@ -19,6 +20,12 @@ await migrate(pool);
 await ensureDefaultGroups(pool, config.defaultGroups);
 await ensureSigningKey(pool, config.keyEncryptionSecret);
 await syncFromFile(pool, loadClients(config.clientsFile), config.keyEncryptionSecret, logger);
+try {
+  const removed = await removeUnreachableUnchosenOauthSettings(pool, config.mcp);
+  if (removed > 0) logger.info({ removed }, 'removed never-chosen MCP identity settings');
+} catch (err) {
+  logger.error({ err: errorFields(err) }, 'could not clean up MCP identity settings');
+}
 
 const mailer = createMailerFromConfig(config, logger);
 const { app, holder, metrics } = await createApp({

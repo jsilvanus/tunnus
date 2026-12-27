@@ -50,6 +50,8 @@ async function grant(clientId, name) {
       clientId,
       clientName: name,
       openid: { scope: 'openid mcp' },
+      // The admin MCP address: only a grant for it counts (src/mcp/adminGrants.js).
+      resources: { [t.config.mcp.resourceUrl]: 'mcp' },
     }),
   ]);
 }
@@ -156,9 +158,12 @@ describe('the MCP identities page', () => {
 });
 
 describe('the account apps page', () => {
-  it('shows the notice for a never-chosen app and the effective mode for an unset one', async () => {
+  it('shows the notice for a never-chosen app next to the link to the names page', async () => {
     const html = await (await fetch(`${t.issuer}/account`, { headers: { cookie } })).text();
-    expect(html).toContain('Open (real names)');
+    expect(html).toContain('Choose how names are shown');
+    expect(html).toContain('/account/mcp-identities"');
+    expect(html).not.toContain('Open (real names)');
+    expect(html).not.toContain('/account/mcp/identity-mode');
     expect(html).toContain('Open because no mode was ever chosen. Choose one.');
     expect(html.match(/Open because no mode was ever chosen/g)).toHaveLength(1);
   });

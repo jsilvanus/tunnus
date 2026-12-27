@@ -81,6 +81,11 @@ Each entry supports the allowlisted OpenID Connect metadata fields plus Tunnus f
 
 - `first_party`: the client skips the consent screen. A scope the client asks for
   later is added to its existing grant, so it does not show consent either.
+  A first-party client reaches Tunnus's own MCP address (`MCP_RESOURCE_URL`, by default
+  `<issuer>/mcp`, the admin MCP) only when its `allowed_resources` lists that exact address.
+  Sharing the origin of the issuer or of a redirect URI is not enough, and the request gets
+  `invalid_target`. Other clients (and the extra MCP addresses in `MCP_RESOURCE_URLS`) are not
+  affected by this rule.
 - `always_include_groups`: the `groups` claim is returned without the client asking
   for the `groups` scope. It works on `GET /auth`, the only authorization method
   served. Pushed requests and request objects are not enabled; a client that uses

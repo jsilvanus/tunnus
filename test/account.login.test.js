@@ -51,6 +51,7 @@ const mockConfig = {
   defaultLocale: 'en',
   keyEncryptionSecret: KEY_SECRET,
   totpEmailReverifyDays: 7,
+  mcp: { resourceUrl: 'http://127.0.0.1/mcp' },
 };
 
 describe('accountPage groups rendering', () => {
@@ -107,8 +108,8 @@ describe('accountPage groups rendering', () => {
       csrf: 'csrf-1',
       apps: [],
     });
-    expect(htmlEmpty).toContain('Authorized applications');
-    expect(htmlEmpty).toContain('No authorized applications.');
+    expect(htmlEmpty).toContain('Apps you are signed in to');
+    expect(htmlEmpty).toContain('You are not signed in to any apps.');
 
     const htmlWithApps = accountPage(ctx, {
       basePath: '',
@@ -127,11 +128,13 @@ describe('accountPage groups rendering', () => {
       ],
       appNotice: 'Access revoked for TestApp.',
     });
-    expect(htmlWithApps).toContain('Authorized applications');
+    expect(htmlWithApps).toContain('Apps you are signed in to');
     expect(htmlWithApps).toContain('ChatGPT');
     expect(htmlWithApps).toContain('chatgpt');
-    expect(htmlWithApps).toContain('openid, email, profile');
-    expect(htmlWithApps).toContain('Revoke access');
+    expect(htmlWithApps).toContain('your email address');
+    expect(htmlWithApps).toContain('your name and profile');
+    expect(htmlWithApps).not.toContain('openid');
+    expect(htmlWithApps).toContain('End access');
     expect(htmlWithApps).toContain('Access revoked for TestApp.');
   });
 });
@@ -233,8 +236,12 @@ describe('account login with TOTP support', () => {
                   clientId: 'chatgpt',
                   backchannel_logout_uri: 'https://chatgpt.example.org/backchannel-logout',
                 };
-              if (clientId === 'vuorot')
-                return { clientName: 'Vuorot', clientId: 'vuorot', first_party: true };
+              if (clientId === 'example-portal')
+                return {
+                  clientName: 'Example Portal',
+                  clientId: 'example-portal',
+                  first_party: true,
+                };
               return null;
             },
           },
@@ -303,7 +310,7 @@ describe('account login with TOTP support', () => {
     expect(codeRes.text).toContain('/account/login/resend');
   });
 
-  it('renders authorized apps on GET /account omitting internal first-party apps like Vuorot', async () => {
+  it('renders every app with a grant on GET /account, first-party apps too', async () => {
     const grants = [
       {
         id: 'grant-1',
@@ -311,7 +318,7 @@ describe('account login with TOTP support', () => {
           clientId: 'chatgpt',
           accountId: userWithTotp.id,
           openid: { scope: 'openid mcp' },
-          resources: ['https://ptv.example.org/mcp'],
+          resources: { 'https://ptv.example.org/mcp': 'mcp' },
           iat: Math.floor(Date.now() / 1000),
         },
         expires_at: new Date(Date.now() + 100000),
@@ -319,7 +326,7 @@ describe('account login with TOTP support', () => {
       {
         id: 'grant-2',
         payload: {
-          clientId: 'vuorot',
+          clientId: 'example-portal',
           accountId: userWithTotp.id,
           openid: { scope: 'openid email profile' },
           iat: Math.floor(Date.now() / 1000),
@@ -331,15 +338,18 @@ describe('account login with TOTP support', () => {
     const cookie = makeSessionCookie(userWithTotp.id);
     const res = await request(app, '/account', { headers: { cookie } });
     expect(res.status).toBe(200);
-    expect(res.text).toContain('Authorized applications');
+    expect(res.text).toContain('Apps you are signed in to');
     expect(res.text).toContain('ChatGPT');
     expect(res.text).toContain('MCP');
-    expect(res.text).toContain('openid, mcp');
-    expect(res.text).toContain('Resources:');
-    expect(res.text).toContain('https://ptv.example.org/mcp');
-    expect(res.text).toContain('Revoke access');
-    // First-party app Vuorot should be omitted
-    expect(res.text).not.toContain('Vuorot');
+    // The address shows as host and path, without the scheme and without a link.
+    expect(res.text).toContain('ptv.example.org/mcp');
+    expect(res.text).not.toContain('https://ptv.example.org/mcp');
+    expect(res.text).not.toContain('openid');
+    expect(res.text).toContain('End access');
+    // First-party app Example Portal is listed too: it has a grant.
+    expect(res.text).toContain('Example Portal');
+    expect(res.text).toContain('your email address');
+    expect(res.text).toContain('your name and profile');
   });
 
   it('revokes app access on POST /account/apps/revoke and dispatches backchannel logout', async () => {

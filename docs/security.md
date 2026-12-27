@@ -17,6 +17,8 @@ the follow-up list in [`TODO.md`](TODO.md). Operational settings are in
 | An operator with database access | Read everything in the database, including hashed tokens and encrypted codes          | Out of scope for the application; protect the database                                                                                                                                                                                  |
 | An operator with the secrets     | Decrypt stored codes, derive any key                                                  | Out of scope; keep `KEY_ENCRYPTION_SECRET` and `COOKIE_SECRETS` safe                                                                                                                                                                    |
 
+A first-party client gets no token for Tunnus's own admin MCP address unless its `allowed_resources` lists that exact address (see `docs/deployment.md`).
+
 ## Email verification and `email_verified` (L1)
 
 - An address becomes a verified account only when its owner types the code or
@@ -261,6 +263,12 @@ Administrator actions on agents are audited as ordinary admin calls (`admin.upda
   an address moves. If an agent's address is moved to another agent, or a deleted agent's address
   is reused, the new holder can be linked to the old account in that app. Apps that link by email
   should check `account_type` and `sub` first.
+
+## Apps you are signed in to
+
+The account page lists every app that has an unexpired grant for the person (`oidc_payloads`, type `Grant`), first-party apps included. Several grants of one app make one row. The row shows the app name, its access in plain words (the scopes, and the addresses of MCP servers it may use, shown without links), and the date the access was given (the newest grant's issue time). Staff also get a link to choose how names are shown for an app that reaches the admin MCP.
+
+Ending access (`POST /account/apps/revoke`, checked for the page's CSRF token) deletes the app's grants and the tokens that belong to them, for that person only, and sends back-channel logout to the app. The app can ask again at its next sign-in, and an app's own open session may last until that app checks again. The page shows no "last sign-in" per app: Tunnus keeps only the person's last sign-in, not one per app.
 
 ## Invited accounts
 

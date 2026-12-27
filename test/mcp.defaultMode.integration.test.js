@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
 import { setMcpIdentityMode, getMcpIdentitySettings } from '../src/mcp/identity.js';
 import { ADMIN_EMAIL, startAdmin } from './helpers/admin.js';
-import { browser } from './helpers/harness.js';
+import { browser, POST_LOGOUT, REDIRECT } from './helpers/harness.js';
 import { csrfToken, seal } from '../src/web/sealed.js';
 
 // The default identity mode of a new credential (docs/mcp-unlinkable-identities.md, "Default mode").
@@ -28,7 +28,24 @@ let cookie;
 let csrf;
 
 beforeAll(async () => {
-  t = await startAdmin({ schema: 'mcp_default_mode_it', env: { MCP_ENABLED: 'true' } });
+  // The first-party client 'rp' signs in for the hosted MCP address: it must list that address
+  // (a first-party client reaches Tunnus's own MCP only when it lists it; see docs/deployment.md).
+  t = await startAdmin({
+    schema: 'mcp_default_mode_it',
+    env: { MCP_ENABLED: 'true' },
+    clients: (issuer) => [
+      {
+        client_id: 'rp',
+        client_secret: 'rp-secret',
+        redirect_uris: [REDIRECT],
+        post_logout_redirect_uris: [POST_LOGOUT],
+        token_endpoint_auth_method: 'client_secret_post',
+        first_party: true,
+        always_include_groups: true,
+        allowed_resources: [`${issuer}/mcp`],
+      },
+    ],
+  });
   cookie = `tunnus_account=${seal(t.config.keyEncryptionSecret, 'account-session', {
     userId: t.adminId,
     sid: SID,

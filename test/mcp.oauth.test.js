@@ -328,3 +328,64 @@ describe('createResourceServerInfoResolver MCP token lifetime', () => {
     });
   });
 });
+
+describe('createResourceServerInfoResolver: first-party clients and the admin MCP address', () => {
+  const ADMIN = 'https://id.example.org/mcp';
+  const OTHER_MCP = 'https://extra.example.org/mcp';
+  const resolverFor = (
+    /** @type {Record<string, any>} */ extra = {},
+    /** @type {Record<string, any>[]} */ clients = [],
+  ) =>
+    createResourceServerInfoResolver({
+      config: /** @type {any} */ ({
+        issuer: ISSUER,
+        mcp: { resourceUrl: ADMIN, resourceUrls: [ADMIN, OTHER_MCP] },
+        allowedResourceOrigins: [],
+        ...extra,
+      }),
+      clients,
+    });
+
+  it('refuses a first-party client that does not list the admin address', () => {
+    const resolver = resolverFor();
+    const client = { clientId: 'fp', first_party: true };
+    expect(resolver({}, ADMIN, client)).toBeUndefined();
+  });
+
+  it('refuses it also when the origin is allowed or a redirect URI shares Tunnus origin', () => {
+    const clients = [{ client_id: 'fp', first_party: true, redirect_uris: [`${ISSUER}/cb`] }];
+    const client = { clientId: 'fp', first_party: true, redirect_uris: [`${ISSUER}/cb`] };
+    expect(
+      resolverFor({ allowedResourceOrigins: [ISSUER] }, clients)({}, ADMIN, client),
+    ).toBeUndefined();
+    expect(resolverFor({}, clients)({}, ADMIN, client)).toBeUndefined();
+  });
+
+  it('refuses it when first_party is only on the registered client', () => {
+    const clients = [{ client_id: 'fp', first_party: true }];
+    expect(resolverFor({}, clients)({}, ADMIN, { clientId: 'fp' })).toBeUndefined();
+    expect(
+      resolverFor({}, clients)({ oidc: { client: { clientId: 'fp' } } }, ADMIN, undefined),
+    ).toBeUndefined();
+  });
+
+  it('allows a first-party client that lists the admin address exactly', () => {
+    const client = { clientId: 'fp', first_party: true, allowed_resources: [ADMIN] };
+    expect(resolverFor()({}, ADMIN, client)).toMatchObject({ audience: ADMIN, scope: 'mcp' });
+  });
+
+  it('allows a third-party client on the admin address, as before', () => {
+    const client = { clientId: 'tp' };
+    expect(resolverFor()({}, ADMIN, client)).toMatchObject({ audience: ADMIN });
+  });
+
+  it('keeps the other MCP addresses open to a first-party client', () => {
+    const client = { clientId: 'fp', first_party: true };
+    expect(resolverFor()({}, OTHER_MCP, client)).toMatchObject({ audience: OTHER_MCP });
+  });
+
+  it('still refuses another first-party address that no branch allows', () => {
+    const client = { clientId: 'fp', first_party: true };
+    expect(resolverFor()({}, 'https://elsewhere.example.org/mcp', client)).toBeUndefined();
+  });
+});

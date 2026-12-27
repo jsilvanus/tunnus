@@ -93,6 +93,24 @@ function clientAllowedResourcesOf(client, clients) {
 }
 
 /**
+ * True when a first-party client may not use Tunnus's own admin MCP address. Such a client reaches
+ * that address only when it lists it exactly in allowed_resources: a shared origin or redirect
+ * origin is not enough. Other clients and other addresses are not affected.
+ * @param {any} client
+ * @param {Record<string, any>[]} clients
+ * @param {string | undefined} resourceUrl config.mcp.resourceUrl
+ * @param {string} resourceIndicator
+ * @returns {boolean}
+ */
+function refusesUnlistedAdminMcp(client, clients, resourceUrl, resourceIndicator) {
+  if (!resourceUrl || resourceIndicator !== resourceUrl) return false;
+  const id = client?.clientId || client?.client_id;
+  const rawClient = id ? clients?.find((/** @type {any} */ cl) => cl.client_id === id) : undefined;
+  const firstParty = Boolean(client?.first_party || rawClient?.first_party);
+  return firstParty && !clientAllowedResourcesOf(client, clients).includes(resourceUrl);
+}
+
+/**
  * @param {unknown} value
  * @returns {boolean}
  */
@@ -152,6 +170,12 @@ export function createResourceServerInfoResolver({ config, clients }) {
         accessTokenFormat: 'jwt',
         jwt: { sign: { alg: 'RS256' } },
       };
+    }
+
+    // First: a first-party client that does not list the admin MCP address is refused here, before
+    // the origin and prefix branches below, which would allow it by a shared origin.
+    if (refusesUnlistedAdminMcp(c, clients, config.mcp?.resourceUrl, resourceIndicator)) {
+      return /** @type {any} */ (undefined);
     }
 
     const rawClient = clients?.find((cl) => cl.client_id === (c?.clientId || c?.client_id));
@@ -546,6 +570,13 @@ export function createProvider({ config, pool, clients, jwks }) {
     loadExistingGrant: async (ctx) => {
       const oidc = /** @type {any} */ (ctx.oidc);
       const client = oidc.client;
+      // The resources this request was accepted for, without the admin MCP for a first-party client
+      // that does not list it (the resolver refuses it already; this keeps a grant from having it).
+      const grantableIndicators = () =>
+        Object.keys(oidc.resourceServers ?? {}).filter(
+          (indicator) =>
+            !refusesUnlistedAdminMcp(client, clients, config.mcp?.resourceUrl, indicator),
+        );
       if (isAnonymousAccountId(oidc.session?.accountId)) {
         const scope = filterAnonymousScopes(oidc.params.scope ?? '');
         oidc.params.scope = scope;
@@ -555,7 +586,7 @@ export function createProvider({ config, pool, clients, jwks }) {
         });
         if (scope) {
           grant.addOIDCScope(scope);
-          for (const indicator of Object.keys(oidc.resourceServers ?? {})) {
+          for (const indicator of grantableIndicators()) {
             grant.addResourceScope(indicator, scope);
           }
         }
@@ -577,7 +608,7 @@ export function createProvider({ config, pool, clients, jwks }) {
           accountId: agentChoice.accountId,
         });
         grant.addOIDCScope(scope);
-        for (const indicator of Object.keys(oidc.resourceServers ?? {})) {
+        for (const indicator of grantableIndicators()) {
           grant.addResourceScope(indicator, scope);
         }
         // Only a first-party client gets every resource it lists. Any other client gets only the
@@ -597,7 +628,7 @@ export function createProvider({ config, pool, clients, jwks }) {
         // later is added to that grant, so the consent screen is not shown for it.
         if (grant && client.first_party && oidc.params.scope) {
           grant.addOIDCScope(oidc.params.scope);
-          for (const indicator of Object.keys(oidc.resourceServers ?? {})) {
+          for (const indicator of grantableIndicators()) {
             grant.addResourceScope(indicator, oidc.params.scope);
           }
           for (const res of clientAllowedResourcesOf(client, clients)) {
@@ -613,7 +644,7 @@ export function createProvider({ config, pool, clients, jwks }) {
         accountId: oidc.session.accountId,
       });
       grant.addOIDCScope(oidc.params.scope ?? '');
-      for (const indicator of Object.keys(oidc.resourceServers ?? {})) {
+      for (const indicator of grantableIndicators()) {
         grant.addResourceScope(indicator, oidc.params.scope ?? '');
       }
       for (const res of clientAllowedResourcesOf(client, clients)) {
