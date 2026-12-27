@@ -21,7 +21,7 @@ import { BUSY, runCapFor, tryStartRun, withStateRow } from './stateRow.js';
  */
 
 /**
- * @typedef {{ id: string, operationId: string, command?: string, params?: any, body?: any }} Entry
+ * @typedef {{ id: string, operationId: string, command?: string, params?: any, body?: any, stagedBy?: any }} Entry
  * @typedef {{ id: string, hash: string }} Selection
  * @typedef {{
  *   status: 'ran' | 'partial' | 'changed' | 'checks' | 'empty' | 'failed' | 'busy',
@@ -30,6 +30,7 @@ import { BUSY, runCapFor, tryStartRun, withStateRow } from './stateRow.js';
  *   changed: string[],
  *   checks: Array<{ id: string, number: number, prepared: any, reasons: import('./reasons.js').Reason[] }>,
  *   notRun: number,
+ *   links: Array<{ id: string, url: string, groups: string[] }>,
  * }} RunResult
  */
 
@@ -45,12 +46,21 @@ import { BUSY, runCapFor, tryStartRun, withStateRow } from './stateRow.js';
  *   ip?: string | null,
  *   actorUserId?: string | null,
  *   waitMs?: number,
+ *   createInvite?: (userId: string, body: any) => Promise<{ url: string, groups: string[] }>,
  * }} options
  * @returns {Promise<RunResult>}
  */
 export async function runDbMcpSelection(pool, options) {
   /** @type {RunResult} */
-  const empty = { status: 'empty', executed: [], failed: null, changed: [], checks: [], notRun: 0 };
+  const empty = {
+    status: 'empty',
+    executed: [],
+    failed: null,
+    changed: [],
+    checks: [],
+    notRun: 0,
+    links: [],
+  };
   if (!options.userId || options.selections.length === 0) return empty;
   const release = tryStartRun(options.userId, runCapFor(pool.options?.max ?? 10));
   if (!release) return { ...empty, status: 'busy' };
@@ -94,6 +104,7 @@ async function namesActor(ref, { actorUserId, callApi, getUserOp }) {
  *   ip?: string | null,
  *   actorUserId?: string | null,
  *   waitMs?: number,
+ *   createInvite?: (userId: string, body: any) => Promise<{ url: string, groups: string[] }>,
  * }} options
  * @returns {Promise<RunResult>}
  */
@@ -109,10 +120,19 @@ async function runSelection(
     ip = null,
     actorUserId = null,
     waitMs,
+    createInvite,
   },
 ) {
   /** @type {RunResult} */
-  const empty = { status: 'empty', executed: [], failed: null, changed: [], checks: [], notRun: 0 };
+  const empty = {
+    status: 'empty',
+    executed: [],
+    failed: null,
+    changed: [],
+    checks: [],
+    notRun: 0,
+    links: [],
+  };
   const selectedIds = new Set(selections.map((s) => s.id));
 
   /** @type {RunResult | null} */
@@ -207,6 +227,8 @@ async function runSelection(
         : selectedItems.map(() => null);
       /** @type {RunResult['executed']} */
       const executed = [];
+      /** @type {RunResult['links']} */
+      const links = [];
       /** @type {RunResult['failed']} */
       let failedRun = null;
       /** @type {Set<string>} */
@@ -228,7 +250,19 @@ async function runSelection(
           ) {
             throw new Error('The account you are signed in with cannot be deleted by a run');
           }
-          await callApi(op, { params: item.params ?? {}, body: item.body });
+          if (item.operationId === 'createInvitation') {
+            // Staged only: made as the signed-in person, under the same rules as the invitations page
+            // (createInvitation checks them). The link goes to the caller's result only.
+            if (!createInvite) throw new Error('Invitations cannot be created in this run');
+            const runner = String(actorUserId ?? userId).toLowerCase();
+            if (item.stagedBy?.userId && String(item.stagedBy.userId).toLowerCase() !== runner) {
+              throw new Error('Only the person who staged this invitation can run it');
+            }
+            const made = await createInvite(actorUserId ?? userId, item.body);
+            links.push({ id: item.id, url: made.url, groups: made.groups });
+          } else {
+            await callApi(op, { params: item.params ?? {}, body: item.body });
+          }
           succeeded.add(item.id);
           executed.push({ id: item.id, operationId: item.operationId, prepared: prepared[i] });
         } catch (err) {
@@ -252,7 +286,7 @@ async function runSelection(
       const notRun = selectedItems.length - executed.length - (failedRun ? 1 : 0);
       const status = failedRun ? (executed.length > 0 ? 'partial' : 'failed') : 'ran';
       finished = {
-        result: { status, executed, failed: failedRun, changed: [], checks: [], notRun },
+        result: { status, executed, failed: failedRun, changed: [], checks: [], notRun, links },
         selectedItems,
       };
       return null;

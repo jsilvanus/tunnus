@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AdminError } from '../src/admin/errors.js';
 import { decodeCursor, encodeCursor, page } from '../src/admin/paging.js';
-import { listOperations, loadSpec } from '../src/admin/spec.js';
+import { listOperations, loadSpec, stagedOnlyOperationIds } from '../src/admin/spec.js';
 import { createSpecValidators } from '../src/admin/validate.js';
 import { handlers } from '../src/admin/handlers/index.js';
 
@@ -10,7 +10,11 @@ const operations = listOperations(spec);
 
 describe('openapi.yaml and handlers', () => {
   it('has a handler for every operation and an operation for every handler', () => {
-    const ids = operations.map((op) => op.operationId).sort();
+    const staged = stagedOnlyOperationIds(spec);
+    const ids = operations
+      .map((op) => op.operationId)
+      .filter((id) => !staged.has(id))
+      .sort();
     expect(new Set(ids).size).toBe(ids.length);
     expect(Object.keys(handlers).sort()).toEqual(ids);
   });

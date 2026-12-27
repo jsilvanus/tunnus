@@ -2113,6 +2113,7 @@ export function createAccountRouter({
     callAdminApi: callAdminApi ?? unavailableAdminApi(),
     opsById: opsById ?? new Map(),
     spec,
+    hasFreshProof: (req, acct) => hasFreshProof(req, acct),
   });
 
   router.post('/account/login', form, async (req, res) => {

@@ -366,6 +366,19 @@ export const SENTENCE_BUILDERS = {
       tail: tailOf(phrasesOf(c, Object.keys(c.body)), COLON),
     }),
   deleteUser: (c) => c.tr('mcp_sentence_deleteUser', { user: c.user(c.params.userId) }),
+  createInvitation: (c) => {
+    const groups = Array.isArray(c.body.groupIds) ? c.body.groupIds : [];
+    c.seen.add('groupIds');
+    c.seen.add('maxUses');
+    c.seen.add('days');
+    c.seen.add('purpose');
+    return c.tr('mcp_sentence_createInvitation', {
+      groups: groups.map((g) => c.group(g)).join(COMMA),
+      uses: String(c.body.maxUses),
+      days: String(c.body.days),
+      purpose: quoteText(String(c.body.purpose ?? '')),
+    });
+  },
   revokeUserSessions: (c) =>
     c.tr('mcp_sentence_revokeUserSessions', { user: c.user(c.params.userId) }),
   grantMembership: (c) =>

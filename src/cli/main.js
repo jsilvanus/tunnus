@@ -123,7 +123,7 @@ async function run(argv, io) {
   } catch (/** @type {any} */ e) {
     throw new ConfigError(`Cannot read the spec ${specPath}: ${e?.message}`);
   }
-  const operations = clientOperations(loadSpec(specText));
+  const operations = clientOperations(loadSpec(specText)).filter((op) => !op.stagedOnly);
 
   const words = leadingWords(rest);
   if (words.length === 0) {

@@ -14,7 +14,7 @@ import { AgentAccountError, isAgentAccountDbError } from '../agentRules.js';
 import { agentAccountRefused } from './handlerHelpers.js';
 import { createAdminAuth } from './auth.js';
 import { AdminError, errorBody, sendError } from './errors.js';
-import { listOperations, loadSpec, readSpecText } from './spec.js';
+import { listOperations, loadSpec, readSpecText, stagedOnlyOperationIds } from './spec.js';
 import { clientOperations } from '../client/operations.js';
 import { createSpecValidators } from './validate.js';
 import { handlers as allHandlers } from './handlers/index.js';
@@ -47,7 +47,8 @@ export function createAdminRouter({
 }) {
   const specText = readSpecText();
   const spec = loadSpec(specText);
-  const operations = listOperations(spec);
+  const stagedOnly = stagedOnlyOperationIds(spec);
+  const operations = listOperations(spec).filter((op) => !stagedOnly.has(op.operationId));
   const clientOpMap = new Map(clientOperations(spec).map((cop) => [cop.operationId, cop]));
   const handlers = /** @type {Record<string, (ctx: any) => Promise<any>>} */ (allHandlers);
 

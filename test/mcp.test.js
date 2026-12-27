@@ -56,6 +56,7 @@ describe('tool list', () => {
         'listGroupRules',
         'createGroupRule',
         'deleteGroupRule',
+        'createInvitation',
         'listInvitations',
         'revokeInvitation',
         'listKeys',
