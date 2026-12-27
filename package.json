@@ -1,6 +1,6 @@
 {
   "name": "tunnus",
-  "version": "0.20.2",
+  "version": "0.21.0",
   "description": "Small self-hosted OpenID Connect provider with passwordless email sign-in",
   "type": "module",
   "private": true,

@@ -273,8 +273,9 @@ export async function movedLabelEntries(db, ownerUserId, items) {
  *   sessionHash: string | null,
  *   labels: Map<string, string>,
  *   lookups: { userId: string, pseudonymId: string }[],
- *   resolveUser: (value: string, options?: { allowUnlinked?: boolean }) => Promise<string>,
+ *   resolveUser: (value: string, options?: { allowUnlinked?: boolean, invitation?: boolean }) => Promise<string>,
  *   representUser: (userId: string, options?: { listing?: boolean }) => Promise<string>,
+ *   representInvitation: (invitationId: string) => Promise<string>,
  * }} IdentityCall
  */
 
@@ -388,7 +389,9 @@ function createCall(pool, scope, mode, sessionHash) {
    * @param {{ allowUnlinked?: boolean }} [options]
    * @returns {Promise<string>} the user id; `subject:<id>` for an unlinked subject when allowUnlinked
    */
+  /** @type {(value: any, options?: { allowUnlinked?: boolean, invitation?: boolean }) => Promise<string>} */
   const resolveUser = async (value, options = {}) => {
+    if (options.invitation === true) return resolveInvitation(value);
     if (typeof value !== 'string') throw UNKNOWN_REFERENCE();
     const allowUnlinked = options.allowUnlinked === true;
     if (value === 'self') {
@@ -481,6 +484,50 @@ function createCall(pool, scope, mode, sessionHash) {
     return `ref:${rows[0].handle}`;
   };
 
+  /**
+   * An invitation reference (`inv:`) of this session, as the invitation id. A raw id, or a reference
+   * of another session, is unknown here.
+   * @param {unknown} value
+   * @returns {Promise<string>}
+   */
+  const resolveInvitation = async (value) => {
+    if (typeof value !== 'string' || !value.startsWith('inv:')) throw UNKNOWN_REFERENCE();
+    const session = await ensureSession();
+    const { rows } = await pool.query(
+      `SELECT r.invitation_id FROM mcp_invitation_refs r
+        WHERE r.session_id = $1 AND r.handle = $2 AND r.expires_at > now()`,
+      [session.id, value.slice(4)],
+    );
+    if (!rows[0]) throw UNKNOWN_REFERENCE();
+    return rows[0].invitation_id;
+  };
+
+  /**
+   * The reference of this session for an invitation (made once, then reused by this session).
+   * @param {string} invitationId
+   * @returns {Promise<string>}
+   */
+  const representInvitation = async (invitationId) => {
+    const session = await ensureSession();
+    const find = () =>
+      pool.query(
+        `SELECT handle FROM mcp_invitation_refs
+          WHERE session_id = $1 AND invitation_id = $2 AND expires_at > now()`,
+        [session.id, invitationId],
+      );
+    const existing = await find();
+    if (existing.rows[0]) return `inv:${existing.rows[0].handle}`;
+    await pool.query(
+      `INSERT INTO mcp_invitation_refs (handle, session_id, invitation_id, expires_at)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (session_id, invitation_id) DO NOTHING`,
+      [randomBytes(32).toString('base64url'), session.id, invitationId, session.expires_at],
+    );
+    const { rows } = await find();
+    if (!rows[0]) throw new Error('Could not create a reference');
+    return `inv:${rows[0].handle}`;
+  };
+
   /** @param {string} userId @param {boolean} listing */
   const representOne = async (userId, listing) => {
     if (!(await isLinkablePerson(pool, userId))) return REDACTED_MCP_USER;
@@ -515,6 +562,7 @@ function createCall(pool, scope, mode, sessionHash) {
     lookups,
     resolveUser,
     representUser,
+    representInvitation,
   };
 }
 
@@ -1107,13 +1155,18 @@ export async function mapIdentitySchema(value, schema, convert) {
  * @param {any} op
  * @param {Record<string, any>} params
  * @param {any} body
- * @param {(value: string, options?: { allowUnlinked?: boolean }) => Promise<any>} resolve
+ * @param {(value: string, options?: { allowUnlinked?: boolean, invitation?: boolean }) => Promise<any>} resolve
  */
 export async function mapOperationInput(op, params, body, resolve) {
   const mapped = { ...params };
   const allParams = op.parameters ?? [...(op.pathParams ?? []), ...(op.queryParams ?? [])];
   for (const p of allParams) {
     if (!Object.hasOwn(mapped, p.name)) continue;
+    if (p.invitationReference === true) {
+      if (Object.hasOwn(mapped, p.name))
+        mapped[p.name] = await resolve(mapped[p.name], { invitation: true });
+      continue;
+    }
     if (p.userReference === true && typeof mapped[p.name] === 'string') {
       mapped[p.name] = await resolve(mapped[p.name], { allowUnlinked: false });
     } else {
@@ -1186,6 +1239,7 @@ function userAllowList(user, form, listing) {
 /**
  * @typedef {{
  *   represent: (userId: string, options: { listing: boolean }) => Promise<string>,
+ *   representInvitation?: (invitationId: string) => Promise<string>,
  *   ownerUserId: string,
  *   listing: boolean,
  * }} Projector
@@ -1300,11 +1354,19 @@ export function scrubEmailAddresses(value) {
  * `listPseudonyms` is returned unchanged (its labels are the owner's own).
  * @param {any} op the client operation (responseSchema, operationId, listing)
  * @param {any} body
- * @param {{ represent: (userId: string, options: { listing: boolean }) => Promise<string>, ownerUserId: string }} projector
+ * @param {{ represent: (userId: string, options: { listing: boolean }) => Promise<string>, representInvitation?: (invitationId: string) => Promise<string>, ownerUserId: string }} projector
  * @returns {Promise<any>}
  */
 export async function projectOperationOutput(op, body, projector) {
   if (op?.operationId === 'listPseudonyms') return body;
+  if (op?.operationId === 'listInvitations') {
+    return projectInvitationList(body, {
+      representInvitation: /** @type {(id: string) => Promise<string>} */ (
+        projector.representInvitation
+      ),
+      ownerUserId: projector.ownerUserId,
+    });
+  }
   const schema = op?.responseSchema ?? null;
   if (schema) assertIdentityAnnotations(schema);
   const shaped =
@@ -1316,6 +1378,31 @@ export async function projectOperationOutput(op, body, projector) {
         })
       : body;
   return scrubEmailAddresses(shaped);
+}
+
+/**
+ * The restricted answer of listInvitations: no id, inviter, purpose or dates. Each invitation is a
+ * reference of this session, listed in an order that differs per session. Days left are whole days.
+ * Groups and uses can still make an invitation recognisable; they never lead to a person.
+ * @param {any} body
+ * @param {{ representInvitation: (invitationId: string) => Promise<string>, ownerUserId: string }} projector
+ */
+export async function projectInvitationList(body, projector) {
+  const now = Date.now();
+  const items = await Promise.all(
+    (body?.items ?? []).map(async (/** @type {any} */ inv) => ({
+      reference: await projector.representInvitation(inv.id),
+      groups: inv.groups,
+      uses_left: Math.max(0, inv.max_uses - inv.use_count),
+      expires_in_days: Math.max(0, Math.floor((Date.parse(inv.expires_at) - now) / 86_400_000)),
+      state: inv.state,
+      by_self: String(inv.inviter_id).toLowerCase() === String(projector.ownerUserId).toLowerCase(),
+    })),
+  );
+  const orderKey = (/** @type {string} */ reference) =>
+    createHash('sha256').update(reference, 'utf8').digest('hex');
+  items.sort((a, b) => (orderKey(a.reference) < orderKey(b.reference) ? -1 : 1));
+  return { items, next_cursor: body?.next_cursor ?? null };
 }
 
 /** The stand-in of a user reference in an earlier entry, when the checks must not join it. */

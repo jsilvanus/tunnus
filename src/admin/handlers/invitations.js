@@ -64,6 +64,12 @@ export const handlers = {
    */
   async revokeInvitation(ctx) {
     const id = String(ctx.params.invitationId);
+    // A reference (`inv:`) is mapped to its id before this point, in the restricted modes only.
+    if (!UUID_RE.test(id)) {
+      throw new AdminError(400, 'invalid_request', 'Invalid request', [
+        { path: '/invitationId', message: 'must be an invitation id' },
+      ]);
+    }
     const { found, changed } = await revokeAnyInvitation(ctx.pool, id);
     if (!found) throw notFound('Invitation not found');
     return {

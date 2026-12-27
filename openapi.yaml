@@ -702,11 +702,20 @@ paths:
   /invitations:
     get:
       operationId: listInvitations
-      x-tunnus-restricted: false
+      x-tunnus-listing: true
+      x-tunnus-restricted-response:
+        type: object
+        required: [items, next_cursor]
+        additionalProperties: false
+        properties:
+          items:
+            type: array
+            items: { $ref: '#/components/schemas/RestrictedListedInvitation' }
+          next_cursor: { $ref: '#/components/schemas/NextCursor' }
       x-tunnus-cli: invitations list
       tags: [invitations]
       summary: List invitations, newest first
-      description: Every leader's invitations, without the link token. Ended invitations are listed until the cleanup job deletes them (see docs/invitations-plan.md).
+      description: Every leader's invitations, without the link token. Ended invitations are listed until the cleanup job deletes them (see docs/invitations-plan.md). In the restricted identity modes each invitation is a `inv:` reference of this session, with whole days left, and no id, inviter, purpose or dates.
       parameters:
         - { $ref: '#/components/parameters/Limit' }
         - { $ref: '#/components/parameters/Cursor' }
@@ -1197,8 +1206,13 @@ components:
       name: invitationId
       in: path
       required: true
-      description: Invitation UUID
-      schema: { type: string, format: uuid }
+      description: Invitation UUID (in the restricted identity modes, a reference from a listing in this session)
+      x-tunnus-invitation-reference: true
+      schema:
+        type: string
+        anyOf:
+          - { format: uuid }
+          - { pattern: '^inv:[A-Za-z0-9_-]+$' }
     RuleId:
       name: ruleId
       in: path
@@ -1620,6 +1634,24 @@ components:
           type: [boolean, 'null']
         invitable: { type: boolean }
 
+    RestrictedListedInvitation:
+      description: One invitation in a restricted identity mode. The reference is valid in this session only.
+      type: object
+      required: [reference, groups, uses_left, expires_in_days, state, by_self]
+      additionalProperties: false
+      properties:
+        reference: { type: string, pattern: '^inv:' }
+        groups:
+          type: array
+          description: Group names, sorted
+          items: { type: string }
+        uses_left: { type: integer, minimum: 0 }
+        expires_in_days:
+          type: integer
+          minimum: 0
+          description: Whole days left (0 when less than a day is left)
+        state: { type: string }
+        by_self: { type: boolean, description: True when the signed-in person made it }
     Invitation:
       description: An invitation made by a leader. The link token is never part of it.
       type: object

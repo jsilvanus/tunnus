@@ -312,6 +312,8 @@ export function createAdminRouter({
         body = await projectOperationOutput(clientOp, body, {
           represent: (userId, options) =>
             /** @type {any} */ (identity).representUser(userId, options),
+          representInvitation: (invitationId) =>
+            /** @type {any} */ (identity).representInvitation(invitationId),
           ownerUserId: actor.userId,
         });
       }
