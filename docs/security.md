@@ -17,6 +17,8 @@ the follow-up list in [`TODO.md`](TODO.md). Operational settings are in
 | An operator with database access | Read everything in the database, including hashed tokens and encrypted codes          | Out of scope for the application; protect the database                                                                                                                                                                                  |
 | An operator with the secrets     | Decrypt stored codes, derive any key                                                  | Out of scope; keep `KEY_ENCRYPTION_SECRET` and `COOKIE_SECRETS` safe                                                                                                                                                                    |
 
+A first-party client gets no token for Tunnus's own admin MCP address unless its `allowed_resources` lists that exact address (see `docs/deployment.md`).
+
 ## Email verification and `email_verified` (L1)
 
 - An address becomes a verified account only when its owner types the code or

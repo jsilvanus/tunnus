@@ -1240,6 +1240,7 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  *     scopes: string[],
  *     resources?: string[],
  *     isMcp?: boolean,
+ *     adminMcp?: boolean,
  *     identityMode?: string,
  *     identityChosen?: boolean,
  *   }>,
@@ -1352,7 +1353,8 @@ export function accountPage(ctx, p) {
         const mcpBadge = app.isMcp
           ? ` <span style="display:inline-block;padding:.1rem .3rem;border-radius:.2rem;font-size:.7rem;font-weight:600;background:var(--tn-info-bg);color:var(--tn-info-text)">MCP</span>`
           : '';
-        const identityForm = app.isMcp
+        // The identity mode is for the admin MCP only (app.adminMcp), not for every MCP-scope app.
+        const identityForm = app.adminMcp
           ? '<form method="post" action="' +
             esc(p.basePath) +
             '/account/mcp/identity-mode" style="margin-top:.5rem">' +

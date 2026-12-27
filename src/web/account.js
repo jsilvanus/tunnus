@@ -93,6 +93,7 @@ import {
   mcpOpenConfirmPage,
 } from './pages.js';
 import { getDbMcpState, setDbMcpFixedTime, setDbMcpLock } from '../mcp/dbState.js';
+import { grantReachesAdminMcp, hasAdminMcpGrant } from '../mcp/adminGrants.js';
 import { registerChangesRoutes, unavailableAdminApi } from './changes.js';
 import { afterSignInPath, changesPath } from './changesReturn.js';
 import { getFixedTimeRemainingMs, isFixedTimeRunning } from '../client/mcpState.js';
@@ -509,6 +510,12 @@ export function createAccountRouter({
       [acct.user.id],
     );
 
+    // Only a grant for the admin MCP address counts as an admin-MCP client (see mcp/adminGrants.js).
+    const adminMcpClientIds = new Set(
+      grantRows
+        .filter((row) => grantReachesAdminMcp(row.payload, config.mcp.resourceUrl))
+        .map((row) => row.payload.clientId),
+    );
     const appsMap = new Map();
     const provider = getProvider ? getProvider() : null;
     for (const row of grantRows) {
@@ -598,7 +605,7 @@ export function createAccountRouter({
       };
     }
 
-    /** @type {Array<{ clientId: string, clientName: string, scopes: string[], resources?: string[], isMcp: boolean, identityMode?: string, identityChosen?: boolean }>} */
+    /** @type {Array<{ clientId: string, clientName: string, scopes: string[], resources?: string[], isMcp: boolean, adminMcp: boolean, identityMode?: string, identityChosen?: boolean }>} */
     const apps = [];
     for (const [clientId, item] of appsMap) {
       let isFirstParty = false;
@@ -614,6 +621,7 @@ export function createAccountRouter({
         }
       }
       const hasMcp = item.scopes.has('mcp');
+      const adminMcp = adminMcpClientIds.has(clientId);
       // Show external/third-party apps (e.g. ChatGPT, MCP clients); omit internal SSO first-party apps (e.g. Vuorot)
       if (hasMcp || !isFirstParty) {
         apps.push({
@@ -622,8 +630,14 @@ export function createAccountRouter({
           scopes: Array.from(item.scopes),
           resources: Array.from(item.resources || []),
           isMcp: hasMcp,
-          identityMode: identityModes.get(clientId)?.mode ?? defaultMcpIdentityMode('oauth'),
-          identityChosen: identityModes.get(clientId)?.chosen ?? true,
+          adminMcp,
+          // The identity mode applies to the admin MCP only: other clients get no mode here.
+          ...(adminMcp
+            ? {
+                identityMode: identityModes.get(clientId)?.mode ?? defaultMcpIdentityMode('oauth'),
+                identityChosen: identityModes.get(clientId)?.chosen ?? true,
+              }
+            : {}),
         });
       }
     }
@@ -633,8 +647,7 @@ export function createAccountRouter({
       for (const row of grantRows) {
         const payload = row.payload ?? {};
         const clientId = payload.clientId;
-        const scopes = String(payload.openid?.scope ?? '').split(/\s+/);
-        if (clientId && scopes.includes('mcp')) {
+        if (clientId && grantReachesAdminMcp(payload, config.mcp.resourceUrl)) {
           oauthClients.set(clientId, payload.clientName || clientId);
         }
       }
@@ -1474,8 +1487,7 @@ export function createAccountRouter({
     for (const row of grantRows.rows) {
       const payload = row.payload ?? {};
       const clientId = payload.clientId;
-      const scopes = String(payload.openid?.scope ?? '').split(/\s+/);
-      if (clientId && scopes.includes('mcp'))
+      if (clientId && grantReachesAdminMcp(payload, config.mcp.resourceUrl))
         oauthClients.set(clientId, payload.clientName || clientId);
     }
     const { rows: modeRows } = await pool.query(
@@ -1562,15 +1574,11 @@ export function createAccountRouter({
       return void identityRedirect(res, 'Invalid MCP identity mode.', true);
     let credentialExists = false;
     if (authKind === 'oauth' && authClientKey) {
-      const grant = await pool.query(
-        `SELECT 1 FROM oidc_payloads
-          WHERE type = 'Grant' AND payload->>'accountId' = $1 AND payload->>'clientId' = $2
-            AND (expires_at IS NULL OR expires_at > now())
-            AND ('mcp' = ANY(string_to_array(payload->'openid'->>'scope', ' ')))
-          LIMIT 1`,
-        [acct.user.id, authClientKey],
-      );
-      credentialExists = Boolean(grant.rows[0]);
+      credentialExists = await hasAdminMcpGrant(pool, {
+        userId: acct.user.id,
+        clientId: authClientKey,
+        resourceUrl: config.mcp.resourceUrl,
+      });
     } else if (authKind === 'admin_token' && authClientKey) {
       const token = await pool.query(
         'SELECT 1 FROM admin_tokens WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()',
@@ -1771,15 +1779,12 @@ export function createAccountRouter({
       if ((authKind !== 'oauth' && authKind !== 'admin_token') || !authClientKey)
         throw new Error('Invalid credential');
       if (authKind === 'oauth') {
-        const grant = await pool.query(
-          `SELECT 1 FROM oidc_payloads
-            WHERE type = 'Grant' AND payload->>'accountId' = $1 AND payload->>'clientId' = $2
-              AND (expires_at IS NULL OR expires_at > now())
-              AND ('mcp' = ANY(string_to_array(payload->'openid'->>'scope', ' ')))
-            LIMIT 1`,
-          [acct.user.id, authClientKey],
-        );
-        if (!grant.rows[0]) throw new Error('Unknown client');
+        const reachesAdminMcp = await hasAdminMcpGrant(pool, {
+          userId: acct.user.id,
+          clientId: authClientKey,
+          resourceUrl: config.mcp.resourceUrl,
+        });
+        if (!reachesAdminMcp) throw new Error('Unknown client');
       } else {
         const token = await pool.query(
           'SELECT 1 FROM admin_tokens WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()',
@@ -1833,15 +1838,12 @@ export function createAccountRouter({
         throw new Error('Invalid credential');
       }
       if (authKind === 'oauth') {
-        const grant = await pool.query(
-          `SELECT 1 FROM oidc_payloads
-            WHERE type = 'Grant' AND payload->>'accountId' = $1 AND payload->>'clientId' = $2
-              AND (expires_at IS NULL OR expires_at > now())
-              AND ('mcp' = ANY(string_to_array(payload->'openid'->>'scope', ' ')))
-            LIMIT 1`,
-          [acct.user.id, authClientKey],
-        );
-        if (!grant.rows[0]) throw new Error('Unknown client');
+        const reachesAdminMcp = await hasAdminMcpGrant(pool, {
+          userId: acct.user.id,
+          clientId: authClientKey,
+          resourceUrl: config.mcp.resourceUrl,
+        });
+        if (!reachesAdminMcp) throw new Error('Unknown client');
       } else {
         const token = await pool.query(
           'SELECT 1 FROM admin_tokens WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()',

@@ -81,8 +81,9 @@ export function browser(lang = 'en') {
 
 /**
  * Start Tunnus on an ephemeral port in an isolated schema.
- * @param {{ schema: string, env?: Record<string, string>, clients?: Record<string, any>[], transport?: import('../../src/mail.js').Transport, hostname?: string }} opts
+ * @param {{ schema: string, env?: Record<string, string>, clients?: Record<string, any>[] | ((issuer: string) => Record<string, any>[]), transport?: import('../../src/mail.js').Transport, hostname?: string }} opts
  *   hostname: the host name in the issuer URL (default 127.0.0.1)
+ *   clients: the seed clients, or a function of the issuer URL (for an address that uses the port)
  */
 export async function startTunnus({
   schema,
@@ -165,17 +166,20 @@ export async function startTunnus({
     },
   };
 
-  const seedClients = clients ?? [
-    {
-      client_id: 'rp',
-      client_secret: 'rp-secret',
-      redirect_uris: [REDIRECT],
-      post_logout_redirect_uris: [POST_LOGOUT],
-      token_endpoint_auth_method: 'client_secret_post',
-      first_party: true,
-      always_include_groups: true,
-    },
-  ];
+  const seedClients =
+    typeof clients === 'function'
+      ? clients(issuer)
+      : (clients ?? [
+          {
+            client_id: 'rp',
+            client_secret: 'rp-secret',
+            redirect_uris: [REDIRECT],
+            post_logout_redirect_uris: [POST_LOGOUT],
+            token_endpoint_auth_method: 'client_secret_post',
+            first_party: true,
+            always_include_groups: true,
+          },
+        ]);
   await syncFromFile(pool, seedClients, config.keyEncryptionSecret);
 
   const { app, holder, metrics } = await createApp(

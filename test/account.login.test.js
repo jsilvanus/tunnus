@@ -51,6 +51,7 @@ const mockConfig = {
   defaultLocale: 'en',
   keyEncryptionSecret: KEY_SECRET,
   totpEmailReverifyDays: 7,
+  mcp: { resourceUrl: 'http://127.0.0.1/mcp' },
 };
 
 describe('accountPage groups rendering', () => {

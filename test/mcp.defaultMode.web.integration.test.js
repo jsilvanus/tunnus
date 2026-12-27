@@ -50,6 +50,8 @@ async function grant(clientId, name) {
       clientId,
       clientName: name,
       openid: { scope: 'openid mcp' },
+      // The admin MCP address: only a grant for it counts (src/mcp/adminGrants.js).
+      resources: { [t.config.mcp.resourceUrl]: 'mcp' },
     }),
   ]);
 }
