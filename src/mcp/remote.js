@@ -23,7 +23,7 @@ export function createRemoteTokenResolver({ url, fetch = globalThis.fetch }) {
   return async (token) => {
     try {
       const res = await fetch(`${url}/admin/api/v1/me`, {
-        headers: { authorization: `Bearer ${token}` },
+        headers: { authorization: `Bearer ${token}`, 'tunnus-client': 'mcp' },
       });
       if (!res.ok) return { ok: false, reason: 'invalid_token' };
       const body = /** @type {any} */ (await res.json());
@@ -62,7 +62,7 @@ export function createRemoteTokenResolver({ url, fetch = globalThis.fetch }) {
 export function createRemoteModeOf({ url, fetch = globalThis.fetch }) {
   return async (token) => {
     const res = await fetch(`${url}/admin/api/v1/me`, {
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${token}`, 'tunnus-client': 'mcp' },
     });
     return res.ok ? identityModeOfMe(await res.json()) : 'open';
   };

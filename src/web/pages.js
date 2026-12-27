@@ -1,5 +1,6 @@
 import { t } from '../i18n.js';
 import { themeRootCss, profileAvatarColors } from './theme.js';
+import { REAL_NAMES_WARNING } from '../mcp/realNamesWarning.js';
 
 /** @param {unknown} s */
 export function esc(s) {
@@ -616,7 +617,7 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
  */
 
 /**
- * @typedef {{ auth_kind: string, auth_client_key: string, label: string, identity_mode?: string }} McpClientOption
+ * @typedef {{ auth_kind: string, auth_client_key: string, label: string, identity_mode?: string, chosen?: boolean, unset?: boolean }} McpClientOption
  */
 
 /**
@@ -1240,6 +1241,7 @@ ${agentNotice(t(locale, 'agents_approve_done'))}
  *     resources?: string[],
  *     isMcp?: boolean,
  *     identityMode?: string,
+ *     identityChosen?: boolean,
  *   }>,
  *   appNotice?: string,
  *   mcp?: {
@@ -1361,15 +1363,19 @@ export function accountPage(ctx, p) {
             '">' +
             '<label style="font-size:.8rem">MCP identity mode<select name="mode">' +
             '<option value="open" ' +
-            ((app.identityMode || 'open') === 'open' ? 'selected' : '') +
-            '>Open</option>' +
+            (app.identityMode === 'open' ? 'selected' : '') +
+            '>Open (real names)</option>' +
             '<option value="pseudo_ref" ' +
             (app.identityMode === 'pseudo_ref' ? 'selected' : '') +
             '>Pseudonym + refs</option>' +
             '<option value="ref_only" ' +
             (app.identityMode === 'ref_only' ? 'selected' : '') +
             '>Refs only</option>' +
-            '</select></label><button class="alt" style="padding:.25rem .5rem;font-size:.8rem">Save</button></form>'
+            '</select></label><button class="alt" style="padding:.25rem .5rem;font-size:.8rem">Save</button>' +
+            (app.identityChosen === false
+              ? '<br><small class="hint">Open because no mode was ever chosen. Choose one.</small>'
+              : '') +
+            '</form>'
           : '';
         const resourcesStr =
           app.resources && app.resources.length > 0
@@ -2049,11 +2055,39 @@ body{max-width:64rem}
 </script>`;
 }
 
+/**
+ * Shown instead of saving `open` for a client that is not open by choice. It works without
+ * JavaScript: the form posts the same fields with `confirm=yes`. Cancel changes nothing.
+ * @param {Ctx} ctx
+ * @param {{ basePath: string, csrf: string, authKind: string, authClientKey: string, label: string }} p
+ */
+export function mcpOpenConfirmPage(ctx, p) {
+  const base = esc(p.basePath);
+  return layout(
+    ctx,
+    'Show real names to this client?',
+    `<h2 style="margin-top:0">Show real names to this client?</h2>
+<div style="margin:.75rem 0;padding:.75rem;border-radius:.4rem;border:1px solid var(--tn-warning-text);color:var(--tn-warning-text);background:var(--tn-warning-bg)">
+<p style="margin:0 0 .5rem"><strong>${esc(p.label)}</strong></p>
+<p style="margin:0">${esc(REAL_NAMES_WARNING)}</p>
+</div>
+<form method="post" action="${base}/account/mcp/identity-mode" style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap">
+<input type="hidden" name="csrf" value="${esc(p.csrf)}">
+<input type="hidden" name="authKind" value="${esc(p.authKind)}">
+<input type="hidden" name="authClientKey" value="${esc(p.authClientKey)}">
+<input type="hidden" name="mode" value="open">
+<input type="hidden" name="confirm" value="yes">
+<button>Show real names</button>
+<a href="${base}/account/mcp-identities">Cancel</a>
+</form>`,
+  );
+}
+
 /** The explanation of each identity mode, shown under the mode selects. */
 const MODE_EXPLANATIONS = [
-  ['Open', 'names and e-mail addresses are shown.'],
+  ['Open', 'real names and e-mail addresses are shown. Only for an AI that runs locally.'],
   ['Pseudonym + refs', 'labels you gave and temporary references, never both for one person.'],
-  ['Refs only', 'temporary references only.'],
+  ['Refs only', 'temporary references only. New clients start here.'],
 ];
 
 /** The reminder that sits at the top of the directory and on the account page. */
@@ -2116,17 +2150,33 @@ export function mcpIdentityPage(ctx, p) {
         esc(c.label) +
         '</strong><br><label style="font-size:.85rem">Identity mode <select name="mode" style="margin:.3rem 0;font:inherit">' +
         '<option value="open" ' +
-        ((c.identity_mode || 'open') === 'open' ? 'selected' : '') +
-        '>Open</option>' +
+        (c.identity_mode === 'open' ? 'selected' : '') +
+        '>Open (real names)</option>' +
         '<option value="pseudo_ref" ' +
         (c.identity_mode === 'pseudo_ref' ? 'selected' : '') +
         '>Pseudonym + refs</option>' +
         '<option value="ref_only" ' +
         (c.identity_mode === 'ref_only' ? 'selected' : '') +
         '>Refs only</option>' +
-        '</select></label> <button class="alt" style="padding:.3rem .6rem">Save mode</button></form>',
+        '</select></label> <button class="alt" style="padding:.3rem .6rem">Save mode</button>' +
+        (c.chosen === false
+          ? '<br><small class="hint">' +
+            (c.auth_kind === 'admin_token'
+              ? 'Open because no mode was ever chosen. A restricted mode also applies to scripts and the CLI that use this token.'
+              : 'Open because no mode was ever chosen. Choose one.') +
+            '</small>'
+          : '') +
+        (c.unset && c.auth_kind === 'admin_token'
+          ? '<br><small class="hint">Refs only for MCP clients, open for scripts and the CLI. A mode you save applies to all of them.</small>'
+          : '') +
+        '</form>',
     )
     .join('');
+  const unchosenCount = p.clients.filter((c) => c.chosen === false).length;
+  const unchosenNotice =
+    unchosenCount > 0
+      ? `<p class="hint" style="color:var(--tn-warning-text);background:var(--tn-warning-bg);padding:.4rem .5rem;border-radius:.3rem">${unchosenCount === 1 ? 'One MCP client has' : `${unchosenCount} MCP clients have`} no chosen identity mode: it is open. Choose one below.</p>`
+      : '';
   const clientOptions = p.clients
     .map(
       (c) =>
@@ -2380,9 +2430,9 @@ ${notice}${error}
 </form>
 </details>
 
-<details style="border:1px solid var(--tn-surface-3);border-radius:.4rem;padding:.75rem;margin-top:.75rem">
+<details${unchosenCount > 0 ? ' open' : ''} style="border:1px solid var(--tn-surface-3);border-radius:.4rem;padding:.75rem;margin-top:.75rem">
 <summary style="cursor:pointer;font-weight:600">MCP Client Identity Modes</summary>
-<div style="margin-top:.75rem">${modeLegend}${clientSettings || '<p>No active MCP credentials found.</p>'}</div>
+<div style="margin-top:.75rem">${unchosenNotice}${modeLegend}${clientSettings || '<p>No active MCP credentials found.</p>'}</div>
 </details>
 
 <details style="border:1px solid var(--tn-surface-3);border-radius:.4rem;padding:.75rem;margin-top:.75rem">

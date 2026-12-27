@@ -186,4 +186,34 @@ describe('the session header and the commit list', () => {
     await main(['whoami'], io({}));
     expect(seen).toEqual(['my-session', null]);
   });
+
+  it('commit sends TUNNUS_IDENTITY_SESSION for an entry without an identity record, but no MCP header', async () => {
+    const { statePath } = stateFile([{ ...entry, id: 'entry-3', identity: undefined }]);
+    /** @type {{ mcp: string | null, session: string | null }[]} */
+    const seen = [];
+    const code = await main(['mcp', 'commit', '--yes'], {
+      env: {
+        TUNNUS_URL: 'https://id.example.org',
+        TUNNUS_ADMIN_TOKEN: 'tun_x',
+        TUNNUS_MCP_STATE: statePath,
+        TUNNUS_IDENTITY_SESSION: 'ENV-SESSION',
+      },
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+      isTTY: false,
+      fetch: async (/** @type {any} */ _url, /** @type {any} */ init) => {
+        const headers = new Headers(init?.headers);
+        seen.push({
+          mcp: headers.get('tunnus-client'),
+          session: headers.get('tunnus-identity-session'),
+        });
+        return new Response(JSON.stringify({ id: 'self' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    expect(code).toBe(0);
+    expect(seen).toEqual([{ mcp: null, session: 'ENV-SESSION' }]);
+  });
 });

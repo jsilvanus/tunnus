@@ -240,12 +240,21 @@ export async function handleMcpCli(words, rest, globals, io, operations, config)
       }
     }
 
-    // An entry staged by the local program in a restricted mode runs with the session it was staged in.
-    // Other entries use TUNNUS_IDENTITY_SESSION when it is set, else no session header.
-    /** @param {any} item @returns {Record<string, string>} */
+    /**
+     * An entry staged by the local program in a restricted mode runs with the session it was staged in.
+     * Other entries use TUNNUS_IDENTITY_SESSION when it is set, else no session header. Only an entry
+     * with an `identity` record is an MCP entry: it is also sent with `Tunnus-Client: mcp`, so that an
+     * entry staged by a credential whose mode was never chosen still resolves.
+     * @param {any} item
+     * @returns {Record<string, string>}
+     */
     const sessionHeaders = (item) => {
+      /** @type {Record<string, string>} */
+      const headers = {};
+      if (item.identity) headers['Tunnus-Client'] = 'mcp';
       const key = item.identity?.sessionKey ?? io.env.TUNNUS_IDENTITY_SESSION;
-      return typeof key === 'string' && key ? { 'Tunnus-Identity-Session': key } : {};
+      if (typeof key === 'string' && key) headers['Tunnus-Identity-Session'] = key;
+      return headers;
     };
 
     const results = [];

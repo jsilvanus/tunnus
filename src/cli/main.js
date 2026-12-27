@@ -20,6 +20,7 @@ import {
   formatTable,
 } from './format.js';
 import { handleMcpCli } from './mcpCommands.js';
+import { REAL_NAMES_WARNING } from '../mcp/realNamesWarning.js';
 
 /**
  * @typedef {{ write(text: string): unknown }} Writer
@@ -242,6 +243,10 @@ async function run(argv, io) {
   }
   if (op.operationId === 'createAdminToken' && result.status === 201) {
     err.write('The token is shown only once. Store it now.\n');
+    // Only an explicit `open` (not the default of a token without a mode) shows real names.
+    if (parsed.body?.identity_mode === 'open') {
+      err.write(`warning: ${REAL_NAMES_WARNING}\n`);
+    }
   }
   if (
     (op.operationId === 'putClient' || op.operationId === 'rotateClientSecret') &&

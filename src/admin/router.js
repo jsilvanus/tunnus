@@ -176,6 +176,11 @@ export function createAdminRouter({
     // The web commit route runs the staged list in-process as 'internal'. It has no mode row, so it
     // reads as 'open', but it accepts only plain ids and `subject:` values (see resolveInput).
     const internalCommit = actor?.tokenId === 'internal';
+    // An MCP client: the hosted endpoint (projects for itself) or a local program that sends the
+    // `Tunnus-Client: mcp` header. The header can only make a credential without a mode stricter.
+    const mcpCaller =
+      !internalCommit &&
+      (callerProjects || String(req.headers['tunnus-client'] ?? '').trim() === 'mcp');
     const internalRead =
       /** @type {any} */ (req).internalRead === true && String(op.method).toLowerCase() === 'get';
     /** @type {import('../mcp/identity.js').IdentityCall | null} */
@@ -184,7 +189,8 @@ export function createAdminRouter({
     try {
       // Fail closed: if the identity mode cannot be read, the request gets the normal 500 rather than
       // silently running in 'open' mode.
-      if (identityScope) identityMode = await getMcpIdentitySettings(pool, identityScope);
+      if (identityScope)
+        identityMode = await getMcpIdentitySettings(pool, identityScope, { mcp: mcpCaller });
       const restricted = identityMode !== 'open';
 
       const sessionHeader = req.headers['tunnus-identity-session'];

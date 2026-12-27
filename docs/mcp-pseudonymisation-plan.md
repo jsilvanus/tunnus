@@ -100,7 +100,7 @@ Create references lazily when a restricted-mode MCP query needs to represent a u
 - timestamps
 - primary key on `(owner_user_id, auth_kind, auth_client_key)`
 
-No row means `open`, preserving current behaviour for existing clients. Deleting a user cascades their settings and pseudonyms. Revoking/deleting an admin token or OIDC client should remove or make its settings unreachable; add cleanup where the lifecycle currently does not cascade.
+No row means `open`, preserving current behaviour for existing clients. _Superseded (0.20.0):_ a credential with no row is `ref_only` when it is an OAuth client or an MCP client uses it; see [unlinkable identities](mcp-unlinkable-identities.md), "Default mode and choosing open". Deleting a user cascades their settings and pseudonyms. Revoking/deleting an admin token or OIDC client should remove or make its settings unreachable; add cleanup where the lifecycle currently does not cascade.
 
 Pseudonyms are personal data when they can be linked to a person. Keep mappings server-side, restrict reads/writes to the owner, never include mappings in audit details, and do not log resolved UUIDs alongside aliases unnecessarily. This feature is pseudonymisation, not anonymisation: a role alias such as `kirkkoherra` can itself reveal information.
 
