@@ -60,12 +60,25 @@ function assertScope(scope) {
 }
 
 /**
- * Read the mode on every request. Missing settings preserve the open-mode compatibility default.
+ * The mode of a credential that has no settings row. OAuth clients start restricted. An admin token
+ * starts restricted when an MCP client uses it (`mcp`), and open for the API and the CLI.
+ * @param {'oauth' | 'admin_token'} authKind
+ * @param {{ mcp?: boolean }} [options]
+ * @returns {'open' | 'ref_only'}
+ */
+export function defaultMcpIdentityMode(authKind, { mcp = false } = {}) {
+  return authKind === 'oauth' || mcp ? 'ref_only' : 'open';
+}
+
+/**
+ * Read the mode on every request. Without a row, the mode is `defaultMcpIdentityMode`.
  * Also removes this scope's expired identity sessions (and with them their references).
  * @param {import('pg').Pool} pool
  * @param {{ ownerUserId: string, authKind: 'oauth' | 'admin_token', authClientKey: string }} scope
+ * @param {{ mcp?: boolean }} [options] `mcp`: the caller is an MCP client
+ * @returns {Promise<'open' | 'pseudo_ref' | 'ref_only'>}
  */
-export async function getMcpIdentitySettings(pool, scope) {
+export async function getMcpIdentitySettings(pool, scope, { mcp = false } = {}) {
   assertScope(scope);
   await pool.query(
     `DELETE FROM mcp_identity_refs
@@ -84,11 +97,12 @@ export async function getMcpIdentitySettings(pool, scope) {
       WHERE owner_user_id = $1 AND auth_kind = $2 AND auth_client_key = $3`,
     [scope.ownerUserId, scope.authKind, scope.authClientKey],
   );
-  return rows[0]?.identity_mode ?? 'open';
+  return rows[0]?.identity_mode ?? defaultMcpIdentityMode(scope.authKind, { mcp });
 }
 
 /**
- * Set a mode for one authenticated credential. The owner is always part of the key.
+ * Set a mode for one authenticated credential. The owner is always part of the key. The mode is
+ * then chosen: it is no longer the default (see migration 036).
  * @param {import('pg').Pool} pool
  * @param {ReturnType<typeof scopeOf>} scope
  * @param {'open' | 'pseudo_ref' | 'ref_only'} mode
@@ -97,10 +111,10 @@ export async function setMcpIdentityMode(pool, scope, mode) {
   assertScope(scope);
   if (!MCP_IDENTITY_MODES.includes(mode)) throw new Error('Invalid MCP identity mode');
   await pool.query(
-    `INSERT INTO mcp_client_settings (owner_user_id, auth_kind, auth_client_key, identity_mode)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO mcp_client_settings (owner_user_id, auth_kind, auth_client_key, identity_mode, chosen)
+     VALUES ($1, $2, $3, $4, true)
      ON CONFLICT (owner_user_id, auth_kind, auth_client_key)
-     DO UPDATE SET identity_mode = EXCLUDED.identity_mode, updated_at = now()`,
+     DO UPDATE SET identity_mode = EXCLUDED.identity_mode, chosen = true, updated_at = now()`,
     [scope.ownerUserId, scope.authKind, scope.authClientKey, mode],
   );
 }

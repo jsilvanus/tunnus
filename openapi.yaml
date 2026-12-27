@@ -39,6 +39,11 @@ info:
     The MCP identity session is sent as the `Tunnus-Identity-Session` request
     header (at most 200 characters). It separates references of one client
     from another; without it, one session is kept per credential.
+
+    The `Tunnus-Client: mcp` request header marks a call made by an MCP client.
+    A credential without a chosen identity mode is restricted for such a call
+    (`ref_only`), and open for a call without the header. The header can only
+    make a credential stricter; it never changes a chosen mode.
   license:
     name: EUPL-1.2
 servers:
@@ -1708,7 +1713,7 @@ components:
         identity_mode:
           type: string
           enum: [open, pseudo_ref, ref_only]
-          default: open
+          description: The MCP identity mode of the token. A token without a chosen mode answers `open`, the mode for direct API use; through an MCP client it is `ref_only`.
         created_at: { $ref: '#/components/schemas/Timestamp' }
         created_by:
           type: [string, 'null']
@@ -1730,7 +1735,9 @@ components:
         identity_mode:
           type: string
           enum: [open, pseudo_ref, ref_only]
-          default: open
+          description: >-
+            Without it the token is open for the API and the CLI, and refs only when an MCP client uses it.
+            `open` shows real names and e-mail addresses to an MCP client: only for an AI that runs locally.
 
     AdminTokenCreated:
       type: object

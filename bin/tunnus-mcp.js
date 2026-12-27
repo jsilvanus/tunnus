@@ -115,7 +115,7 @@ async function main() {
               // with the same token (GET /me answers 200 only for an active is_admin token).
               isActiveAdmin: async (/** @type {string} */ _userId, /** @type {string} */ token) => {
                 const res = await fetch(`${config.url}/admin/api/v1/me`, {
-                  headers: { authorization: `Bearer ${token}` },
+                  headers: { authorization: `Bearer ${token}`, 'tunnus-client': 'mcp' },
                 });
                 return res.ok;
               },
@@ -148,8 +148,10 @@ async function main() {
   // One session key per process. It is sent to the API only in a restricted identity mode, so that
   // an open-mode run makes the same calls as before. The API maps and projects; this process stages.
   const sessionKey = randomUUID();
+  // Every call says it is an MCP client, from the first call (GET /me) on: a credential without a
+  // chosen mode is then restricted. The header can only make the API stricter.
   /** @type {Record<string, string>} */
-  const identityHeaders = {};
+  const identityHeaders = { 'Tunnus-Client': 'mcp' };
   const client = createApiClient({
     url: config.url,
     token: config.token,

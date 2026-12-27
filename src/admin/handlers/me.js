@@ -102,7 +102,8 @@ export const handlers = {
       expiresInDays,
       createdBy: ctx.actor.userId,
     });
-    if (identityMode && identityMode !== 'open') {
+    if (identityMode) {
+      // A mode given in the request is chosen, also `open` (the MCP default does not apply to it).
       await setMcpIdentityMode(
         ctx.pool,
         { ownerUserId: userId, authKind: 'admin_token', authClientKey: created.row.id },

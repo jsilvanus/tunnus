@@ -179,7 +179,7 @@ remains CLI-only so sensitive tokens never enter an AI context.
 When `MCP_ENABLED=true`, Tunnus also mounts Streamable HTTP directly at
 `POST <issuer>/mcp` with RFC 9728 / RFC 8414 OAuth metadata (`MCP_OAUTH_ENABLED`,
 `MCP_RESOURCE_URL`, `MCP_RESOURCE_URLS`), supporting OAuth access tokens and
-restricted MCP identity modes (`open`, `pseudo_ref`, `ref_only`).
+restricted MCP identity modes (`open`, `pseudo_ref`, `ref_only`). A new MCP client starts in `ref_only`; `open` (real names) is a choice that asks for confirmation first.
 
 ## Agent accounts
 

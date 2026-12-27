@@ -76,7 +76,24 @@ Every read that names a person by pseudonym writes `mcp.pseudonym_lookup` (actor
 - Migration `035` deletes the temporary references made under the old rules (shared per credential, preferred aliases). Take a database backup before the upgrade.
 - Subjects with no account and no label are removed (leftovers). Entries staged earlier with a reference to a person without an account (`subject:<id>`) do not run any more: stage them again.
 - A deleted user takes its owner-directory subject, labels, spoken forms and references with it (`ON DELETE CASCADE`). The label is then free.
+- **Migration `036`** (release 0.20.0) makes new credentials start in `ref_only` (see "Default mode and choosing open"). It is additive. Existing OAuth grants that carry the `mcp` scope (the openid scope or a resource's scope) and live admin tokens get an `open` row with `chosen = false`: nothing changes for them, they show the notice "Open because no mode was ever chosen. Choose one." Expired or revoked credentials, and odd grant payloads, get no row. A mode chosen before the upgrade is kept and marked chosen. Rollback = code only: the previous release reads the same `identity_mode` values and ignores `chosen`.
 - `mcp_pseudonyms.is_preferred` stays in the table, unused. The previous release (0.18.0) can still run on the new schema: its inserts and selects use only columns that still exist, and the new columns have defaults. It does not check sessions, so with it a reference made by the new code works in any session, and a manual reference works too. Roll back only the code, not the schema.
+
+## Default mode and choosing open
+
+A credential with no row in `mcp_client_settings` has the default mode (`defaultMcpIdentityMode` in `src/mcp/identity.js`, the one place that decides it):
+
+| Credential                                                                                                | Default    |
+| --------------------------------------------------------------------------------------------------------- | ---------- |
+| OAuth client (any call, on `/mcp` or the admin API)                                                       | `ref_only` |
+| Admin token used through an MCP client (hosted `/mcp`, `tunnus-mcp`, or a call with `Tunnus-Client: mcp`) | `ref_only` |
+| Admin token used directly (REST, the CLI, scripts)                                                        | `open`     |
+
+- **The header.** The admin API reads the request header `Tunnus-Client: mcp` as "an MCP client". The local program sends it on every call, from the first one (`GET /me` included), and `tunnus mcp commit` sends it with each entry that has an `identity` record. The header can only make a credential without a chosen mode stricter; a chosen mode is never changed by it. The in-process web commit stays `open`.
+- **Chosen modes.** Setting a mode (the account page, the MCP identities page, `identity_mode` in `POST /admin-tokens`) stores a row with `chosen = true`. An explicit `open` on a token is a chosen mode too.
+- **Choosing open.** `open` shows real names and e-mail addresses to the client. On the account pages, saving `open` for a credential that is not already open by choice shows a confirmation page first ("Show real names to this client?", with the text of `src/mcp/realNamesWarning.js`). Nothing is saved until the page is posted again with `confirm=yes`; Cancel changes nothing. The same warning is printed by the CLI when a token is created with `identity_mode` open. A change of mode is audited as `mcp.identity_mode_set` with `auth_kind` and `identity_mode` only.
+- **Revoking.** Revoking an app or an admin token deletes its settings row, so a client that connects again starts in `ref_only`.
+- **Pages.** A credential that was never chosen (a row with `chosen = false`, see Upgrading) shows `open` with the note "Open because no mode was ever chosen. Choose one." For an OAuth client that is all. For an admin token the note reads "Open because no mode was ever chosen. A restricted mode also applies to scripts and the CLI that use this token." A credential with no row shows `Refs only`; an unset OAuth client shows no note. For an unset admin token the page says: "Refs only for MCP clients, open for scripts and the CLI. A mode you save applies to all of them." A restricted mode you save therefore also applies to scripts and the CLI that use that token.
 
 ## Links that cannot be closed
 

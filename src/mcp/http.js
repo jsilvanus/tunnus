@@ -215,7 +215,7 @@ export function createMcpHttpApp({
     let identity = null;
     if (identityPool && res.locals.identityScope) {
       const scope = res.locals.identityScope;
-      const mode = await getMcpIdentitySettings(identityPool, scope);
+      const mode = await getMcpIdentitySettings(identityPool, scope, { mcp: true });
       const ctx = await createIdentityContext(identityPool, { scope, mode, sessionKey });
       identity = {
         mode,

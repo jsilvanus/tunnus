@@ -155,6 +155,8 @@ Errors use the usual shape, for example:
 
 The admin API answers the MCP credentials of a restricted mode (`pseudo_ref`, `ref_only`) with restricted records; the rules are in [unlinkable identities](mcp-unlinkable-identities.md). For a caller in such a mode:
 
+- **Default (0.20.0).** An OAuth client without a chosen mode is `ref_only` on this API too. An admin token without a chosen mode is `open` for direct calls, and `ref_only` for a call with the request header `Tunnus-Client: mcp` (the local program and the hosted endpoint send it; the header can only make a token stricter). `POST /admin-tokens` without `identity_mode` stores no mode; with `identity_mode` (`open` included) the mode is chosen. A token without a chosen mode answers `identity_mode: open`: that is the mode for direct API use.
+
 - **Session.** The header `Tunnus-Identity-Session` (up to 200 characters) is the session of the references: the same key gives the same references, another key gives others. Without it, the credential's default session is used, renewed every 24 hours. Use it to separate clients.
 - **Answers.** A user in a listing is `{ id, is_self (only when true), account_type, status, is_admin, has_signed_in }`; one user adds `groups`; a user named by pseudonym is `{ id, status, groups }`. Memberships have no `granted_at`/`granted_by`. `getMe` is `{ user: { id: 'self', is_self: true, account_type, status, is_admin, groups }, identity_mode }` with no token. Audit events show `by_self` in place of the actor, and only `status`/`error` in `details`; `target_id` only for groups, group rules, clients, services and signing keys.
 - **Random order.** The first page of a listing draws a seed; a cursor carries it and is refused in another session.

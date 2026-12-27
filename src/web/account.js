@@ -90,6 +90,7 @@ import {
   agentMessagePage,
   agentsListPage,
   mcpIdentityPage,
+  mcpOpenConfirmPage,
 } from './pages.js';
 import { getDbMcpState, setDbMcpFixedTime, setDbMcpLock } from '../mcp/dbState.js';
 import { registerChangesRoutes, unavailableAdminApi } from './changes.js';
@@ -113,6 +114,7 @@ import {
   moveMcpPseudonym,
   revokeMcpIdentityRef,
   setMcpIdentityMode,
+  defaultMcpIdentityMode,
   splitSpokenFormText,
   updateMcpPseudonymForms,
 } from '../mcp/identity.js';
@@ -541,12 +543,15 @@ export function createAccountRouter({
     }
 
     const { rows: identitySettingRows } = await pool.query(
-      `SELECT auth_client_key, identity_mode FROM mcp_client_settings
+      `SELECT auth_client_key, identity_mode, chosen FROM mcp_client_settings
         WHERE owner_user_id = $1 AND auth_kind = 'oauth'`,
       [acct.user.id],
     );
     const identityModes = new Map(
-      identitySettingRows.map((r) => [r.auth_client_key, r.identity_mode]),
+      identitySettingRows.map((r) => [
+        r.auth_client_key,
+        { mode: r.identity_mode, chosen: r.chosen === true },
+      ]),
     );
 
     let adminUsers = null;
@@ -593,7 +598,7 @@ export function createAccountRouter({
       };
     }
 
-    /** @type {Array<{ clientId: string, clientName: string, scopes: string[], resources?: string[], isMcp: boolean, identityMode?: string }>} */
+    /** @type {Array<{ clientId: string, clientName: string, scopes: string[], resources?: string[], isMcp: boolean, identityMode?: string, identityChosen?: boolean }>} */
     const apps = [];
     for (const [clientId, item] of appsMap) {
       let isFirstParty = false;
@@ -617,7 +622,8 @@ export function createAccountRouter({
           scopes: Array.from(item.scopes),
           resources: Array.from(item.resources || []),
           isMcp: hasMcp,
-          identityMode: identityModes.get(clientId) ?? 'open',
+          identityMode: identityModes.get(clientId)?.mode ?? defaultMcpIdentityMode('oauth'),
+          identityChosen: identityModes.get(clientId)?.chosen ?? true,
         });
       }
     }
@@ -1473,24 +1479,31 @@ export function createAccountRouter({
         oauthClients.set(clientId, payload.clientName || clientId);
     }
     const { rows: modeRows } = await pool.query(
-      'SELECT auth_kind, auth_client_key, identity_mode FROM mcp_client_settings WHERE owner_user_id = $1',
+      'SELECT auth_kind, auth_client_key, identity_mode, chosen FROM mcp_client_settings WHERE owner_user_id = $1',
       [acct.user.id],
     );
-    const modes = new Map(
-      modeRows.map((r) => [r.auth_kind + '|' + r.auth_client_key, r.identity_mode]),
-    );
+    const modes = new Map(modeRows.map((r) => [r.auth_kind + '|' + r.auth_client_key, r]));
+    /** The mode an MCP client gets: the credential's row, else the default for an MCP client. */
+    const modeOf = (/** @type {'oauth' | 'admin_token'} */ kind, /** @type {string} */ key) => {
+      const row = modes.get(kind + '|' + key);
+      return {
+        identity_mode: row?.identity_mode ?? defaultMcpIdentityMode(kind, { mcp: true }),
+        chosen: row ? row.chosen === true : true,
+        unset: !row,
+      };
+    };
     const clients = [
       ...Array.from(oauthClients, ([auth_client_key, label]) => ({
         auth_kind: 'oauth',
         auth_client_key,
         label: 'OAuth: ' + label,
-        identity_mode: modes.get('oauth|' + auth_client_key) ?? 'open',
+        ...modeOf('oauth', auth_client_key),
       })),
       ...tokenRows.rows.map((r) => ({
         auth_kind: 'admin_token',
         auth_client_key: r.id,
         label: 'Admin token: ' + r.label,
-        identity_mode: modes.get('admin_token|' + r.id) ?? 'open',
+        ...modeOf('admin_token', r.id),
       })),
     ];
     res.send(
@@ -1566,13 +1579,64 @@ export function createAccountRouter({
       credentialExists = Boolean(token.rows[0]);
     }
     if (!credentialExists) return void identityRedirect(res, 'MCP credential not found.', true);
+    // `open` shows real names: unless it is already open by choice, a page asks first. Nothing is
+    // saved until the page is posted again with confirm=yes (same checks above).
+    if (mode === 'open' && req.body.confirm !== 'yes') {
+      const current = await pool.query(
+        `SELECT identity_mode, chosen FROM mcp_client_settings
+          WHERE owner_user_id = $1 AND auth_kind = $2 AND auth_client_key = $3`,
+        [acct.user.id, authKind, authClientKey],
+      );
+      const alreadyOpen = current.rows[0]?.identity_mode === 'open' && current.rows[0]?.chosen;
+      if (!alreadyOpen) {
+        const label =
+          authKind === 'oauth'
+            ? await oauthClientLabel(acct.user.id, authClientKey)
+            : await adminTokenLabel(acct.user.id, authClientKey);
+        return void res.status(200).send(
+          mcpOpenConfirmPage(ctxOf(req), {
+            basePath: config.basePath,
+            csrf: acct.csrf,
+            authKind,
+            authClientKey,
+            label,
+          }),
+        );
+      }
+    }
     try {
       await setMcpIdentityMode(pool, { ownerUserId: acct.user.id, authKind, authClientKey }, mode);
+      await audit(pool, {
+        actorUserId: acct.user.id,
+        action: 'mcp.identity_mode_set',
+        ip: req.ip ?? null,
+        details: { auth_kind: authKind, identity_mode: mode },
+      });
       identityRedirect(res, 'MCP identity mode saved.');
     } catch {
       identityRedirect(res, 'Invalid MCP identity mode.', true);
     }
   });
+
+  /** The name of an OAuth client as the owner's grant shows it (its id when none). */
+  const oauthClientLabel = async (/** @type {string} */ userId, /** @type {string} */ clientId) => {
+    const { rows } = await pool.query(
+      `SELECT payload->>'clientName' AS name FROM oidc_payloads
+        WHERE type = 'Grant' AND payload->>'accountId' = $1 AND payload->>'clientId' = $2
+        LIMIT 1`,
+      [userId, clientId],
+    );
+    return rows[0]?.name || clientId;
+  };
+
+  /** The label of an admin token of the owner. */
+  const adminTokenLabel = async (/** @type {string} */ userId, /** @type {string} */ tokenId) => {
+    const { rows } = await pool.query(
+      'SELECT label FROM admin_tokens WHERE id = $1 AND user_id = $2',
+      [tokenId, userId],
+    );
+    return 'Admin token: ' + (rows[0]?.label ?? tokenId);
+  };
 
   router.post('/account/mcp-identities/subjects', form, async (req, res) => {
     const acct = await resolveAccount(req, res);
