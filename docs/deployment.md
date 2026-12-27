@@ -426,7 +426,12 @@ All pages (login, code prompt, TOTP setup, account portal, errors, and privacy) 
 | `BRAND_NAME`         | Service display name in titles, headings, and emails (default `Tunnus`). When `MAIL_FROM` is unset, default sender name uses `BRAND_NAME`.                                   |
 | `BRAND_TAGLINE`      | Optional subtitle or description shown under the brand heading.                                                                                                              |
 | `BRAND_COPYRIGHT`    | Copyright notice shown in the page footer and transactional email footers (e.g. `© 2026 Example Organisation`). `BRAND_COPYRIGHT_NOTICE` is also accepted.                   |
-| `BRAND_COLOR`        | Brand color (hex code) used for buttons and the browser `theme-color` meta tag (default `#1f4e79`).                                                                          |
+| `BRAND_COLOR`        | Primary brand colour (hex code): buttons, links, focus rings and the browser `theme-color` meta tag (default `#1f4e79`). Every accent colour on the built-in pages is derived from the primary, secondary, success, warning, danger and info colours; invalid values fall back to the defaults.                                                                          |
+| `BRAND_SECONDARY_COLOR` | Secondary colour (hex): secondary buttons and profile avatars (default `#475569`). |
+| `BRAND_SUCCESS_COLOR` | Success colour (hex): confirmations and active states (default `#15803d`). |
+| `BRAND_WARNING_COLOR` | Warning colour (hex): caution notices and paused states (default `#b45309`). |
+| `BRAND_DANGER_COLOR` | Danger colour (hex): errors and destructive actions (default `#b00020`). |
+| `BRAND_INFO_COLOR`   | Info colour (hex): informational badges and tags (default `#0369a1`). |
 | `BRAND_LOGO_FILE`    | Path to a local logo file (`.png`, `.svg`, `.jpg`, `.webp`). If unset, checks `./logo.png`, `./logo.svg`, and `/app/logo.png`. Automatically served at `<issuer>/logo<ext>`. |
 | `BRAND_LOGO_URL`     | Public URL for the logo. If unset and a local logo file exists, automatically points to `<issuer>/logo<ext>`.                                                                |
 | `BRAND_FAVICON_URL`  | Optional URL for browser favicon. If unset and local `favicon.ico` or logo exists, automatically linked.                                                                     |

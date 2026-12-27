@@ -1,5 +1,6 @@
 import { t } from '../i18n.js';
 import { esc, layout, secondPasskeyBlock } from './pages.js';
+import { themeRootCss } from './theme.js';
 
 /**
  * Pages of the leader's invitations (docs/invitations-plan.md, phase 2). Kept apart from pages.js,
@@ -8,17 +9,18 @@ import { esc, layout, secondPasskeyBlock } from './pages.js';
 
 /** @typedef {{ config: import('../config.js').Config, locale: import('../i18n.js').Locale }} Ctx */
 
-export const STYLE = `<style>
-.inv-box{border:1px solid #cbd5e1;border-radius:.4rem;padding:.8rem 1rem;margin:1rem 0}
+export function STYLE() {
+  return `<style>${themeRootCss()}
+.inv-box{border:1px solid var(--tn-border);border-radius:.4rem;padding:.8rem 1rem;margin:1rem 0}
 .inv-box h3{margin:.2rem 0 .6rem}
-.inv-muted{color:#475569;font-size:.9rem}
+.inv-muted{color:var(--tn-muted-2);font-size:.9rem}
 .inv-check{display:flex;gap:.5rem;align-items:flex-start;margin:.4rem 0}
 .inv-check input{width:auto;margin:.2rem 0 0}
-.inv-notice{color:#0f5132;background:#d1e7dd;padding:.5rem;border-radius:.3rem;font-size:.9rem}
-.inv-error{color:#842029;background:#f8d7da;padding:.5rem;border-radius:.3rem;font-size:.9rem}
+.inv-notice{color:var(--tn-success-text);background:var(--tn-success-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem}
+.inv-error{color:var(--tn-danger-text);background:var(--tn-danger-bg);padding:.5rem;border-radius:.3rem;font-size:.9rem}
 .inv-link{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:.9rem;width:100%}
 .inv-qr{display:block;width:220px;height:220px;margin:.6rem 0}
-.inv-danger{background:#b00020}
+.inv-danger{background:var(--tn-danger)}
 /* Tables: words are never broken inside (the base style breaks any word that does not fit). The
    purpose is the one value that may break, so a long word without spaces cannot overflow. */
 .inv-table th,.inv-table td{overflow-wrap:normal;word-break:normal}
@@ -29,15 +31,16 @@ export const STYLE = `<style>
 @media (max-width:600px){
 .inv-table thead{display:none}
 .inv-table,.inv-table tbody,.inv-table tr,.inv-table td,.inv-table th{display:block;width:100%}
-.inv-table tr{border-bottom:1px solid #cbd5e1;padding:.5rem 0}
+.inv-table tr{border-bottom:1px solid var(--tn-border);padding:.5rem 0}
 .inv-table td,.inv-table th{border:0;padding:.15rem 0;text-align:left;white-space:normal}
-.inv-table td[data-label]::before{content:attr(data-label);display:block;font-weight:600;color:#475569;font-size:.85rem}
+.inv-table td[data-label]::before{content:attr(data-label);display:block;font-weight:600;color:var(--tn-muted-2);font-size:.85rem}
 .inv-table td.inv-actions{white-space:normal;padding-top:.4rem}
 .inv-table td.inv-actions form{display:inline-block;margin:0 .4rem .4rem 0}
 .inv-table button{white-space:normal}
-.inv-kv th{display:block;font-weight:600;color:#475569;font-size:.85rem;padding-top:.4rem}
+.inv-kv th{display:block;font-weight:600;color:var(--tn-muted-2);font-size:.85rem;padding-top:.4rem}
 }
 </style>`;
+}
 
 /**
  * @param {Ctx} ctx
@@ -172,7 +175,7 @@ ${groupBoxes}
   return layout(
     ctx,
     t(locale, 'invitations_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'invitations_title'))}</h2>
 <p><a href="${base}/account">${esc(t(locale, 'invitations_back'))}</a></p>
 <p><a href="${base}/account/invitations/people">${esc(t(locale, 'people_link_from_invitations'))}</a></p>
@@ -204,7 +207,7 @@ export function invitationResultPage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'invitations_result_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'invitations_result_title'))}</h2>
 <p>${esc(t(locale, 'invitations_result_help', { purpose: p.purpose, groups: p.groups.join(', ') }))}</p>
 <label>${esc(t(locale, 'invitations_result_link'))}<input id="inv-link" class="inv-link" readonly value="${esc(p.link)}"></label>
@@ -293,7 +296,7 @@ export function invitationDetailPage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'invitations_detail_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'invitations_detail_title'))}</h2>
 <p><a href="${esc(p.basePath)}/account/invitations">${esc(t(locale, 'invitations_back'))}</a></p>
 <table class="inv-table inv-kv">
@@ -333,7 +336,7 @@ export function invitationVerifyPage(ctx, p) {
   return layout(
     ctx,
     t(ctx.locale, 'invitations_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(ctx.locale, 'invitations_title'))}</h2>
 ${invitationVerifyBlock(ctx, p)}
 <p><a href="${esc(p.basePath)}/account/invitations">${esc(t(ctx.locale, 'invitations_back'))}</a></p>`,
@@ -349,7 +352,7 @@ export function invitationNotFoundPage(ctx, basePath) {
   return layout(
     ctx,
     t(ctx.locale, 'error_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(ctx.locale, 'error_title'))}</h2>
 <p>${esc(t(ctx.locale, 'invitations_not_found_body'))}</p>
 <p><a href="${esc(basePath)}/account/invitations">${esc(t(ctx.locale, 'invitations_back'))}</a></p>`,
@@ -417,7 +420,7 @@ export function inviteStartPage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'invite_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'invite_title'))}</h2>
 <p>${esc(p.inviter ? t(locale, 'invite_invited_by', { name: p.inviter }) : '')}</p>
 <p>${esc(t(locale, 'invite_purpose', { purpose: p.purpose }))}</p>
@@ -458,7 +461,7 @@ export function invitePasskeyPage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'invite_passkey_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'invite_passkey_title'))}</h2>
 <p>${esc(t(locale, 'invite_passkey_help'))}</p>
 ${p.error ? `<p class="inv-error">${esc(t(locale, p.error))}</p>` : ''}
@@ -478,7 +481,7 @@ export function inviteInvalidPage(ctx) {
   return layout(
     ctx,
     t(ctx.locale, 'invite_invalid_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(ctx.locale, 'invite_invalid_title'))}</h2>
 <p>${esc(t(ctx.locale, 'invite_invalid_body'))}</p>`,
   );
@@ -497,7 +500,7 @@ export function joinPage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'join_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'join_title'))}</h2>
 <p>${esc(t(locale, 'join_help', { groups, inviter: p.inviter ?? t(locale, 'join_inviter_unknown') }))}</p>
 <p>${esc(t(locale, 'invite_purpose', { purpose: p.purpose }))}</p>
@@ -528,7 +531,7 @@ export function joinDonePage(ctx, p) {
   return layout(
     ctx,
     t(ctx.locale, 'join_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(ctx.locale, 'join_title'))}</h2>
 <p>${esc(t(ctx.locale, key))}</p>
 <p><a href="${esc(p.basePath)}/account">${esc(t(ctx.locale, 'welcome_to_account'))}</a></p>`,
@@ -549,7 +552,7 @@ export function welcomePage(ctx, p) {
     return layout(
       ctx,
       t(locale, 'welcome_pending_title'),
-      `${STYLE}
+      `${STYLE()}
 <h2>${esc(t(locale, 'welcome_pending_title'))}</h2>
 <p>${esc(t(locale, 'welcome_pending_body', { inviter }))}</p>
 <p><a href="${base}/account">${esc(t(locale, 'welcome_to_account'))}</a></p>`,
@@ -558,7 +561,7 @@ export function welcomePage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'welcome_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'welcome_title'))}</h2>
 <h3>${esc(t(locale, 'welcome_next_title'))}</h3>
 <p>${esc(t(locale, 'welcome_next_body'))}</p>

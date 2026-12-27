@@ -105,7 +105,7 @@ ${invitationVerifyBlock(ctx, {
   return layout(
     ctx,
     t(locale, 'delete_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'delete_title'))}</h2>
 ${body}
 <p><a href="${base}/account">${esc(t(locale, 'passkeys_back'))}</a></p>`,
@@ -122,7 +122,7 @@ export function deletedOwnPage(ctx, p) {
   return layout(
     ctx,
     t(locale, 'delete_done_title'),
-    `${STYLE}
+    `${STYLE()}
 <h2>${esc(t(locale, 'delete_done_title'))}</h2>
 <p>${esc(t(locale, 'delete_done_body'))}</p>
 ${p.agents > 0 ? `<p>${esc(t(locale, 'delete_done_agents'))}</p>` : ''}`,
