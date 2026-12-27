@@ -123,7 +123,9 @@ async function run(argv, io) {
   } catch (/** @type {any} */ e) {
     throw new ConfigError(`Cannot read the spec ${specPath}: ${e?.message}`);
   }
-  const operations = clientOperations(loadSpec(specText)).filter((op) => !op.stagedOnly);
+  const allOperations = clientOperations(loadSpec(specText));
+  // Staged-only operations (an invitation) are not commands; the commit list still knows them.
+  const operations = allOperations.filter((op) => !op.stagedOnly);
 
   const words = leadingWords(rest);
   if (words.length === 0) {
@@ -153,7 +155,7 @@ async function run(argv, io) {
       readFile: io.readFile,
       stat: io.stat,
     });
-    return await handleMcpCli(words.slice(1), rest.slice(1), globals, io, operations, config);
+    return await handleMcpCli(words.slice(1), rest.slice(1), globals, io, allOperations, config);
   }
   const match = matchCommand(words, operations);
   if (!match) {

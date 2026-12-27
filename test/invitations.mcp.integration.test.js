@@ -84,7 +84,11 @@ function run(staged, userId, actorUserId = userId) {
     userId,
     selections: [{ id: staged.id, hash: entryHash(staged) }],
     spec,
-    callApi: async () => {
+    callApi: async (/** @type {any} */ op, /** @type {any} */ args) => {
+      // The check reads a group that exists; nothing else may reach the admin API.
+      if (op.operationId === 'getGroup') {
+        return { status: 200, body: { id: args.params.groupId, name: 'rota', invitable: true } };
+      }
       throw new Error('a staged invitation never calls the admin API');
     },
     opsById,

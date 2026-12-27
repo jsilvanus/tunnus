@@ -258,8 +258,12 @@ export async function handleMcpCli(words, rest, globals, io, operations, config)
     };
 
     const results = [];
-    while (state.commitList.length > 0) {
-      const item = state.commitList[0];
+    // Staged-only entries (an invitation) run only on the changes page: they stay on the list, and the
+    // entries after them still run.
+    const kept = state.commitList.filter((i) => opsById.get(i.operationId)?.stagedOnly === true);
+    const queue = state.commitList.filter((i) => !kept.includes(i));
+    while (queue.length > 0) {
+      const item = queue[0];
       const op = opsById.get(item.operationId);
       if (!op) {
         err.write(`Unknown operation ${item.operationId} for staged action ${item.id}\n`);
@@ -277,7 +281,8 @@ export async function handleMcpCli(words, rest, globals, io, operations, config)
           body: item.body,
         });
         results.push({ id: item.id, command: item.command, status: res.status, body: res.body });
-        state.commitList.shift();
+        queue.shift();
+        state.commitList = [...kept, ...queue];
         save();
         out.write(`✔ [${item.id}] ${item.command} (${res.status})\n`);
       } catch (/** @type {any} */ e) {
@@ -291,10 +296,17 @@ export async function handleMcpCli(words, rest, globals, io, operations, config)
       }
     }
 
+    state.commitList = kept;
+    save();
     if (globals.json) {
       out.write(`${JSON.stringify(results, null, 2)}\n`);
     } else {
       out.write('All staged actions executed successfully.\n');
+      if (kept.length > 0) {
+        out.write(
+          `${kept.length} invitation(s) stay on the list: they run only on the changes page.\n`,
+        );
+      }
     }
     return 0;
   }

@@ -428,6 +428,16 @@ export async function checkEntries(
       if (reasons.length > 0) return { ok: false, reasons, dependsOn: [] };
 
       switch (item.operationId) {
+        case 'createInvitation': {
+          // The leader and group rules are checked when it runs, for the person who runs it. Here: the
+          // groups exist, so a typo does not wait for a run.
+          for (const id of Array.isArray(body?.groupIds) ? body.groupIds : []) {
+            const group = await groupById(Number(id));
+            if (group.exists === false)
+              reasons.push(reason('check_group_missing', { group: group.name }));
+          }
+          break;
+        }
         case 'createUser': {
           const email = typeof body?.email === 'string' ? body.email.toLowerCase() : null;
           const isAgent = body?.account_type === 'agent';
