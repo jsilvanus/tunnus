@@ -96,7 +96,8 @@ describe('MCP Identity Directory & Bulk Ref UI', () => {
     expect(html).toContain('data-copy="ref:AAAABBBBCCCC1111"');
     expect(html).toContain('📋 Copy');
     expect(html).toContain('aria-label="Copy reference ref:AAAABBBBCCCC1111"');
-    expect(html).toContain('data-refs="ref:AAAABBBBCCCC1111"');
+    // The data attributes hold JSON lists (a label may contain a comma).
+    expect(html).toContain('data-refs="[&#34;ref:AAAABBBBCCCC1111&#34;]"');
 
     // 5. Client Script & A11y Live Region
     expect(html).toContain('id="a11y-status"');
@@ -130,5 +131,130 @@ describe('MCP Identity Directory & Bulk Ref UI', () => {
     expect(html).toContain('data-copy="ref:AAAABBBBCCCC1111"');
     expect(html).toContain('📋 Copy');
     expect(html).toContain('Open full MCP directory & settings →');
+  });
+
+  describe('labels are roles (the pseudonyms page)', () => {
+    const owner = { id: 'owner-1', email: 'owner@example.org', display_name: 'Owner Person' };
+    const people = [
+      owner,
+      { id: 'u1', email: 'alice@example.com', display_name: 'Alice Wonder' },
+      { id: 'u2', email: 'bob@example.com', display_name: 'Bob Builder' },
+    ];
+    const subjects = [
+      {
+        subject_id: 'own-sub',
+        tunnus_user_id: 'owner-1',
+        email: 'owner@example.org',
+        display_name: 'Owner Person',
+        pseudonyms: [],
+        refs: [],
+      },
+      {
+        subject_id: 'sub-1',
+        tunnus_user_id: 'u1',
+        email: 'alice@example.com',
+        display_name: 'Alice Wonder',
+        pseudonyms: [
+          { id: 'p1', pseudonym: 'Operator 1', spoken_forms: ['operator one', 'op 1'] },
+          { id: 'p2', pseudonym: 'Operator, 3', spoken_forms: [] },
+        ],
+        refs: [],
+      },
+      {
+        subject_id: 'sub-2',
+        tunnus_user_id: null,
+        label: 'External Contractor',
+        pseudonyms: [],
+        refs: [],
+      },
+    ];
+    /** @param {Partial<Parameters<typeof mcpIdentityPage>[1]>} [extra] */
+    const render = (extra = {}) =>
+      mcpIdentityPage(ctx, {
+        basePath: '',
+        csrf: 'csrf-x',
+        ownerId: 'owner-1',
+        users: people,
+        clients: sampleClients,
+        subjects,
+        ...extra,
+      });
+
+    it('shows the reminder at the top of the directory and no preferred alias', () => {
+      const html = render();
+      expect(html).toContain(
+        'Labels are roles, not people. Do not use real names in labels, spoken forms or notes: the assistant sees labels and spoken forms.',
+      );
+      expect(html).toContain(
+        'References are made for each session and expire within 24 hours. A reference you make here belongs to the first session that uses it.',
+      );
+      expect(html).not.toContain('Preferred');
+      expect(html).not.toContain('★');
+      expect(html).not.toContain('preferred');
+    });
+
+    it('shows the owner as self, with no label, reference or move action, and leaves the owner out of the selects', () => {
+      const html = render();
+      expect(html).toContain('You (self)');
+      expect(html).toContain('The assistant always sees you as self.');
+      // Only Alice's label has a move form; the owner's row has none.
+      expect(html.split('Move label').length - 1).toBe(2);
+      // The owner's own row may show its own address; the selects and the datalist do not.
+      const datalist = html.slice(html.indexOf('<datalist'), html.indexOf('</datalist>'));
+      expect(datalist).not.toContain('owner@example.org');
+      expect(datalist).toContain('alice@example.com');
+      expect(html).not.toMatch(/<option value="owner-1"/);
+    });
+
+    it('shows the spoken forms of a label and the edit disclosure with the move form', () => {
+      const html = render();
+      expect(html).toContain('Also said as: operator one, op 1');
+      expect(html).toContain('Save spoken forms');
+      expect(html).toContain('Move to another person');
+      expect(html).toContain(
+        'Only the label and its spoken forms move. Notes, references and history stay with the old person. Waiting changes that use the label must be staged again.',
+      );
+      // The person the label is with is not offered as its move target.
+      const moveSelect = html.slice(html.indexOf('Move to another person'));
+      expect(moveSelect.slice(0, moveSelect.indexOf('</select>'))).not.toContain('value="u1"');
+      expect(moveSelect.slice(0, moveSelect.indexOf('</select>'))).toContain('value="u2"');
+    });
+
+    it('keeps a label with a comma whole in the copy lists', () => {
+      const html = render();
+      expect(html).toContain('pseudo:Operator, 3&#34;');
+      expect(html).toContain(
+        'data-pseudos="[&#34;pseudo:Operator 1&#34;,&#34;pseudo:Operator, 3&#34;]"',
+      );
+    });
+
+    it('escapes a label and its spoken forms', () => {
+      const html = render({
+        subjects: [
+          {
+            subject_id: 'sub-x',
+            tunnus_user_id: 'u2',
+            display_name: 'Bob Builder',
+            pseudonyms: [
+              {
+                id: 'px',
+                pseudonym: '<img src=x onerror=alert(1)>',
+                spoken_forms: ['"><script>alert(2)</script>'],
+              },
+            ],
+            refs: [],
+          },
+        ],
+      });
+      expect(html).not.toContain('<img src=x');
+      expect(html).not.toContain('<script>alert');
+      expect(html).toContain('&#60;img src=x onerror=alert(1)&#62;');
+      expect(html).toContain('&#60;script&#62;alert(2)&#60;/script&#62;');
+    });
+
+    it('answers the external identity label with a hint, not a real name', () => {
+      const html = render();
+      expect(html).toContain('A role or description, not a real name.');
+    });
   });
 });

@@ -53,8 +53,11 @@ Every read that names a person by pseudonym writes `mcp.pseudonym_lookup` (actor
 
 ## Labels are roles
 
-- A label can be moved to another person on the pseudonyms page. Only the label and its spoken forms move; notes, references and the other labels of the old person stay behind.
-- Labels and spoken forms may not contain an e-mail address or control characters. The page asks for no real names in labels, spoken forms and notes.
+- A label can be moved to another person on the pseudonyms page. Only the label and its spoken forms move; notes, references and the other labels of the old person stay behind. The label gets a new id on the new person's subject (made if the person has none), and the old row is deleted in the same transaction. The audit event `mcp.pseudonym_moved` holds the actor, the new person and the new label id, never the label text or the old person. A move waits for a run in progress (the owner's `mcp_state` row) and answers busy when the run does not finish in time. A move refuses the owner, an agent, an inactive account, the person who already has the label, and a label of another owner.
+- An entry staged with the label before the move does not run (`check_label_moved`); it has to be staged again.
+- Spoken forms are edited as one comma-separated text. Each is cleaned like a label; duplicates are ignored, case-insensitively; at most 10.
+- The owner's own subject takes no label, reference or move: the page shows it as "You (self)".
+- Labels and spoken forms may not contain an e-mail address or control characters. The page asks for no real names in labels, spoken forms and notes; the reminder is shown at the top of the directory and on the account page.
 - Deleting a user deletes the owner-directory subject with its notes, labels and references. The label is then free.
 - There is no preferred alias any more. `mcp_pseudonyms.is_preferred` stays in the table, unused, so that the previous release can still run.
 

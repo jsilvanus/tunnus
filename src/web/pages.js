@@ -602,7 +602,7 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
 }
 
 /**
- * @typedef {{ id: string, pseudonym: string, is_preferred?: boolean }} McpPseudonym
+ * @typedef {{ id: string, pseudonym: string, spoken_forms?: string[] }} McpPseudonym
  */
 
 /**
@@ -1483,7 +1483,8 @@ ${appsContent}
 <h3 style="margin:0">MCP Pseudonyms & References</h3>
 <a href="${esc(p.basePath)}/account/mcp-identities" style="font-size:.85rem;font-weight:600">Open full MCP directory & settings →</a>
 </div>
-<p style="color:#64748b;font-size:.85rem;margin:.4rem 0">Private pseudonyms and temporary 24-hour references for MCP clients (e.g. ChatGPT, Claude).</p>
+<p style="color:#64748b;font-size:.85rem;margin:.4rem 0">${esc(REFERENCES_NOTE)}</p>
+<p class="reminder" role="note" style="font-size:.85rem;margin:.4rem 0">${esc(LABELS_REMINDER)}</p>
 
 <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:.4rem;padding:1rem;margin:1rem 0">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.5rem">
@@ -1756,6 +1757,44 @@ body{max-width:64rem}
 .badge-blue{background:#e0f2fe;color:#0369a1}
 .badge-gray{background:#f1f5f9;color:#475569}
 .badge-green{background:#dcfce7;color:#166534}
+.reminder{background:#fffbeb;border:1px solid #fcd34d;border-radius:.4rem;padding:.6rem .75rem;font-size:.9rem;margin:.5rem 0 .75rem;color:#78350f}
+.hint{font-size:.78rem;color:#64748b;margin:.2rem 0 .4rem}
+.label-block{border:1px solid #e2e8f0;border-radius:.3rem;padding:.4rem .5rem;margin:.3rem 0;background:#fff}
+.label-head{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem}
+.label-head code{overflow-wrap:anywhere}
+.label-forms{font-size:.8rem;color:#475569;margin-top:.2rem;overflow-wrap:anywhere}
+.label-actions{display:flex;flex-wrap:wrap;gap:.5rem .75rem;align-items:flex-start;margin-top:.3rem}
+.label-edit{flex:0 0 auto}
+.label-edit[open]{flex:1 1 100%}
+.label-edit>summary,.add-label>summary{cursor:pointer;font-size:.78rem;color:#0284c7;font-weight:600;white-space:nowrap}
+.edit-form{margin:.4rem 0;padding:.5rem;background:#f8fafc;border:1px solid #cbd5e1;border-radius:.3rem;text-align:left}
+.edit-form .field{display:block;font-size:.8rem;margin:0 0 .25rem}
+.edit-form input,.edit-form select{display:block;width:100%;box-sizing:border-box;margin:.15rem 0 .2rem;padding:.35rem;font:inherit;font-size:.85rem}
+.edit-form .hint{margin:0 0 .4rem}
+.edit-form button+.hint{margin-top:.4rem}
+.inline-form{display:inline;margin:0}
+.danger-link{padding:0;font-size:.78rem;color:#b91c1c;background:none;border:0;text-decoration:underline;cursor:pointer}
+.add-label{display:inline-block;margin-top:.3rem}
+.dir-table th,.dir-table td{min-width:0}
+.dir-table th:nth-child(2),.dir-table td[data-label="Person"]{min-width:12rem;overflow-wrap:break-word}
+.dir-table th:nth-child(3),.dir-table td[data-label="Labels"]{min-width:13rem;overflow-wrap:break-word}
+.dir-table td{overflow-wrap:break-word}
+.dir-table td.cb{text-align:center}
+.dir-table button{white-space:nowrap}
+.dir-table td[data-label="References (24 h)"] div[style*="inline-flex"]{display:flex!important;flex-wrap:wrap;max-width:100%;box-sizing:border-box}
+.dir-table td.actions{white-space:normal}
+@media (max-width:640px){
+.dir-table thead{display:none}
+.dir-table table,.dir-table tbody,.dir-table tr,.dir-table td{display:block;width:100%;box-sizing:border-box}
+.dir-table td code{overflow-wrap:anywhere}
+.dir-table tr{border:1px solid #cbd5e1;border-radius:.4rem;margin:.6rem 0;padding:.4rem .5rem;background:#fff}
+.dir-table td{border:0;padding:.2rem 0}
+.dir-table td[data-label]::before{content:attr(data-label);display:block;font-size:.7rem;color:#64748b;text-transform:uppercase;letter-spacing:.02em}
+.dir-table td.cb{padding:0 0 .2rem}
+.dir-table td.cb::before{content:none}
+.dir-table td.cb{text-align:left}
+.dir-table td.cb .row-select{width:1.1rem;height:1.1rem}
+}
 </style>
 <div id="a11y-status" role="status" aria-live="polite" class="sr-only"></div>
 <script>
@@ -1940,6 +1979,16 @@ body{max-width:64rem}
     });
   }
 
+  // Lists of handles or labels are JSON arrays in the data attributes (a label may hold a comma).
+  function parseList(value) {
+    try {
+      var list = JSON.parse(value || '[]');
+      return Array.isArray(list) ? list.filter(function(x) { return typeof x === 'string' && x; }) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
   var checkAll = document.getElementById('check-all');
   var bulkBar = document.getElementById('bulk-action-bar');
   var selCount = document.getElementById('selected-rows-count');
@@ -1981,10 +2030,7 @@ body{max-width:64rem}
     btnCopySelRefs.addEventListener('click', function() {
       var items = [];
       document.querySelectorAll('.row-select:checked').forEach(function(cb) {
-        var r = cb.dataset.refs;
-        if (r) {
-          r.split(',').forEach(function(h) { if (h && items.indexOf(h) === -1) items.push(h); });
-        }
+        parseList(cb.dataset.refs).forEach(function(h) { if (items.indexOf(h) === -1) items.push(h); });
       });
       if (items.length === 0) {
         alert('No active references in selected rows.');
@@ -1998,10 +2044,7 @@ body{max-width:64rem}
     btnCopySelPseudos.addEventListener('click', function() {
       var items = [];
       document.querySelectorAll('.row-select:checked').forEach(function(cb) {
-        var p = cb.dataset.pseudos;
-        if (p) {
-          p.split(',').forEach(function(h) { if (h && items.indexOf(h) === -1) items.push(h); });
-        }
+        parseList(cb.dataset.pseudos).forEach(function(h) { if (items.indexOf(h) === -1) items.push(h); });
       });
       if (items.length === 0) {
         alert('No pseudonyms in selected rows.');
@@ -2014,30 +2057,54 @@ body{max-width:64rem}
 </script>`;
 }
 
+/** The explanation of each identity mode, shown under the mode selects. */
+const MODE_EXPLANATIONS = [
+  ['Open', 'names and e-mail addresses are shown.'],
+  ['Pseudonym + refs', 'labels you gave and temporary references, never both for one person.'],
+  ['Refs only', 'temporary references only.'],
+];
+
+/** The reminder that sits at the top of the directory and on the account page. */
+const LABELS_REMINDER =
+  'Labels are roles, not people. Do not use real names in labels, spoken forms or notes: the assistant sees labels and spoken forms.';
+
+/** The sentence about the lifetime of references, the same on both pages. */
+const REFERENCES_NOTE =
+  'References are made for each session and expire within 24 hours. A reference you make here belongs to the first session that uses it.';
+
 /**
- * Owner-facing MCP identity directory and temporary reference management.
+ * The owner's MCP directory: labels, references, the identity modes and the forms that change them.
+ * The owner's own row is shown as `self`: no label, reference or move action applies to it.
  * @param {Ctx} ctx
- * @param {{ basePath: string, csrf: string, subjects: McpSubject[], users: DirectoryUser[], clients: McpClientOption[], notice?: string, error?: string }} p
+ * @param {{ basePath: string, csrf: string, ownerId?: string, subjects: McpSubject[], users: DirectoryUser[], clients: McpClientOption[], notice?: string, error?: string }} p
  */
 export function mcpIdentityPage(ctx, p) {
-  const userOptions = p.users
+  const ownerId = p.ownerId ?? null;
+  const isOwnSubject = (/** @type {McpSubject} */ s) =>
+    ownerId !== null && s.tunnus_user_id === ownerId;
+  const users = p.users.filter((u) => u.id !== ownerId);
+  const userOptions = users
     .map(
       (u) =>
         `<option value="${esc(u.id)}">${esc(u.display_name || u.email || u.id)}${u.email ? ` · ${esc(u.email)}` : ''}</option>`,
     )
     .join('');
-  const userDatalistOptions = p.users
+  const userDatalistOptions = users
     .map(
       (u) =>
         `<option value="${esc(u.email || u.id)}">${esc(u.display_name || u.email || u.id)}${u.email ? ` (${esc(u.email)})` : ''}</option>`,
     )
     .join('\n');
   const subjectOptions = p.subjects
+    .filter((s) => !isOwnSubject(s))
     .map(
       (s) =>
         `<option value="${esc(s.subject_id)}">${esc(s.display_name || s.label || s.email || s.subject_id)}</option>`,
     )
     .join('');
+  const modeLegend = `<ul class="hint" style="margin:.5rem 0;padding-left:1.1rem">${MODE_EXPLANATIONS.map(
+    ([name, text]) => `<li><strong>${esc(name)}:</strong> ${esc(text)}</li>`,
+  ).join('')}</ul>`;
   const clientSettings = p.clients
     .map(
       (c) =>
@@ -2055,7 +2122,7 @@ export function mcpIdentityPage(ctx, p) {
         '">' +
         '<strong>' +
         esc(c.label) +
-        '</strong><br><select name="mode" style="margin:.3rem 0;font:inherit">' +
+        '</strong><br><label style="font-size:.85rem">Identity mode <select name="mode" style="margin:.3rem 0;font:inherit">' +
         '<option value="open" ' +
         ((c.identity_mode || 'open') === 'open' ? 'selected' : '') +
         '>Open</option>' +
@@ -2065,7 +2132,7 @@ export function mcpIdentityPage(ctx, p) {
         '<option value="ref_only" ' +
         (c.identity_mode === 'ref_only' ? 'selected' : '') +
         '>Refs only</option>' +
-        '</select> <button class="alt" style="padding:.3rem .6rem">Save mode</button></form>',
+        '</select></label> <button class="alt" style="padding:.3rem .6rem">Save mode</button></form>',
     )
     .join('');
   const clientOptions = p.clients
@@ -2075,42 +2142,85 @@ export function mcpIdentityPage(ctx, p) {
     )
     .join('');
 
+  /**
+   * One label of a person: the label, its copy button, the spoken forms, and (for the others) an
+   * Edit disclosure with the forms and the move, and the delete button.
+   * @param {McpPseudonym} a
+   * @param {McpSubject} s
+   * @param {boolean} own
+   */
+  const labelBlock = (a, s, own) => {
+    const forms = a.spoken_forms ?? [];
+    const formsText = esc(forms.join(', '));
+    const formsLine = forms.length
+      ? `<div class="label-forms">Also said as: ${formsText}</div>`
+      : '';
+    const moveOptions = users
+      .filter((u) => u.id !== s.tunnus_user_id)
+      .map(
+        (u) =>
+          `<option value="${esc(u.id)}">${esc(u.display_name || u.email || u.id)}${u.email ? ` · ${esc(u.email)}` : ''}</option>`,
+      )
+      .join('');
+    const edit = own
+      ? ''
+      : `<details class="label-edit">
+  <summary>Edit</summary>
+  <form method="post" action="${esc(p.basePath)}/account/mcp-identities/pseudonyms/forms" class="edit-form">
+    <input type="hidden" name="csrf" value="${esc(p.csrf)}"><input type="hidden" name="pseudonymId" value="${esc(a.id)}">
+    <label class="field"><span>Also said as (comma separated)</span>
+      <input name="spokenForms" value="${formsText}" maxlength="1000"></label>
+    <p class="hint">Other ways the label is said. Not real names.</p>
+    <button class="alt">Save spoken forms</button>
+  </form>
+  <form method="post" action="${esc(p.basePath)}/account/mcp-identities/pseudonyms/move" class="edit-form">
+    <input type="hidden" name="csrf" value="${esc(p.csrf)}"><input type="hidden" name="pseudonymId" value="${esc(a.id)}">
+    <label class="field"><span>Move to another person</span>
+      <select name="userId" required><option value="">Select person</option>${moveOptions}</select></label>
+    <button class="alt">Move label</button>
+    <p class="hint">Only the label and its spoken forms move. Notes, references and history stay with the old person. Waiting changes that use the label must be staged again.</p>
+  </form>
+</details>`;
+    const remove = `<form method="post" action="${esc(p.basePath)}/account/mcp-identities/pseudonyms/delete" class="inline-form">
+  <input type="hidden" name="csrf" value="${esc(p.csrf)}"><input type="hidden" name="pseudonymId" value="${esc(a.id)}">
+  <button class="secondary danger-link" aria-label="Delete pseudo:${esc(a.pseudonym)}">Delete</button>
+</form>`;
+    return `<div class="label-block">
+  <div class="label-head"><code>pseudo:${esc(a.pseudonym)}</code>
+    <button type="button" class="copy-btn" data-copy="pseudo:${esc(a.pseudonym)}" aria-label="Copy pseudo:${esc(a.pseudonym)}">📋 Copy</button></div>
+  ${formsLine}
+  <div class="label-actions">${edit}${remove}</div>
+</div>`;
+  };
+
   const directoryRows = p.subjects
     .map((s) => {
+      const own = isOwnSubject(s);
       const label = s.display_name || s.label || s.email || s.subject_id;
       const aliases = s.pseudonyms || [];
-      const activeRefs = (s.refs || []).filter(
-        (r) => !r.revoked_at && new Date(r.expires_at).getTime() > Date.now(),
-      );
+      const activeRefs = own
+        ? []
+        : (s.refs || []).filter(
+            (r) => !r.revoked_at && new Date(r.expires_at).getTime() > Date.now(),
+          );
       const searchTerms = [
         label,
         s.email || '',
         s.tunnus_user_id || '',
         ...aliases.map((a) => a.pseudonym),
+        ...aliases.flatMap((a) => a.spoken_forms ?? []),
         ...activeRefs.map((r) => r.handle),
       ]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
 
-      const refsHandles = activeRefs.map((r) => `ref:${r.handle}`).join(',');
-      const pseudoHandles = aliases.map((a) => `pseudo:${a.pseudonym}`).join(',');
+      // JSON lists: a label may contain a comma, so the copy buttons cannot split on commas.
+      const refsHandles = JSON.stringify(activeRefs.map((r) => `ref:${r.handle}`));
+      const pseudoHandles = JSON.stringify(own ? [] : aliases.map((a) => `pseudo:${a.pseudonym}`));
 
       const pseudonymsHtml = aliases.length
-        ? aliases
-            .map(
-              (a) => `
-      <div style="display:inline-flex;align-items:center;gap:.25rem;margin:.1rem .25rem .1rem 0;background:#f1f5f9;border:1px solid #e2e8f0;padding:.15rem .35rem;border-radius:.25rem;font-size:.8rem">
-        <code>pseudo:${esc(a.pseudonym)}</code>
-        ${a.is_preferred ? '<span title="Preferred" style="font-size:.7rem;color:#0284c7;font-weight:bold">★</span>' : ''}
-        <button type="button" class="copy-btn" data-copy="pseudo:${esc(a.pseudonym)}" aria-label="Copy pseudo:${esc(a.pseudonym)}" style="padding:.1rem .25rem;font-size:.7rem">📋</button>
-        <form method="post" action="${esc(p.basePath)}/account/mcp-identities/pseudonyms/delete" style="display:inline;margin:0">
-          <input type="hidden" name="csrf" value="${esc(p.csrf)}"><input type="hidden" name="pseudonymId" value="${esc(a.id)}">
-          <button class="secondary" style="padding:0;color:#94a3b8;font-size:.8rem;text-decoration:none" title="Delete pseudonym">✕</button>
-        </form>
-      </div>`,
-            )
-            .join('')
+        ? aliases.map((a) => labelBlock(a, s, own)).join('')
         : '<span style="color:#94a3b8;font-size:.8rem">—</span>';
 
       const refsHtml = activeRefs.length
@@ -2138,40 +2248,52 @@ export function mcpIdentityPage(ctx, p) {
             .join('<br>')
         : '<span style="color:#94a3b8;font-size:.8rem">—</span>';
 
-      const subjectBadge = s.tunnus_user_id
-        ? `<div style="font-size:.75rem;color:#64748b"><span class="badge badge-green">Linked</span> ${esc(s.email || s.tunnus_user_id)}</div>`
-        : `<div style="font-size:.75rem;color:#64748b"><span class="badge badge-gray">External</span></div>`;
+      const subjectBadge = own
+        ? `<div style="margin-top:.2rem"><span class="badge badge-blue">You (self)</span></div>
+<div class="hint">The assistant always sees you as self.</div>`
+        : s.tunnus_user_id
+          ? `<div style="font-size:.75rem;color:#64748b"><span class="badge badge-green">Linked</span> ${esc(s.email || s.tunnus_user_id)}</div>`
+          : `<div style="font-size:.75rem;color:#64748b"><span class="badge badge-gray">External</span></div>`;
 
-      return `<tr class="dir-row" data-search="${esc(searchTerms)}" data-refs="${esc(refsHandles)}" data-pseudos="${esc(pseudoHandles)}">
-<td style="text-align:center"><input type="checkbox" class="row-select" data-refs="${esc(refsHandles)}" data-pseudos="${esc(pseudoHandles)}" aria-label="Select ${esc(label)}"></td>
-<td><strong>${esc(label)}</strong>${subjectBadge}</td>
-<td>${pseudonymsHtml}</td>
-<td>${refsHtml}</td>
-<td style="text-align:right">
-<details style="display:inline-block;margin-right:.3rem">
-  <summary style="cursor:pointer;font-size:.75rem;color:#0284c7;font-weight:600">+ Pseudo</summary>
-  <form method="post" action="${esc(p.basePath)}/account/mcp-identities/pseudonyms" style="margin:.3rem 0;padding:.4rem;background:#fff;border:1px solid #cbd5e1;border-radius:.3rem;text-align:left">
+      const actions = own
+        ? '<span style="color:#94a3b8;font-size:.8rem">—</span>'
+        : `<details class="add-label">
+  <summary>+ Label</summary>
+  <form method="post" action="${esc(p.basePath)}/account/mcp-identities/pseudonyms" class="edit-form">
     <input type="hidden" name="csrf" value="${esc(p.csrf)}"><input type="hidden" name="subjectId" value="${esc(s.subject_id)}">
-    <input name="pseudonym" placeholder="New pseudonym" maxlength="100" required style="padding:.2rem;font-size:.75rem;margin:0 0 .3rem 0;width:100%;box-sizing:border-box">
-    <label style="font-size:.75rem;display:block;margin-bottom:.3rem"><input type="checkbox" name="preferred" value="true"> Preferred</label>
-    <button style="padding:.2rem .4rem;font-size:.75rem">Add</button>
+    <label class="field"><span>Label</span>
+      <input name="pseudonym" placeholder="Operator 1" maxlength="100" required></label>
+    <p class="hint">A role, such as Operator 1. Not a real name.</p>
+    <label class="field"><span>Also said as (comma separated)</span>
+      <input name="spokenForms" maxlength="1000"></label>
+    <p class="hint">For example: operator 1, op 1. Not real names.</p>
+    <button>Add label</button>
   </form>
 </details>
 ${
   !s.tunnus_user_id
-    ? `
-<details style="display:inline-block">
-  <summary style="cursor:pointer;font-size:.75rem;color:#0284c7;font-weight:600">Link User</summary>
-  <form method="post" action="${esc(p.basePath)}/account/mcp-identities/link" style="margin:.3rem 0;padding:.4rem;background:#fff;border:1px solid #cbd5e1;border-radius:.3rem;text-align:left">
+    ? `<details class="add-label">
+  <summary>Link User</summary>
+  <form method="post" action="${esc(p.basePath)}/account/mcp-identities/link" class="edit-form">
     <input type="hidden" name="csrf" value="${esc(p.csrf)}"><input type="hidden" name="subjectId" value="${esc(s.subject_id)}">
-    <select name="userId" required style="font-size:.75rem;margin:0 0 .3rem 0;width:100%"><option value="">Select user</option>${userOptions}</select>
-    <button class="alt" style="padding:.2rem .4rem;font-size:.75rem">Link</button>
+    <label class="field"><span>Tunnus user</span>
+      <select name="userId" required><option value="">Select user</option>${userOptions}</select></label>
+    <button class="alt">Link</button>
   </form>
-</details>
-`
+</details>`
     : ''
-}
-</td>
+}`;
+
+      const selectBox = own
+        ? '<td class="cb"></td>'
+        : `<td class="cb"><input type="checkbox" class="row-select" data-refs="${esc(refsHandles)}" data-pseudos="${esc(pseudoHandles)}" aria-label="Select ${esc(label)}"></td>`;
+
+      return `<tr class="dir-row" data-search="${esc(searchTerms)}" data-refs="${esc(refsHandles)}" data-pseudos="${esc(pseudoHandles)}">
+${selectBox}
+<td data-label="Person"><strong>${esc(label)}</strong>${subjectBadge}</td>
+<td data-label="Labels">${pseudonymsHtml}</td>
+<td data-label="References (24 h)">${refsHtml}</td>
+<td data-label="Actions" class="actions">${actions}</td>
 </tr>`;
     })
     .join('\n');
@@ -2188,7 +2310,7 @@ ${
     'MCP pseudonyms and references',
     `<p><a href="${esc(p.basePath)}/account">← Back to Account</a></p>
 <h2>MCP Pseudonyms & References Directory</h2>
-<p style="color:#475569">Pseudonyms and temporary references are private to this account. References are scoped to one MCP credential and expire after 24 hours unless extended.</p>
+<p style="color:#475569">Labels and temporary references are private to this account. ${esc(REFERENCES_NOTE)}</p>
 ${notice}${error}
 
 <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:.4rem;padding:1rem;margin:1rem 0">
@@ -2226,31 +2348,32 @@ ${notice}${error}
     <h3 style="margin:0">Identity Directory (${p.subjects.length})</h3>
     <input type="search" id="dir-filter" placeholder="🔍 Search directory..." style="max-width:18rem;margin:0;padding:.35rem .6rem;font-size:.85rem;border:1px solid #cbd5e1;border-radius:.3rem">
   </div>
-  
+  <p class="reminder" role="note">${esc(LABELS_REMINDER)}</p>
+
   <div id="bulk-action-bar" style="display:none;background:#eff6ff;border:1px solid #bfdbfe;padding:.4rem .75rem;border-radius:.35rem;margin-bottom:.75rem;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
     <span style="font-weight:600;font-size:.85rem;color:#1e40af"><span id="selected-rows-count">0</span> row(s) selected</span>
-    <div style="display:flex;gap:.5rem;align-items:center">
+    <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
       <button type="button" class="copy-btn" id="btn-copy-selected-refs">📋 Copy Selected Active Refs</button>
       <button type="button" class="copy-btn" id="btn-copy-selected-pseudos">📋 Copy Selected Pseudonyms</button>
       <button type="button" class="secondary" id="btn-clear-selection" style="font-size:.8rem">Clear selection</button>
     </div>
   </div>
 
-  <div style="overflow-x:auto">
-    <table class="compact-table">
-      <thead>
-        <tr>
-          <th style="width:2rem;text-align:center"><input type="checkbox" id="check-all" aria-label="Select all rows"></th>
-          <th>Subject / Person</th>
-          <th>Pseudonyms</th>
-          <th>Active References (24 h)</th>
-          <th style="text-align:right">Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${directoryRows || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:1rem">No identity subjects yet.</td></tr>'}
-      </tbody>
-    </table>
+  <div class="dir-table" style="overflow-x:auto">
+  <table class="compact-table">
+    <thead>
+      <tr>
+        <th style="width:2rem;text-align:center"><input type="checkbox" id="check-all" aria-label="Select all rows"></th>
+        <th>Subject / Person</th>
+        <th>Labels</th>
+        <th>Active References (24 h)</th>
+        <th style="text-align:right">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${directoryRows || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:1rem">No identity subjects yet.</td></tr>'}
+    </tbody>
+  </table>
   </div>
 </div>
 
@@ -2259,14 +2382,15 @@ ${notice}${error}
 <form method="post" action="${esc(p.basePath)}/account/mcp-identities/subjects" style="margin-top:.75rem">
 <input type="hidden" name="csrf" value="${esc(p.csrf)}">
 <label>Existing Tunnus user (optional)<select name="userId"><option value="">External / not linked</option>${userOptions}</select></label>
-<label>Label for external identity<input name="label" maxlength="200"></label>
+<label>Label for external identity<input name="label" maxlength="200" aria-describedby="external-label-hint"></label>
+<p id="external-label-hint" class="hint">A role or description, not a real name.</p>
 <button>Create subject</button>
 </form>
 </details>
 
 <details style="border:1px solid #e2e8f0;border-radius:.4rem;padding:.75rem;margin-top:.75rem">
 <summary style="cursor:pointer;font-weight:600">MCP Client Identity Modes</summary>
-<div style="margin-top:.75rem">${clientSettings || '<p>No active MCP credentials found.</p>'}</div>
+<div style="margin-top:.75rem">${modeLegend}${clientSettings || '<p>No active MCP credentials found.</p>'}</div>
 </details>
 
 <details style="border:1px solid #e2e8f0;border-radius:.4rem;padding:.75rem;margin-top:.75rem">
