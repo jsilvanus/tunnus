@@ -2,13 +2,12 @@ import express from 'express';
 import { audit } from '../audit.js';
 import { errorFields, logger } from '../logger.js';
 import {
+  createIdentityContext,
   EMAIL_ADDRESS_PATTERN,
   getMcpIdentitySettings,
-  resolveMcpSubjectReference,
-  resolveMcpUserReference,
-  representMcpUser,
   mapOperationInput,
   projectOperationOutput,
+  recordPseudonymLookup,
 } from '../mcp/identity.js';
 
 import { AgentAccountError, isAgentAccountDbError } from '../agentRules.js';
@@ -126,7 +125,7 @@ export function createAdminRouter({
   }
 
   /**
-   * Run one operation: validate, call the handler, audit, validate the response, send.
+   * Run one operation: validate, map references, call the handler, project, audit, validate, send.
    * @param {import('./spec.js').Operation} op
    * @param {express.Request} req
    * @param {express.Response} res
@@ -134,7 +133,9 @@ export function createAdminRouter({
   async function run(op, req, res) {
     const v = validators.get(op.operationId);
     const handler = handlers[op.operationId];
-    const clientOp = clientOpMap.get(op.operationId) ?? op;
+    const clientOp = /** @type {import('../client/operations.js').ClientOperation} */ (
+      clientOpMap.get(op.operationId) ?? op
+    );
     /** @type {import('./types.js').AdminRequest['admin'] & { clientId?: string | null }} */
     const actor = /** @type {import('./types.js').AdminRequest} */ (req).admin;
     // Set in code by the hosted MCP endpoint (createLocalAdminFetch), which maps inputs and projects
@@ -172,36 +173,59 @@ export function createAdminRouter({
         authClientKey: actor.userId,
       };
     }
-    // Non-null whenever identityMode is not 'open' (it only changes inside the try below).
-    const scope = /** @type {NonNullable<typeof identityScope>} */ (identityScope);
     // The web commit route runs the staged list in-process as 'internal'. It has no mode row, so it
-    // reads as 'open', but its user references (pseudo:/ref:) still need to be mapped.
+    // reads as 'open', but it accepts only plain ids and `subject:` values (see resolveInput).
     const internalCommit = actor?.tokenId === 'internal';
+    const internalRead =
+      /** @type {any} */ (req).internalRead === true && String(op.method).toLowerCase() === 'get';
+    /** @type {import('../mcp/identity.js').IdentityCall | null} */
+    let identity = null;
 
     try {
       // Fail closed: if the identity mode cannot be read, the request gets the normal 500 rather than
       // silently running in 'open' mode.
       if (identityScope) identityMode = await getMcpIdentitySettings(pool, identityScope);
+      const restricted = identityMode !== 'open';
+
+      const sessionHeader = req.headers['tunnus-identity-session'];
+      if (typeof sessionHeader === 'string' && sessionHeader.length > 200) {
+        throw invalid('Invalid request', [
+          { path: '/tunnus-identity-session', message: 'at most 200 characters' },
+        ]);
+      }
+      if (identityScope) {
+        const ictx = await createIdentityContext(pool, {
+          scope: identityScope,
+          mode: identityMode,
+          sessionKey: typeof sessionHeader === 'string' ? sessionHeader : 'default',
+        });
+        identity = ictx.begin();
+      }
 
       const params = { ...req.params };
       const query = { ...req.query };
 
-      if (identityMode !== 'open') {
-        /** @type {any[]} */
-        const queryParams =
-          /** @type {import('../client/operations.js').ClientOperation} */ (clientOp).queryParams ??
-          op.parameters?.filter((p) => p.in === 'query') ??
-          [];
-        const hasSensitiveSearch = queryParams.some(
-          (p) =>
-            p.sensitiveUserSearch ||
-            p.schema?.['x-tunnus-sensitive-user-search'] ||
-            p['x-tunnus-sensitive-user-search'],
-        );
-        if (hasSensitiveSearch && (query.q || query.name || query.title || query.email)) {
-          throw invalid('Search by direct email or name is disabled in restricted identity mode', [
-            { path: '/q', message: 'disallowed in restricted identity mode' },
-          ]);
+      if (restricted) {
+        if (!clientOp.restricted) {
+          throw new AdminError(
+            403,
+            'forbidden',
+            'This operation is not available in restricted identity mode',
+          );
+        }
+        // Hidden and sensitive parameters are refused, not ignored, so a client cannot search by them.
+        for (const p of clientOp.queryParams ?? []) {
+          if (p.restrictedHidden && query[p.name] !== undefined) {
+            if (p.sensitiveUserSearch) {
+              throw invalid(
+                'Search by direct email or name is disabled in restricted identity mode',
+                [{ path: `/${p.name}`, message: 'disallowed in restricted identity mode' }],
+              );
+            }
+            throw invalid('Invalid request', [
+              { path: `/${p.name}`, message: 'not available in restricted identity mode' },
+            ]);
+          }
         }
       }
 
@@ -213,64 +237,44 @@ export function createAdminRouter({
 
       let mappedParams = params;
       let mappedBody = requestBody;
-      if ((identityMode !== 'open' || internalCommit) && !callerProjects) {
+      // Every caller's user references are mapped (open mode passes plain ids through unchanged).
+      if (!callerProjects) {
         try {
-          const mapped = await mapOperationInput(
-            clientOp,
-            params,
-            requestBody,
-            async (val, options) => {
-              // Open mode passes plain ids through unchanged; only pseudo:/ref: are resolved.
-              const isReference =
-                typeof val === 'string' && (val.startsWith('pseudo:') || val.startsWith('ref:'));
-              if (identityMode === 'open' && !isReference) return val;
-              if (
-                identityMode === 'ref_only' &&
-                typeof val === 'string' &&
-                val.startsWith('pseudo:')
-              ) {
-                throw new AdminError(
-                  400,
-                  'invalid_request',
-                  'Pseudonym inputs are not allowed in ref_only mode',
-                );
-              }
-              if (options?.allowUnlinked) {
-                const subject = await resolveMcpSubjectReference(
-                  pool,
-                  scope,
-                  val,
-                  /** @type {'pseudo_ref' | 'ref_only'} */ (identityMode),
-                );
-                if (subject.tunnus_user_id) {
-                  throw new AdminError(
-                    409,
-                    'conflict',
-                    'This identity is already linked to a Tunnus account',
-                  );
-                }
-                return val;
-              }
-              return await resolveMcpUserReference(
-                pool,
-                scope,
-                val,
-                /** @type {'pseudo_ref' | 'ref_only'} */ (identityMode),
-              );
-            },
+          const mapped = await mapOperationInput(clientOp, params, requestBody, (val, options) =>
+            resolveInput(val, options),
           );
           mappedParams = mapped.params;
           mappedBody = mapped.body;
         } catch (err) {
           if (err instanceof AdminError) throw err;
           const errCode = /** @type {{ code?: string } | null | undefined} */ (err)?.code;
+          if (errCode === 'target_already_linked') {
+            throw new AdminError(
+              409,
+              'conflict',
+              'This identity is already linked to a Tunnus account',
+            );
+          }
           throw invalid(
             errCode === 'target_not_linked'
               ? 'This identity is not linked to a Tunnus account'
-              : errCode === 'target_already_linked'
-                ? 'This identity is already linked to a Tunnus account'
+              : errCode === 'identity_session_required'
+                ? 'This client keeps no session, so it cannot use references'
                 : 'Unknown, expired, or invalid user reference',
           );
+        }
+      }
+
+      // Every read that names a person by pseudonym is audited, before its answer is made.
+      if (restricted && identity && !internalRead && String(op.method).toLowerCase() === 'get') {
+        for (const lookup of identity.lookups) {
+          await recordPseudonymLookup(pool, {
+            ownerUserId: actor.userId,
+            userId: lookup.userId,
+            pseudonymId: lookup.pseudonymId,
+            operation: op.operationId,
+            ip: req.ip ?? null,
+          });
         }
       }
 
@@ -284,6 +288,8 @@ export function createAdminRouter({
           actor: { userId: actor.userId, tokenId: actor.tokenId, clientId: actor.clientId },
           identityScope,
           identityMode,
+          identity,
+          identitySession: { hash: identity?.sessionHash ?? null },
           ip: req.ip ?? null,
           params: mappedParams,
           query,
@@ -295,29 +301,11 @@ export function createAdminRouter({
       body = status === 204 ? undefined : result.body;
       target = result.audit ?? {};
 
-      if (
-        identityMode !== 'open' &&
-        !callerProjects &&
-        status < 300 &&
-        body !== undefined &&
-        op.operationId !== 'getMe'
-      ) {
-        // One pending representation per user id for this response: parallel items share one ref.
-        /** @type {Map<string, Promise<string>>} */
-        const pending = new Map();
-        body = await projectOperationOutput(clientOp, body, (uid) => {
-          if (!pending.has(uid)) {
-            pending.set(
-              uid,
-              representMcpUser(
-                pool,
-                scope,
-                uid,
-                /** @type {'pseudo_ref' | 'ref_only'} */ (identityMode),
-              ),
-            );
-          }
-          return /** @type {Promise<string>} */ (pending.get(uid));
+      if (restricted && identity && !callerProjects && status < 300 && body !== undefined) {
+        body = await projectOperationOutput(clientOp, body, {
+          represent: (userId, options) =>
+            /** @type {any} */ (identity).representUser(userId, options),
+          ownerUserId: actor.userId,
         });
       }
     } catch (caught) {
@@ -361,11 +349,28 @@ export function createAdminRouter({
         errorCode = 'internal';
       }
     }
+    if (
+      validateResponses &&
+      identityMode !== 'open' &&
+      !callerProjects &&
+      errorCode === null &&
+      status < 300 &&
+      body !== undefined
+    ) {
+      const check = v.restrictedResponse ? v.restrictedResponse(body) : null;
+      if (check && !check.ok) {
+        logger.error(
+          { operationId: op.operationId, status, details: check.details },
+          'restricted admin response does not match openapi.yaml',
+        );
+        status = 500;
+        body = INTERNAL;
+        errorCode = 'internal';
+      }
+    }
 
     // Internal reads (set in process for the checks and descriptions of staged entries) are not
     // audited; every read a client makes is.
-    const internalRead =
-      /** @type {any} */ (req).internalRead === true && String(op.method).toLowerCase() === 'get';
     try {
       if (!internalRead)
         await audit(pool, {
@@ -388,6 +393,42 @@ export function createAdminRouter({
 
     if (status === 204) return void res.status(204).end();
     res.status(status).json(body);
+
+    /**
+     * How a user reference in a request is resolved for this caller.
+     * @param {string} val
+     * @param {{ allowUnlinked?: boolean }} [options]
+     * @returns {Promise<any>}
+     */
+    async function resolveInput(val, options = {}) {
+      if (typeof val !== 'string') throw invalid('Invalid request');
+      if (val.startsWith('subject:')) {
+        // Only the internal commit path passes a stored subject on (createUser), and only where an
+        // unlinked identity may be used.
+        if (internalCommit && options.allowUnlinked) return val;
+        throw invalid('Unknown, expired, or invalid user reference');
+      }
+      if (internalCommit) {
+        // Entries staged by older versions carry pseudo:/ref: strings; they must be staged again.
+        if (val.startsWith('pseudo:') || val.startsWith('ref:') || val === 'self') {
+          throw invalid('A staged entry uses a reference from an older version; stage it again');
+        }
+        return val;
+      }
+      if (identityMode === 'ref_only' && val.startsWith('pseudo:')) {
+        throw invalid('Pseudonym inputs are not allowed in ref_only mode');
+      }
+      const isReference = val.startsWith('pseudo:') || val.startsWith('ref:');
+      if (identityMode === 'open') {
+        if (val === 'self') {
+          throw invalid('Invalid request', [
+            { path: '/', message: 'self is only available in restricted identity modes' },
+          ]);
+        }
+        if (!isReference) return val;
+      }
+      return identity?.resolveUser(val, options);
+    }
   }
 
   const router = express.Router();

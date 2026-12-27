@@ -162,6 +162,7 @@ export function quoteText(text) {
  *   stored: boolean | null | undefined,
  *   user: (value: unknown) => string,
  *   person: (name: unknown, mail: unknown) => string,
+ *   subject: (value: unknown) => string,
  *   text: (value: unknown) => string,
  *   raw: (value: unknown) => string,
  *   group: (value: unknown) => string,
@@ -333,13 +334,30 @@ const groupRef = (c) => c.group(c.params.groupId);
 /** @type {Record<string, (c: Ctx) => string>} */
 export const SENTENCE_BUILDERS = {
   createUser: (c) => {
-    // The name and address are in the subject, so they count as shown.
-    const who = c.person(c.body.display_name, c.body.email) || c.tr('mcp_part_a_user');
+    // The name and address are in the subject, so they count as shown. In a restricted mode the
+    // person is shown by the reference the entry was staged with (`self`, `pseudo:`, `ref:`), and
+    // the reference is not repeated among the other fields.
+    const shownRef = (/** @type {unknown} */ v) =>
+      typeof v === 'string' && (v === 'self' || REFERENCE.test(v)) ? v : null;
+    // A person without an account is named by an unlinked subject (`subject:<id>`), never by its id.
+    const subjectValue = [c.body.email, c.body.ref].find(
+      (/** @type {unknown} */ v) => typeof v === 'string' && v.startsWith('subject:'),
+    );
+    const who = c.restricted
+      ? (shownRef(c.body.email) ?? shownRef(c.body.ref) ?? REDACTED)
+      : subjectValue !== undefined
+        ? c.subject(subjectValue)
+        : c.person(c.body.display_name, c.body.email) || c.tr('mcp_part_a_user');
     c.seen.add('display_name');
     c.seen.add('email');
+    const skipped =
+      c.restricted || subjectValue !== undefined
+        ? ['display_name', 'email', 'ref']
+        : ['display_name', 'email'];
+    if (c.restricted || subjectValue !== undefined) c.seen.add('ref');
     return c.tr('mcp_sentence_createUser', {
       who,
-      tail: tailOf(phrasesOf(c, restOf(c, ['display_name', 'email'])), COMMA),
+      tail: tailOf(phrasesOf(c, restOf(c, skipped)), COMMA),
     });
   },
   updateUser: (c) =>
@@ -533,6 +551,7 @@ function personLabel(name, mail) {
  *   raw?: (value: unknown) => string,
  *   group?: (value: unknown) => string,
  *   groupName?: (value: unknown) => string,
+ *   subject?: (value: unknown) => string,
  * }} [options] `stored` is the agents flag the group has now (true, false, null = the name rule),
  *   or undefined when it is not known; it is used only by updateGroup for a rename
  * @returns {string}
@@ -553,6 +572,7 @@ export function describeEntry(item, options = {}) {
     stored: options.stored,
     user: views.user,
     person: views.person,
+    subject: views.subject ?? (() => tr('mcp_part_person_without_account')),
     text: views.text,
     raw: views.raw,
     group: views.group,
@@ -599,14 +619,15 @@ export function restrictedFreeText(value) {
 }
 
 /**
- * A user reference in a restricted mode: a pseudo:/ref: reference shows as it is, except that in
- * ref_only mode a pseudo: value never shows. Anything else is the redacted value.
+ * A user reference in a restricted mode: `self` and a pseudo:/ref: reference show as they are, except
+ * that in ref_only mode a pseudo: value never shows. Anything else is the redacted value.
  * @param {unknown} value
  * @param {'open' | 'pseudo_ref' | 'ref_only'} mode
  * @returns {string}
  */
 export function restrictedUserRef(value, mode) {
   const text = str(value);
+  if (text === 'self') return text;
   if (!REFERENCE.test(text)) return REDACTED;
   if (mode === 'ref_only' && text.startsWith('pseudo:')) return REDACTED;
   return text;
@@ -655,10 +676,11 @@ function groupRefsOf(items) {
 }
 
 /**
- * Sentences for a list of stored entries, in the same order. Open mode shows each person as
- * `name <email>` and each numeric group id as the group's name (both looked up with `callApi`; a
- * reference that cannot be looked up shows as itself). Restricted modes show the caller's own
- * references (`representUser`) and nothing else that identifies a person.
+ * Sentences for a list of entries, in the same order. Open mode shows each person as `name <email>`
+ * and each numeric group id as the group's name (both looked up with `callApi`; a reference that
+ * cannot be looked up shows as itself). Restricted modes make no lookups: the items are the views
+ * of src/mcp/server.js (`restrictedView`), whose references already show as `self`, `pseudo:`,
+ * `ref:` or `redacted`.
  *
  * The lookups are reads for describing only: they are marked internal, so they are not audited.
  * @param {any[]} items
@@ -668,8 +690,8 @@ function groupRefsOf(items) {
  *   callApi?: (op: any, args: { params: Record<string, unknown>, internal?: boolean }) => Promise<{ body: any }>,
  *   getUserOp?: any,
  *   getGroupOp?: any,
- *   representUser?: (value: string) => Promise<string>,
- * }} [options]
+ *   subjects?: Map<string, string>,
+ * }} [options] `subjects`: the text of each `subject:<id>` value (open mode); else the translated text
  * @returns {Promise<string[]>}
  */
 export async function sentencesFor(items, options = {}) {
@@ -688,6 +710,15 @@ export async function sentencesFor(items, options = {}) {
   }
   const views = {
     restricted: !open,
+    // An unlinked person: the label the caller's subjects map gives, else the translated text.
+    subject: (/** @type {unknown} */ value) => {
+      const key = str(value);
+      if (!open) return REDACTED;
+      return (
+        options.subjects?.get(key) ??
+        t(/** @type {any} */ (options.locale ?? 'en'), 'mcp_part_person_without_account')
+      );
+    },
     groupName: (/** @type {unknown} */ value) => groups.get(str(value)) ?? str(value),
     user: (/** @type {unknown} */ value) => {
       const key = str(value);
@@ -814,7 +845,7 @@ async function storedAgentsFor(items, options) {
 /**
  * @param {string} ref
  * @param {'open' | 'pseudo_ref' | 'ref_only'} mode
- * @param {{ callApi?: any, getUserOp?: any, representUser?: (value: string) => Promise<string> }} options
+ * @param {{ callApi?: any, getUserOp?: any }} options
  */
 async function labelFor(ref, mode, options) {
   if (mode === 'open') {
@@ -830,13 +861,8 @@ async function labelFor(ref, mode, options) {
       return ref;
     }
   }
-  if (REFERENCE.test(ref)) return restrictedUserRef(ref, mode);
-  if (!UUID.test(ref) || !options.representUser) return REDACTED;
-  try {
-    return restrictedUserRef(await options.representUser(ref), mode);
-  } catch {
-    return REDACTED;
-  }
+  // Restricted: the view already holds the form each person is shown as (src/mcp/server.js).
+  return restrictedUserRef(ref, mode);
 }
 
 /**

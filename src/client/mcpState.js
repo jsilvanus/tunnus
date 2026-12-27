@@ -14,6 +14,13 @@ import { homedir } from 'node:os';
  *   body: unknown,
  *   stagedAt: string,
  *   stagedBy?: { userId?: string, email?: string, label?: string } | null,
+ *   identity?: {
+ *     session: string | null,
+ *     sessionKey?: string,
+ *     params: Record<string, unknown>,
+ *     body: unknown,
+ *     labels: Record<string, string>,
+ *   } | null,
  * }} StagedAction
  *
  * @typedef {{

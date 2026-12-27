@@ -1,10 +1,63 @@
 /**
  * Helpers shared by the user and group handlers.
  */
+import { randomBytes } from 'node:crypto';
 import { AdminError } from './errors.js';
 import { decodeCursor } from './paging.js';
+import { listingHash } from '../mcp/identity.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Paging of a restricted listing (docs/mcp-unlinkable-identities.md, rule 6): a random order per
+ * listing. The first page draws the seed; a cursor carries the seed, the last sort hash and the
+ * session it was made in, and is refused in any other session or for any other kind of listing.
+ * @param {string | undefined} cursor
+ * @param {string} secret config.keyEncryptionSecret
+ * @param {any} ctx
+ * @returns {{ seed: string, after: string | null, sessionHash: string }}
+ */
+export function listingCursor(cursor, secret, ctx) {
+  const sessionHash = ctx.identitySession?.hash ?? null;
+  if (sessionHash === null) {
+    throw new AdminError(400, 'invalid_request', 'This client keeps no session', [
+      { path: '/cursor', message: 'no identity session' },
+    ]);
+  }
+  if (cursor === undefined) {
+    return { seed: randomBytes(16).toString('hex'), after: null, sessionHash };
+  }
+  const obj = decodeCursor(cursor, secret);
+  if (
+    obj.k !== 'r' ||
+    typeof obj.s !== 'string' ||
+    !/^[0-9a-f]{32}$/.test(obj.s) ||
+    typeof obj.h !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(obj.h) ||
+    obj.x !== sessionHash
+  ) {
+    throw new AdminError(400, 'invalid_request', 'Invalid request', [
+      { path: '/cursor', message: 'not a valid cursor' },
+    ]);
+  }
+  return { seed: obj.s, after: obj.h, sessionHash };
+}
+
+/**
+ * The sort key of one row of a restricted listing, sealed into the next cursor.
+ * A membership row carries `user_id`; a user row carries `id`.
+ * @param {string} seed
+ * @param {string} sessionHash
+ * @returns {(row: { id?: string, user_id?: string }) => Record<string, unknown>}
+ */
+export function listingKeyOf(seed, sessionHash) {
+  return (row) => ({
+    k: 'r',
+    s: seed,
+    h: listingHash(seed, /** @type {string} */ (row.user_id ?? row.id)),
+    x: sessionHash,
+  });
+}
 
 /** @param {string} message */
 export const notFound = (message) => new AdminError(404, 'not_found', message);

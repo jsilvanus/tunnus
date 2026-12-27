@@ -2,8 +2,9 @@ import { activeAdminById } from '../admin/auth.js';
 import { audit } from '../audit.js';
 import { isStaffUser } from './staff.js';
 import { checkEntries } from '../mcp/checks.js';
-import { reasonText } from '../mcp/reasons.js';
+import { reason, reasonText } from '../mcp/reasons.js';
 import { removeDbMcpEntry, runDbMcpSelection } from '../mcp/commitRun.js';
+import { movedLabelEntries } from '../mcp/identity.js';
 import { userRefsOf, sentencesFor } from '../mcp/describe.js';
 import { parseSelection, selectionValue } from '../mcp/entries.js';
 import { clearDbMcpCommitList, getDbMcpState } from '../mcp/dbState.js';
@@ -79,27 +80,83 @@ function isDestructive(item, opsById) {
  * @param {any[]} items
  * @returns {Promise<Map<string, string[]>>} user id -> pseudo: aliases
  */
-async function aliasesByUser(pool, ownerId, items) {
+async function aliasesByUser(pool, ownerId, items, locale = 'en') {
   const ids = userRefsOf(items).filter((id) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id),
   );
+  const subjectIds = items.flatMap(subjectRefsOf).map((value) => value.slice(8));
   /** @type {Map<string, string[]>} */
   const out = new Map();
-  if (ids.length === 0) return out;
-  const { rows } = await pool.query(
-    `SELECT s.tunnus_user_id::text AS user_id, p.pseudonym
-       FROM mcp_identity_subjects s
-       JOIN mcp_pseudonyms p ON p.subject_id = s.id AND p.owner_user_id = s.owner_user_id
-      WHERE s.owner_user_id = $1 AND s.tunnus_user_id = ANY($2::uuid[])
-      ORDER BY p.is_preferred DESC, p.pseudonym`,
-    [ownerId, ids],
-  );
-  for (const row of rows) {
-    const list = out.get(row.user_id) ?? [];
-    list.push(`pseudo:${row.pseudonym}`);
-    out.set(row.user_id, list);
+  if (ids.length > 0) {
+    const { rows } = await pool.query(
+      `SELECT s.tunnus_user_id::text AS user_id, p.pseudonym
+         FROM mcp_identity_subjects s
+         JOIN mcp_pseudonyms p ON p.subject_id = s.id AND p.owner_user_id = s.owner_user_id
+        WHERE s.owner_user_id = $1 AND s.tunnus_user_id = ANY($2::uuid[])
+        ORDER BY p.pseudonym`,
+      [ownerId, ids],
+    );
+    for (const row of rows) {
+      const list = out.get(row.user_id) ?? [];
+      list.push(`pseudo:${row.pseudonym}`);
+      out.set(row.user_id, list);
+    }
+  }
+  if (subjectIds.length > 0) {
+    // An unlinked person of createUser: the owner's label for it, else the subject's label.
+    const { rows } = await pool.query(
+      `SELECT s.id::text AS subject_id, s.label, p.pseudonym
+         FROM mcp_identity_subjects s
+         LEFT JOIN mcp_pseudonyms p ON p.subject_id = s.id AND p.owner_user_id = s.owner_user_id
+        WHERE s.owner_user_id = $1 AND s.id = ANY($2::uuid[])
+        ORDER BY p.pseudonym`,
+      [ownerId, subjectIds],
+    );
+    for (const row of rows) {
+      const key = `subject:${row.subject_id}`;
+      const list = out.get(key) ?? [];
+      if (row.pseudonym) list.push(`pseudo:${row.pseudonym}`);
+      else if (list.length === 0 && row.label) list.push(row.label);
+      out.set(key, list);
+    }
+    for (const id of subjectIds) {
+      const key = `subject:${id}`;
+      if (!out.get(key)?.length) {
+        out.set(key, [t(/** @type {any} */ (locale), 'mcp_part_person_without_account')]);
+      }
+    }
   }
   return out;
+}
+
+/**
+ * The text of each `subject:<id>` value of the items for a sentence: the owner's label for it, else
+ * the subject's label, else the translated text (aliasesByUser). Never the raw value.
+ * @param {Map<string, string[]>} aliases
+ * @param {any[]} items
+ * @param {string} locale
+ * @returns {Map<string, string>}
+ */
+function subjectNamesFor(aliases, items, locale) {
+  /** @type {Map<string, string>} */
+  const names = new Map();
+  for (const ref of items.flatMap(subjectRefsOf)) {
+    names.set(
+      ref,
+      aliases.get(ref)?.[0] ?? t(/** @type {any} */ (locale), 'mcp_part_person_without_account'),
+    );
+  }
+  return names;
+}
+
+/**
+ * The `subject:<id>` values of an entry (a createUser that links an unlinked identity).
+ * @param {any} item
+ * @returns {string[]}
+ */
+function subjectRefsOf(item) {
+  const ref = item?.body?.ref;
+  return typeof ref === 'string' && ref.startsWith('subject:') ? [ref] : [];
 }
 
 /**
@@ -119,17 +176,20 @@ async function loadView(deps, acct, ctx, { ticked = null } = {}) {
     : undefined;
   const list = state.commitList;
   const getUserOp = opsById.get('getUser');
+  const aliases = await aliasesByUser(pool, acct.user.id, list, ctx.locale);
   const sentences = await sentencesFor(list, {
     locale: ctx.locale,
     mode: 'open',
     callApi,
     getUserOp,
     getGroupOp: opsById.get('getGroup'),
+    subjects: subjectNamesFor(aliases, list, ctx.locale),
   });
   const checks = canRun
     ? await checkEntries(list, { spec, callApi })
     : list.map(() => /** @type {const} */ ({ ok: true, reasons: [], dependsOn: [] }));
-  const aliases = await aliasesByUser(pool, acct.user.id, list);
+  // An entry whose label moved to another person does not run: it is shown, and cannot be ticked.
+  const moved = await movedLabelEntries(pool, acct.user.id, list);
 
   /** @type {Map<number, number[]>} */
   const neededBy = new Map();
@@ -139,16 +199,17 @@ async function loadView(deps, acct, ctx, { ticked = null } = {}) {
 
   const entries = list.map((/** @type {any} */ item, /** @type {number} */ i) => {
     const check = checks[i];
-    const users = userRefsOf([item]);
+    const users = [...userRefsOf([item]), ...subjectRefsOf(item)];
     const names = users.flatMap((u) => aliases.get(u) ?? []);
-    const ok = check.ok;
+    const isMoved = moved.has(item.id);
+    const ok = check.ok && !isMoved;
     return {
       id: item.id,
       number: i + 1,
       sentence: sentences[i],
       value: selectionValue(item),
       ok,
-      reasons: check.reasons,
+      reasons: isMoved ? [...check.reasons, reason('check_label_moved')] : check.reasons,
       needs: check.dependsOn.map((k) => k + 1),
       neededBy: neededBy.get(i) ?? [],
       tick: ok && canRun && (ticked === null ? true : ticked.includes(item.id)),
@@ -279,13 +340,18 @@ export function registerChangesRoutes(router, deps) {
         spec: deps.spec,
         callApi,
         opsById: deps.opsById,
-        describeItems: (items) =>
+        describeItems: async (items) =>
           sentencesFor(items, {
             locale: ctx.locale,
             mode: 'open',
             callApi,
             getUserOp: deps.opsById.get('getUser'),
             getGroupOp: deps.opsById.get('getGroup'),
+            subjects: subjectNamesFor(
+              await aliasesByUser(pool, acct.user.id, items, ctx.locale),
+              items,
+              ctx.locale,
+            ),
           }),
         ip: req.ip ?? null,
         actorUserId: acct.user.id,

@@ -4,7 +4,6 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { loadSpec } from '../src/admin/spec.js';
 import { audit } from '../src/audit.js';
 import { clientOperations } from '../src/client/operations.js';
-import { createApiClient } from '../src/client/http.js';
 import {
   clearDbMcpCommitList,
   executeDbMcpCommitList,
@@ -21,6 +20,7 @@ import {
 import { createMcpServer } from '../src/mcp/server.js';
 import { seal } from '../src/web/sealed.js';
 import { startAdmin } from './helpers/admin.js';
+import { internalCall } from './helpers/internalCall.js';
 
 const spec = loadSpec();
 const opsById = new Map(clientOperations(spec).map((o) => [o.operationId, o]));
@@ -37,7 +37,14 @@ let scope;
 let personId;
 
 /**
- * One JSON-RPC request to the hosted endpoint, with the admin token.
+ * The MCP session of this test's client: the `Mcp-Session-Id` that the last `initialize` answered.
+ * References work only with it (docs/mcp-unlinkable-identities.md, sessions).
+ * @type {string | null}
+ */
+let sessionId = null;
+
+/**
+ * One JSON-RPC request to the hosted endpoint, with the admin token and the session header.
  * @param {string} method
  * @param {Record<string, unknown>} params
  * @param {string | null} [token]
@@ -49,12 +56,23 @@ async function rpc(method, params, token = t.token) {
     accept: 'application/json, text/event-stream',
   };
   if (token) headers.authorization = `Bearer ${token}`;
+  if (sessionId && method !== 'initialize') headers['mcp-session-id'] = sessionId;
   const res = await fetch(`${t.issuer}/mcp`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
+  if (method === 'initialize') sessionId = res.headers.get('mcp-session-id');
   return { status: res.status, body: /** @type {any} */ (await res.json()) };
+}
+
+/** Start this test's MCP session (`initialize`). */
+async function startSession() {
+  await rpc('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'app-integration-test', version: '0.0.0' },
+  });
 }
 
 /**
@@ -123,6 +141,7 @@ afterAll(async () => {
 describe.each(['pseudo_ref', 'ref_only'])('restricted identity mode %s over POST /mcp', (mode) => {
   beforeAll(async () => {
     await setMode(/** @type {any} */ (mode));
+    await startSession();
   });
   afterAll(async () => {
     await setMode('open');
@@ -137,7 +156,8 @@ describe.each(['pseudo_ref', 'ref_only'])('restricted identity mode %s over POST
     expect(ids.length).toBeGreaterThan(1);
     for (const id of ids) {
       expect(id).not.toBe('redacted');
-      expect(id).toMatch(/^(pseudo|ref):/);
+      // A listing gives references of this session, or `self` for the owner.
+      expect(id).toMatch(/^(ref:|self$)/);
     }
     const text = textOf(result);
     expect(text).not.toContain(personId);
@@ -160,7 +180,8 @@ describe.each(['pseudo_ref', 'ref_only'])('restricted identity mode %s over POST
     const res = await t.api('GET', '/users');
     expect(res.status).toBe(200);
     const ids = res.body.items.map((/** @type {any} */ i) => i.id);
-    for (const id of ids) expect(id).toMatch(/^(pseudo|ref):/);
+    // The owner is shown as self; everyone else as a label or a reference (docs/mcp-unlinkable-identities.md).
+    for (const id of ids) expect(id).toMatch(/^(pseudo|ref):|^self$/);
     expect(JSON.stringify(res.body)).not.toContain(PERSON_EMAIL);
   });
 
@@ -211,7 +232,6 @@ describe.each(['pseudo_ref', 'ref_only'])('restricted identity mode %s over POST
         ownerUserId: t.adminId,
         subjectId: subject.id,
         pseudonym: 'Ext Alias',
-        preferred: true,
       });
       ref = 'pseudo:Ext Alias';
     } else {
@@ -232,7 +252,7 @@ describe.each(['pseudo_ref', 'ref_only'])('restricted identity mode %s over POST
     await setDbMcpLock(t.pool, { userId: t.adminId, locked: true });
     const result = await executeDbMcpCommitList(t.pool, {
       userId: t.adminId,
-      callApi: (op, args) => createApiClient({ url: t.issuer, token: t.token }).call(op, args),
+      callApi: internalCall(t),
       opsById,
     });
     expect(result.ok, result.ok ? '' : result.error).toBe(true);
@@ -249,11 +269,11 @@ describe.each(['pseudo_ref', 'ref_only'])('restricted identity mode %s over POST
 describe('pseudonyms over POST /mcp (pseudo_ref)', () => {
   beforeAll(async () => {
     await setMode('pseudo_ref');
+    await startSession();
     await addMcpPseudonym(t.pool, {
       ownerUserId: t.adminId,
       subjectId: await personSubjectId(),
       pseudonym: 'Person Alias',
-      preferred: true,
     });
   });
   afterAll(async () => {
@@ -267,9 +287,10 @@ describe('pseudonyms over POST /mcp (pseudo_ref)', () => {
     const groups = await callTool('listUserGroups', { userId: 'pseudo:Person Alias' });
     expect(groups.isError, textOf(groups)).toBeFalsy();
     const list = await callTool('listUsers', {});
-    expect(list.structuredContent.items.map((/** @type {any} */ i) => i.id)).toContain(
-      'pseudo:Person Alias',
-    );
+    // A listing never gives a pseudonym: the person is shown as a reference of this session.
+    const ids = list.structuredContent.items.map((/** @type {any} */ i) => i.id);
+    expect(ids.some((/** @type {string} */ id) => id.startsWith('pseudo:'))).toBe(false);
+    expect(ids.some((/** @type {string} */ id) => id.startsWith('ref:'))).toBe(true);
   });
 });
 

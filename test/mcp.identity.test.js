@@ -25,41 +25,87 @@ const USER = {
   groups: [],
 };
 
+/** The subject id behind the test person's label. */
+const SUBJECT = 'b1c2d3e4-0000-4000-8000-000000000001';
+
+/**
+ * The identity object the hosted endpoint gives the server (src/mcp/http.js, src/mcp/identity.js):
+ * `begin()` gives one object per tool call, with the forms of that call only.
+ * @param {string} mode
+ */
+function identityFor(mode) {
+  /** @type {any[]} */
+  const recorded = [];
+  const identity = {
+    mode,
+    sessionHash: 'session-a',
+    begin: () => {
+      /** @type {Map<string, string>} */
+      const labels = new Map();
+      /** @type {{ userId: string, pseudonymId: string }[]} */
+      const lookups = [];
+      /** @type {Map<string, string>} */
+      const forms = new Map();
+      return {
+        mode,
+        sessionHash: 'session-a',
+        labels,
+        lookups,
+        /** @param {string} value @param {{ allowUnlinked?: boolean }} [options] */
+        resolveUser: async (value, options) => {
+          if (options?.allowUnlinked) {
+            if (value === 'pseudo:Unlinked Person' || value === 'ref:' + 'B'.repeat(43)) {
+              return 'subject:' + SUBJECT.replace('0001', '0002');
+            }
+            if (value === 'pseudo:Linked Person') {
+              const err = new Error('This identity is already linked to a Tunnus account');
+              /** @type {any} */ (err).code = 'target_already_linked';
+              throw err;
+            }
+          }
+          if (mode === 'ref_only' && value.startsWith('pseudo:'))
+            throw new Error('invalid reference');
+          if (value === 'pseudo:Person B') {
+            labels.set(value, SUBJECT);
+            lookups.push({ userId: USER_ID, pseudonymId: 'p-1' });
+            forms.set(USER_ID, value);
+            return USER_ID;
+          }
+          if (value === 'ref:' + 'A'.repeat(43)) {
+            forms.set(USER_ID, value);
+            return USER_ID;
+          }
+          throw new Error('invalid reference');
+        },
+        /** @param {string} userId @param {{ listing?: boolean }} [options] */
+        representUser: async (userId, options = {}) => {
+          expect(userId).toBe(USER_ID);
+          if (!options.listing && forms.has(userId))
+            return /** @type {string} */ (forms.get(userId));
+          return 'ref:' + 'A'.repeat(43);
+        },
+      };
+    },
+    currentLabels: async () => new Map([['pseudo:Person B', SUBJECT]]),
+    /** @param {any} lookup */
+    recordLookup: async (lookup) => {
+      recorded.push(lookup);
+    },
+  };
+  return { identity, recorded };
+}
+
 /**
  * @param {{ mode?: string, callApi?: (op: any, args: any) => Promise<any>, state?: any }} [opts]
- * @returns {Promise<{ client: any, server: any }>}
+ * @returns {Promise<{ client: any, server: any, recorded: any[] }>}
  */
 async function connect({ mode, callApi, state } = {}) {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  /** @type {any} */
-  const identity = {
-    mode,
-    resolveUser: async (
-      /** @type {string} */ value,
-      /** @type {{ allowUnlinked?: boolean }} */ options,
-    ) => {
-      if (options?.allowUnlinked) {
-        if (value === 'pseudo:Unlinked Person' || value === 'ref:' + 'B'.repeat(43)) {
-          return value;
-        }
-        if (value === 'pseudo:Linked Person') {
-          const err = new Error('This identity is already linked to a Tunnus account');
-          /** @type {any} */ (err).code = 'target_already_linked';
-          throw err;
-        }
-      }
-      if (value === 'pseudo:Person B' || value === 'ref:' + 'A'.repeat(43)) return USER_ID;
-      throw new Error('invalid reference');
-    },
-    representUser: async (/** @type {string} */ value) => {
-      expect(value).toBe(USER_ID);
-      return mode === 'ref_only' ? 'ref:' + 'A'.repeat(43) : 'pseudo:Person B';
-    },
-  };
+  const { identity, recorded } = identityFor(/** @type {any} */ (mode));
   const server = createMcpServer({
     spec,
     callApi: /** @type {any} */ (callApi),
-    identity,
+    identity: mode === undefined || mode === 'open' ? null : /** @type {any} */ (identity),
     state: state ?? {
       mode: 'commit-list',
       fixedTimeUntil: null,
@@ -70,18 +116,18 @@ async function connect({ mode, callApi, state } = {}) {
   await server.connect(serverTransport);
   const client = new Client({ name: 'identity-test', version: '1.0.0' });
   await client.connect(clientTransport);
-  return { client, server };
+  return { client, server, recorded };
 }
 
 describe('MCP restricted identity modes', () => {
-  it('projects user records to the preferred pseudonym and removes direct identity fields', async () => {
+  it('projects user records to a reference of the session, never to a pseudonym', async () => {
     const { client } = await connect({
       mode: 'pseudo_ref',
       callApi: async () => ({ status: 200, body: { items: [USER], next_cursor: null } }),
     });
     const result = await client.callTool({ name: 'listUsers', arguments: {} });
     expect(result.structuredContent.items[0]).toMatchObject({
-      id: 'pseudo:Person B',
+      id: 'ref:' + 'A'.repeat(43),
       status: 'active',
       is_admin: false,
     });
@@ -164,13 +210,25 @@ describe('MCP restricted identity modes', () => {
     expect(good.structuredContent).not.toHaveProperty('email');
   });
 
-  it('keeps getMe as the full-profile exception', async () => {
+  it('gives getMe in the restricted shape: self, no contact details', async () => {
+    const restrictedMe = {
+      user: {
+        id: 'self',
+        is_self: true,
+        account_type: 'person',
+        status: 'active',
+        is_admin: false,
+        groups: [],
+      },
+      identity_mode: 'ref_only',
+    };
     const { client } = await connect({
       mode: 'ref_only',
-      callApi: async () => ({ status: 200, body: { user: USER } }),
+      callApi: async () => ({ status: 200, body: restrictedMe }),
     });
     const result = await client.callTool({ name: 'getMe', arguments: {} });
-    expect(result.structuredContent.user).toEqual(USER);
+    expect(result.structuredContent).toEqual(restrictedMe);
+    expect(JSON.stringify(result)).not.toContain('person@example.org');
   });
 
   it('projects user identifiers in staged action previews', async () => {
@@ -188,6 +246,13 @@ describe('MCP restricted identity modes', () => {
           params: { userId: USER_ID },
           stagedBy: { userId: USER_ID, email: 'private@example.org', label: 'OAuth' },
           stagedAt: '2026-01-01T00:00:00.000Z',
+          // Staged by the restricted endpoint: the form the client used, and the label's subject.
+          identity: {
+            session: 'session-a',
+            params: { userId: 'pseudo:Person B' },
+            body: undefined,
+            labels: { 'pseudo:Person B': SUBJECT },
+          },
         },
       ],
     };
@@ -199,7 +264,8 @@ describe('MCP restricted identity modes', () => {
     const result = await client.callTool({ name: 'getCommitList', arguments: {} });
     const item = result.structuredContent.commitList[0];
     expect(item.params.userId).toBe('pseudo:Person B');
-    expect(item.stagedBy).toEqual({ label: 'OAuth' });
+    // Restricted answers: stagedBy is always `MCP client` (docs/mcp-unlinkable-identities.md).
+    expect(item.stagedBy).toEqual({ label: 'MCP client' });
     expect(JSON.stringify(item)).not.toContain(USER_ID);
     expect(JSON.stringify(item)).not.toContain('private@example.org');
   });
@@ -267,7 +333,7 @@ describe('MCP restricted identity modes', () => {
     expect(createUserTool).toBeDefined();
     expect(createUserTool.inputSchema.properties.body.properties).toHaveProperty('ref');
     expect(createUserTool.inputSchema.properties.body.properties.ref.description).toContain(
-      'pseudo:<alias>',
+      'pseudo:<label>',
     );
 
     /** @type {any} */
@@ -291,7 +357,9 @@ describe('MCP restricted identity modes', () => {
     });
     expect(res.structuredContent.staged).toBe(true);
     expect(state.commitList).toHaveLength(1);
-    expect(state.commitList[0].body.ref).toBe('pseudo:Unlinked Person');
+    // The stored entry holds the subject, not the form the client wrote.
+    expect(state.commitList[0].body.ref).toMatch(/^subject:[0-9a-f-]{36}$/);
+    expect(state.commitList[0].identity.body.ref).toBe('pseudo:Unlinked Person');
 
     const errRes = await client.callTool({
       name: 'createUser',

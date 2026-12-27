@@ -9,6 +9,11 @@ import {
   stageDbMcpAction,
 } from '../src/mcp/dbState.js';
 import { csrfToken, seal } from '../src/web/sealed.js';
+import {
+  addMcpPseudonym,
+  createMcpIdentitySubject,
+  ensureMcpIdentitySubject,
+} from '../src/mcp/identity.js';
 import { startAdmin } from './helpers/admin.js';
 
 // The Changes page (<base>/account/changes): the web view and run of a selection of staged entries,
@@ -336,5 +341,86 @@ describe('after a run: the redirect shows its result, and only to its account', 
     const html = await page.text();
     expect(html).not.toContain('<b>hello</b>');
     expect(html).not.toContain('<i>x</i>');
+  });
+});
+
+describe('Changes page: people who are not shown as ids', () => {
+  const scope = () => ({
+    ownerUserId: adminId,
+    authKind: /** @type {const} */ ('oauth'),
+    authClientKey: 'changes-page-it',
+  });
+
+  it('names an unlinked person by the owner label, else the subject label, else the translated text', async () => {
+    await reset();
+    const labelled = await createMcpIdentitySubject(t.pool, {
+      ownerUserId: adminId,
+      label: 'Subject Label',
+    });
+    const withLabel = await createMcpIdentitySubject(t.pool, { ownerUserId: adminId, label: '' });
+    const bare = await createMcpIdentitySubject(t.pool, { ownerUserId: adminId, label: '' });
+    await addMcpPseudonym(t.pool, {
+      ownerUserId: adminId,
+      subjectId: withLabel.id,
+      pseudonym: 'Operator 9',
+    });
+    await stage(
+      action('createUser', { body: { ref: `subject:${labelled.id}`, display_name: 'Hidden' } }),
+    );
+    await stage(action('createUser', { body: { ref: `subject:${withLabel.id}` } }));
+    await stage(action('createUser', { body: { ref: `subject:${bare.id}` } }));
+    const html = await (await get('/account/changes', adminId)).text();
+    expect(html).toContain('Create user Subject Label');
+    expect(html).toContain('Create user pseudo:Operator 9');
+    expect(html).toContain('Create user a person without an account');
+    // The sentences show no raw value; the JSON detail under each entry keeps the staged text as written.
+    expect(html.match(/Create user[^<]*/g)?.some((x) => x.includes('subject:'))).toBeFalsy();
+    await reset();
+  });
+
+  it('a moved label: its reason is shown and its box cannot be ticked', async () => {
+    await reset();
+    const holder = await createMcpIdentitySubject(t.pool, { ownerUserId: adminId, label: '' });
+    const other = await createMcpIdentitySubject(t.pool, { ownerUserId: adminId, label: '' });
+    await addMcpPseudonym(t.pool, {
+      ownerUserId: adminId,
+      subjectId: holder.id,
+      pseudonym: 'Operator 2',
+    });
+    const moved = await stage({
+      ...action('deleteUser', { params: { userId: plainUserId } }),
+      identity: {
+        session: null,
+        sessionKey: null,
+        params: {},
+        body: undefined,
+        labels: { 'pseudo:Operator 2': other.id },
+      },
+    });
+    const html = await (await get('/account/changes', adminId)).text();
+    expect(html).toContain('The label now belongs to another person. Stage the change again.');
+    const box = html.match(new RegExp(`<input[^>]*value="${moved.id}:[^"]*"[^>]*>`));
+    expect(box?.[0]).toContain(' disabled');
+    expect(box?.[0]).not.toContain(' checked');
+    await reset();
+  });
+
+  it('an ordinary entry staged by a label still shows the real person', async () => {
+    await reset();
+    const person = await t.api('POST', '/users', {
+      body: { email: 'changes.person@example.org', display_name: 'Changes Person' },
+    });
+    expect(person.status).toBe(201);
+    const subject = await ensureMcpIdentitySubject(t.pool, scope(), person.body.id);
+    await addMcpPseudonym(t.pool, {
+      ownerUserId: adminId,
+      subjectId: subject.id,
+      pseudonym: 'Operator 3',
+    });
+    await stage(action('deleteUser', { params: { userId: person.body.id } }));
+    const html = await (await get('/account/changes', adminId)).text();
+    expect(html).toContain('changes.person@example.org');
+    await reset();
+    await t.api('DELETE', `/users/${person.body.id}`);
   });
 });

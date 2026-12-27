@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { parseArgs } from 'node:util';
@@ -9,7 +10,14 @@ import { createApiClient } from '../src/client/http.js';
 import { createMcpHttpApp } from '../src/mcp/http.js';
 import { createMcpJwtVerifier } from '../src/mcp/oauth.js';
 import { createMcpServer } from '../src/mcp/server.js';
+import { hashIdentitySession } from '../src/mcp/identity.js';
+import {
+  createRemoteModeOf,
+  createRemoteTokenResolver,
+  identityModeOfMe,
+} from '../src/mcp/remote.js';
 import { resolveMcpStatePath } from '../src/client/mcpState.js';
+import { clientOperations } from '../src/client/operations.js';
 
 const USAGE = `Usage:
   tunnus-mcp [--url <url>] [--config <file>] [--token-file <file>] [--spec <file>]
@@ -81,6 +89,7 @@ async function main() {
       return usageError('MCP_PORT must be a port number');
     }
     const publicUrl = (env.MCP_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
+    const identityModeOfToken = createRemoteModeOf({ url: config.url });
     const oauth =
       env.MCP_OAUTH_ENABLED === 'true' || publicUrl
         ? (() => {
@@ -110,41 +119,21 @@ async function main() {
                 });
                 return res.ok;
               },
+              identityModeOf: identityModeOfToken,
             };
           })()
         : undefined;
     // This process has no database, so a tun_ token is verified remotely: GET /me answers 200 only
     // for an active admin token, and its body names the user and the token. Any other outcome
     // (refusal, missing fields, network error) refuses the request.
-    /**
-     * @param {string} token
-     * @returns {Promise<
-     *   | { ok: true, user: { id: string, email?: string }, token: { id: string, label?: string } }
-     *   | { ok: false, reason: string }
-     * >}
-     */
-    const resolveTokenUser = async (token) => {
-      try {
-        const res = await fetch(`${config.url}/admin/api/v1/me`, {
-          headers: { authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) return { ok: false, reason: 'invalid_token' };
-        const body = /** @type {any} */ (await res.json());
-        const user = body?.user;
-        const tokenInfo = body?.token;
-        if (typeof user?.id !== 'string' || typeof tokenInfo?.id !== 'string') {
-          return { ok: false, reason: 'invalid_token' };
-        }
-        return {
-          ok: true,
-          user: { id: user.id, email: user.email },
-          token: { id: tokenInfo.id, label: tokenInfo.label },
-        };
-      } catch {
-        return { ok: false, reason: 'invalid_token' };
-      }
-    };
-    const app = createMcpHttpApp({ spec, url: config.url, oauth, resolveTokenUser });
+    const resolveTokenUser = createRemoteTokenResolver({ url: config.url });
+    const app = createMcpHttpApp({
+      spec,
+      url: config.url,
+      oauth,
+      resolveTokenUser,
+      remoteIdentity: true,
+    });
     app.listen(port, host, () => {
       process.stderr.write(`tunnus-mcp listening on http://${host}:${port}/mcp\n`);
     });
@@ -156,7 +145,36 @@ async function main() {
       'No admin token. Set TUNNUS_ADMIN_TOKEN, pass --token-file, or add "token" to the config file.',
     );
   }
-  const client = createApiClient({ url: config.url, token: config.token });
+  // One session key per process. It is sent to the API only in a restricted identity mode, so that
+  // an open-mode run makes the same calls as before. The API maps and projects; this process stages.
+  const sessionKey = randomUUID();
+  /** @type {Record<string, string>} */
+  const identityHeaders = {};
+  const client = createApiClient({
+    url: config.url,
+    token: config.token,
+    headers: identityHeaders,
+  });
+  /** @type {import('../src/mcp/server.js').RemoteIdentity | null} */
+  let remoteIdentity = null;
+  try {
+    const getMe = clientOperations(spec).find((op) => op.operationId === 'getMe');
+    if (!getMe) throw new Error('the spec has no getMe operation');
+    const me = await client.call(getMe, { params: {} });
+    const mode = identityModeOfMe(me.body);
+    if (mode !== 'open') {
+      identityHeaders['Tunnus-Identity-Session'] = sessionKey;
+      remoteIdentity = {
+        mode: /** @type {'pseudo_ref' | 'ref_only'} */ (mode),
+        sessionHash: hashIdentitySession(sessionKey),
+        sessionKey,
+      };
+    }
+  } catch (/** @type {any} */ err) {
+    process.stderr.write(
+      `warning: could not read the identity mode (${err?.message ?? err}); running in open mode\n`,
+    );
+  }
   const statePath = resolveMcpStatePath({
     env,
     configPath: config.configPath,
@@ -167,6 +185,7 @@ async function main() {
     callApi: (op, args) => client.call(op, args),
     statePath,
     readFile,
+    remoteIdentity,
   });
   await server.connect(new StdioServerTransport());
   return 0;

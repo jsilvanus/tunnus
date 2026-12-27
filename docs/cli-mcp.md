@@ -71,3 +71,16 @@ The hosted endpoint (`/mcp` in the server) keeps its commit list in the database
   `groups grant`, `users delete --yes`, an API error and exit codes; MCP
   through the SDK `Client` over an in-memory transport, one call to every
   exposed tool; MCP HTTP with and without a bearer token.
+
+## Restricted identity modes and the local program
+
+The owner sets a mode per credential (`open`, `pseudo_ref`, `ref_only`); see [unlinkable identities](mcp-unlinkable-identities.md) for the rules and what an MCP client must do. `open` behaves as before.
+
+- **Local program (`tunnus-mcp`).** It sends one random session key per process (stdio) as `Tunnus-Identity-Session`, and only in a restricted mode. The admin API maps references and projects answers; the program restricts its tools and descriptions, and stages. Entries it stages keep the arguments as written, plus `identity: { session, sessionKey, params, body, labels: {} }`. The session key is needed to run them: `tunnus mcp commit` sends each entry's key with that entry. It is kept in the state file (same permissions as before) and is never printed by `tunnus mcp list`, `status` or `commit`.
+- **`--http`.** Each request asks the API for its credential's mode. A client's `Mcp-Session-Id` becomes the session key (a new one on `initialize`); a request without one gets a random key for that request. Without a restricted mode nothing is sent. The state file is still shared by all users of one local `--http` process, as before.
+- **If the mode cannot be read** at start (`/me` fails), the stdio program runs in `open` and writes a warning to stderr; the API still enforces the mode for every call.
+- **Restricted commit list (local).** `getCommitList` shows references only from this process's session, `pseudo:` values as written (the program cannot compare labels), and everything else as the restricted view. Entries are checked with the same masking of earlier entries as the hosted endpoint.
+- **Not in restricted modes:** `executeCommitList` (run the list on the Changes page or with `tunnus mcp commit`), direct execution in a fixed-time window (the change is staged), and the hidden tools and parameters.
+- **Limit.** A label is resolved when an entry runs, not when it is staged: the moved-label check does not exist locally (see the spec, "Links that cannot be closed").
+
+**CLI.** `TUNNUS_IDENTITY_SESSION` is sent as `Tunnus-Identity-Session` on the CLI's API calls. Unset, nothing is sent (the API then uses the credential's default session, renewed every 24 hours). `tunnus whoami` in a restricted mode shows `user.id: self` and the mode; `tunnus pseudonyms list` prints the labels with their exact `value` and spoken forms as a table, and nothing for the owner's own subject.

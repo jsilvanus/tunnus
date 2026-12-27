@@ -106,7 +106,18 @@ export function createSpecValidators(spec, operations) {
         return [status, schema ? plain.compile(rewriteRefs(schema)) : null];
       }),
     );
+    const rawRestricted = spec.paths?.[op.path]?.[op.method]?.['x-tunnus-restricted-response'];
+    const restrictedValidator = rawRestricted ? plain.compile(rewriteRefs(rawRestricted)) : null;
     byOperation.set(op.operationId, {
+      /**
+       * The restricted-mode answer, checked against x-tunnus-restricted-response. Null when the
+       * operation has no restricted schema.
+       * @param {unknown} data
+       * @returns {CheckResult | null}
+       */
+      restrictedResponse: restrictedValidator
+        ? (/** @type {unknown} */ data) => check(restrictedValidator, data)
+        : null,
       /** @param {Record<string, unknown>} data @returns {CheckResult} */
       params: check.bind(
         null,

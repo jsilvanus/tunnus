@@ -37,9 +37,16 @@ export function describeApiError(err) {
 
 /**
  * HTTP client for the admin API at `<url>/admin/api/v1`. Holds no state besides the URL and token.
- * @param {{ url: string, token?: string, fetch?: typeof globalThis.fetch, admin?: any }} options
+ * @param {{ url: string, token?: string, fetch?: typeof globalThis.fetch, admin?: any, headers?: Record<string, string> }} options
+ *   `headers`: extra static headers for every call (the hosted endpoint sends its session key).
  */
-export function createApiClient({ url, token, fetch = globalThis.fetch, admin }) {
+export function createApiClient({
+  url,
+  token,
+  fetch = globalThis.fetch,
+  admin,
+  headers: extra = {},
+}) {
   const base = `${url.replace(/\/+$/, '')}/admin/api/v1`;
   return {
     /**
@@ -68,7 +75,7 @@ export function createApiClient({ url, token, fetch = globalThis.fetch, admin })
       const query = search.toString();
 
       /** @type {Record<string, string>} */
-      const headers = { accept: 'application/json' };
+      const headers = { accept: 'application/json', ...extra };
       if (token) headers.authorization = `Bearer ${token}`;
       let payload;
       if (op.bodySchema && body !== undefined) {

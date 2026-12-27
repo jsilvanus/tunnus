@@ -150,3 +150,16 @@ Errors use the usual shape, for example:
   }
 }
 ```
+
+## Restricted MCP identity modes (0.19.0)
+
+The admin API answers the MCP credentials of a restricted mode (`pseudo_ref`, `ref_only`) with restricted records; the rules are in [unlinkable identities](mcp-unlinkable-identities.md). For a caller in such a mode:
+
+- **Session.** The header `Tunnus-Identity-Session` (up to 200 characters) is the session of the references: the same key gives the same references, another key gives others. Without it, the credential's default session is used, renewed every 24 hours. Use it to separate clients.
+- **Answers.** A user in a listing is `{ id, is_self (only when true), account_type, status, is_admin, has_signed_in }`; one user adds `groups`; a user named by pseudonym is `{ id, status, groups }`. Memberships have no `granted_at`/`granted_by`. `getMe` is `{ user: { id: 'self', is_self: true, account_type, status, is_admin, groups }, identity_mode }` with no token. Audit events show `by_self` in place of the actor, and only `status`/`error` in `details`; `target_id` only for groups, group rules, clients, services and signing keys.
+- **Random order.** The first page of a listing draws a seed; a cursor carries it and is refused in another session.
+- **Refused in these modes (403 `forbidden`):** `listAdminTokens`, `createAdminToken`, `listInvitations`, `enableUserTotp`.
+- **Hidden parameters (400 `invalid_request` when sent):** `listUsers` `owner`, `account_type`, `activates_after/before`, `disables_after/before`; `listAuditEvents` `actor_user_id`, `target_id`.
+- **Pseudonym lookups** (a read that names a person by a `pseudo:` value) write an audit event `mcp.pseudonym_lookup` (actor, target user, `operation`, `pseudonym_id`). If it cannot be written, the read fails.
+- **`GET /pseudonyms`** (`listPseudonyms`, restricted only) gives `{ items: [{ label, value, spoken_forms }] }` sorted by label, without the owner's own subject. It is empty in `ref_only`.
+- **Email in strings.** An e-mail address left in any string of a restricted answer becomes `redacted`.

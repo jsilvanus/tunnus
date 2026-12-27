@@ -1591,7 +1591,6 @@ export function createAccountRouter({
         ownerUserId: acct.user.id,
         subjectId: String(req.body.subjectId ?? ''),
         pseudonym: String(req.body.pseudonym ?? ''),
-        preferred: req.body.preferred === 'true',
       });
       identityRedirect(res, 'Pseudonym added.');
     } catch {

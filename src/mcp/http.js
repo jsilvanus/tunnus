@@ -2,11 +2,12 @@ import express from 'express';
 import { createApiClient } from '../client/http.js';
 import { createMcpServer } from './server.js';
 import {
+  createIdentityContext,
   getMcpIdentitySettings,
-  representMcpUser,
-  resolveMcpSubjectReference,
-  resolveMcpUserReference,
+  hashIdentitySession,
+  recordPseudonymLookup,
 } from './identity.js';
+import { randomUUID } from 'node:crypto';
 import { protectedResourceMetadata, wwwAuthenticate } from './oauth.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 
@@ -21,6 +22,25 @@ const TOKEN = /^tun_[A-Za-z0-9_-]{43}$/;
  *   isActiveAdmin: (userId: string, token: string) => Promise<boolean>,
  * }} McpOAuthOptions
  */
+
+/**
+ * The client's session key from `Mcp-Session-Id`: null when missing or over 200 characters.
+ * @param {unknown} header
+ */
+function sessionKeyOf(header) {
+  return typeof header === 'string' && header.length > 0 && header.length <= 200 ? header : null;
+}
+
+/**
+ * True for a JSON-RPC `initialize` request, alone or inside a batch.
+ * @param {unknown} body
+ */
+function holdsInitialize(body) {
+  const items = Array.isArray(body) ? body : [body];
+  return items.some(
+    (item) => item !== null && typeof item === 'object' && item.method === 'initialize',
+  );
+}
 
 /**
  * @param {import('express').Response} res
@@ -49,10 +69,13 @@ function sendError(res, status, code, message) {
  *   accountUrl?: string,
  *   identityPool?: import('pg').Pool,
  *   resolveTokenUser?: (token: string) => Promise<
- *     | { ok: true, user: { id: string, email?: string }, token?: { id: string, label?: string }, label?: string }
+ *     | { ok: true, user: { id: string, email?: string }, token?: { id: string, label?: string }, label?: string, identityMode?: string }
  *     | { ok: false, reason: string }
  *   >,
- * }} options
+ *   remoteIdentity?: boolean,
+ * }} options `remoteIdentity` (the local program, no database): the identity mode of each credential
+ *   comes from the admin API (`resolveTokenUser`, or `oauth.identityModeOf`), and the API maps the
+ *   references with the session key sent in `Tunnus-Identity-Session`.
  */
 export function createMcpHttpApp({
   spec,
@@ -66,6 +89,7 @@ export function createMcpHttpApp({
   accountUrl,
   identityPool,
   resolveTokenUser,
+  remoteIdentity = false,
 }) {
   const app = express();
   app.disable('x-powered-by');
@@ -116,6 +140,7 @@ export function createMcpHttpApp({
         if (!found.ok) return void sendUnauthorized(res, 'invalid_token');
         res.locals.token = token;
         res.locals.user = found.user;
+        res.locals.identityMode = found.identityMode ?? 'open';
         res.locals.identityScope = {
           ownerUserId: found.user.id,
           authKind: 'admin_token',
@@ -150,6 +175,9 @@ export function createMcpHttpApp({
         authKind: 'oauth',
         authClientKey: verified.claims.client_id,
       };
+      res.locals.identityMode = remoteIdentity
+        ? await /** @type {any} */ (oauth).identityModeOf(token)
+        : 'open';
       res.locals.token = token;
       res.locals.user = { id: verified.sub };
       res.locals.actor = {
@@ -163,33 +191,53 @@ export function createMcpHttpApp({
   };
 
   app.post('/mcp', authenticate, express.json({ limit: '1mb' }), async (req, res) => {
-    const client = createApiClient({ url, token: res.locals.token, fetch });
+    // A new session on every `initialize`, whatever the client sent. Without the identity store there
+    // are no sessions, and the header is left out.
+    let sessionKey = sessionKeyOf(req.get('mcp-session-id'));
+    if ((identityPool || remoteIdentity) && holdsInitialize(req.body)) {
+      sessionKey = randomUUID();
+      res.setHeader('Mcp-Session-Id', sessionKey);
+    }
+    /** @type {Record<string, string>} */
+    const headers = {};
+    /** @type {import('./server.js').RemoteIdentity | null} */
+    let remote = null;
+    if (remoteIdentity && res.locals.identityMode !== 'open' && res.locals.identityMode) {
+      // A restricted credential: the key of this client's session, or a random one for this request.
+      const key = sessionKey ?? randomUUID();
+      headers['Tunnus-Identity-Session'] = key;
+      remote = {
+        mode: res.locals.identityMode,
+        sessionHash: hashIdentitySession(key),
+        sessionKey: key,
+      };
+    }
     let identity = null;
     if (identityPool && res.locals.identityScope) {
       const scope = res.locals.identityScope;
       const mode = await getMcpIdentitySettings(identityPool, scope);
+      const ctx = await createIdentityContext(identityPool, { scope, mode, sessionKey });
       identity = {
         mode,
+        begin: ctx.begin,
+        currentLabels: ctx.currentLabels,
         /**
-         * @param {string} value
-         * @param {{ allowUnlinked?: boolean }} [options]
+         * A read that names a person by pseudonym is audited by the hosted endpoint itself: the admin
+         * router does not map this caller's inputs (identityProjectedByCaller).
+         * @param {{ userId: string | null, pseudonymId: string, operation: string }} lookup
          */
-        resolveUser: async (value, options) => {
-          if (options?.allowUnlinked) {
-            const subject = await resolveMcpSubjectReference(identityPool, scope, value, mode);
-            if (subject.tunnus_user_id) {
-              const err = new Error('This identity is already linked to a Tunnus account');
-              /** @type {any} */ (err).code = 'target_already_linked';
-              throw err;
-            }
-            return value;
-          }
-          return resolveMcpUserReference(identityPool, scope, value, mode);
-        },
-        /** @param {string} value */
-        representUser: (value) => representMcpUser(identityPool, scope, value, mode),
+        recordLookup: (lookup) =>
+          recordPseudonymLookup(identityPool, {
+            ownerUserId: scope.ownerUserId,
+            userId: lookup.userId,
+            pseudonymId: lookup.pseudonymId,
+            operation: lookup.operation,
+            ip: req.ip ?? null,
+          }),
       };
+      if (sessionKey !== null) headers['Tunnus-Identity-Session'] = sessionKey;
     }
+    const client = createApiClient({ url, token: res.locals.token, fetch, headers });
     const server = createMcpServer({
       spec,
       callApi: (op, args) => client.call(op, args),
@@ -201,6 +249,7 @@ export function createMcpHttpApp({
       userId: res.locals.user?.id,
       actor: res.locals.actor,
       identity,
+      remoteIdentity: remote,
     });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

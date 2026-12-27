@@ -7,6 +7,8 @@ import { listOperations } from '../admin/spec.js';
  *   schema: any,
  *   description?: string,
  *   sensitiveUserSearch?: boolean,
+ *   restrictedHidden?: boolean,
+ *   userReference?: boolean,
  * }} ParamDef
  */
 
@@ -30,6 +32,10 @@ import { listOperations } from '../admin/spec.js';
  *   paged: boolean,
  *   userRecord?: boolean,
  *   membershipRecord?: boolean,
+ *   restricted: boolean,
+ *   restrictedOnly: boolean,
+ *   listing: boolean,
+ *   restrictedResponseSchema: any | null,
  * }} ClientOperation
  */
 
@@ -112,7 +118,14 @@ export function clientOperations(spec) {
         required: p.in === 'path' ? true : Boolean(p.required),
         schema: inlineRefs(spec, p.schema ?? { type: 'string' }),
         description: p.description,
-        sensitiveUserSearch: p['x-tunnus-sensitive-user-search'] === true,
+        sensitiveUserSearch:
+          p['x-tunnus-sensitive-user-search'] === true ||
+          p.schema?.['x-tunnus-sensitive-user-search'] === true,
+        restrictedHidden:
+          p['x-tunnus-restricted-hidden'] === true ||
+          p['x-tunnus-sensitive-user-search'] === true ||
+          p.schema?.['x-tunnus-sensitive-user-search'] === true,
+        userReference: p['x-tunnus-user-reference'] === true,
       };
       if (p.in === 'path') pathParams.push(def);
       else queryParams.push(def);
@@ -125,6 +138,9 @@ export function clientOperations(spec) {
       ? op.responses[successKey].content?.['application/json']?.schema
       : undefined;
     const responseSchema = rawResponseSchema ? inlineRefs(spec, rawResponseSchema) : null;
+
+    const rawRestricted = raw['x-tunnus-restricted-response'];
+    const restrictedResponseSchema = rawRestricted ? inlineRefs(spec, rawRestricted) : null;
 
     const destructive = raw['x-tunnus-destructive'] === true;
     out.push({
@@ -145,6 +161,10 @@ export function clientOperations(spec) {
       paged: queryParams.some((q) => q.name === 'cursor'),
       userRecord: responseSchema?.['x-tunnus-user-record'] === true,
       membershipRecord: responseSchema?.['x-tunnus-membership-record'] === true,
+      restricted: raw['x-tunnus-restricted'] !== false,
+      restrictedOnly: raw['x-tunnus-restricted-only'] === true,
+      listing: raw['x-tunnus-listing'] === true,
+      restrictedResponseSchema,
     });
   }
   return out;

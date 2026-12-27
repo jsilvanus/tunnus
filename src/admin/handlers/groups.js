@@ -12,6 +12,8 @@ import {
   inTransaction,
   isForeignKeyViolation,
   isUniqueViolation,
+  listingCursor,
+  listingKeyOf,
   notFound,
   resolveGroup,
   resolveUser,
@@ -334,21 +336,48 @@ export const handlers = {
     const target = await resolveGroup(ctx.pool, ctx.params.groupId);
     const groupId = Number(target.id);
     const { limit } = ctx.query;
-    const after = emailKeyset(ctx.query.cursor, ctx.config.keyEncryptionSecret);
+    const identityMode = /** @type {{ identityMode?: string }} */ (ctx).identityMode;
+    const restricted = Boolean(identityMode && identityMode !== 'open');
+    // Restricted modes list in a random order per listing (docs/mcp-unlinkable-identities.md, rule 6).
+    const listing = restricted
+      ? listingCursor(ctx.query.cursor, ctx.config.keyEncryptionSecret, ctx)
+      : null;
+    const after = restricted
+      ? { mode: 0, email: null, id: null }
+      : emailKeyset(ctx.query.cursor, ctx.config.keyEncryptionSecret);
+    const randomWhere = restricted
+      ? `
+          AND ($6::text IS NULL OR encode(sha256(convert_to($5::text || u.id::text, 'UTF8')), 'hex') > $6::text)`
+      : '';
+    const orderBy = restricted
+      ? "encode(sha256(convert_to($5::text || u.id::text, 'UTF8')), 'hex') ASC"
+      : 'u.email ASC NULLS LAST, u.id ASC';
     const { rows } = await ctx.pool.query(
       `${MEMBERSHIP_SELECT}
         WHERE ug.group_id = $1
           AND ($2::int = 0
                OR ($2::int = 1 AND (u.email > $3::text OR u.email IS NULL))
-               OR ($2::int = 2 AND u.email IS NULL AND u.id > $4::uuid))
-        ORDER BY u.email ASC NULLS LAST, u.id ASC
-        LIMIT $5`,
-      [groupId, after.mode, after.email, after.id, limit + 1],
+               OR ($2::int = 2 AND u.email IS NULL AND u.id > $4::uuid))${randomWhere}
+        ORDER BY ${orderBy}
+        LIMIT $${restricted ? 7 : 5}`,
+      restricted
+        ? [
+            groupId,
+            after.mode,
+            after.email,
+            after.id,
+            listing?.seed ?? null,
+            listing?.after ?? null,
+            limit + 1,
+          ]
+        : [groupId, after.mode, after.email, after.id, limit + 1],
     );
     const result = page(
       rows,
       limit,
-      (row) => ({ email: row.email, id: row.user_id }),
+      listing
+        ? listingKeyOf(listing.seed, listing.sessionHash)
+        : (/** @type {any} */ row) => ({ email: row.email, id: row.user_id }),
       ctx.config.keyEncryptionSecret,
     );
     return {
