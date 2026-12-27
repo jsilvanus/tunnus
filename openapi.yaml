@@ -699,7 +699,7 @@ paths:
   /invitations:
     get:
       operationId: listInvitations
-      x-tunnus-listing: true
+      x-tunnus-restricted: false
       x-tunnus-cli: invitations list
       tags: [invitations]
       summary: List invitations, newest first
