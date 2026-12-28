@@ -186,7 +186,7 @@ restricted MCP identity modes (`open`, `pseudo_ref`, `ref_only`). A new MCP clie
 A person can own agents: software accounts with their own id (`sub`) and the
 groups the owner picked. The feature is off by default (`AGENTS_ENABLED=true`),
 with optional limits via `AGENT_OWNER_GROUPS`, `AGENT_MAX_PER_OWNER`,
-`AGENT_DEFAULT_DAYS`, `AGENT_RESOURCE_URLS`, `AGENT_EMAIL_DOMAINS`, and
+`AGENT_DEFAULT_DAYS`, `AGENT_RESOURCE_URLS`, `AGENT_BLOCKED_RESOURCE_URLS`, `AGENT_EMAIL_DOMAINS`, and
 `RATE_LIMIT_CONTINUE_AS_PER_IP_PER_MINUTE`. Clients must opt in with
 `allow_agents: true` (or `AGENT_RESOURCE_URLS` for CIMD clients). Owners manage
 agents at `<issuer>/account/agents`, approve browser sign-ins at

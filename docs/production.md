@@ -6,6 +6,8 @@ details the plan leaves open and the structure the code follows.
 
 ## Decisions
 
+- Agent accounts: the sign-in asks whose rights the application gets (the person or one of their agents). `AGENT_BLOCKED_RESOURCE_URLS` lists resources that never get an agent, whatever the client says. Both are described in `docs/agent-accounts-plan.md`, "Sign-in 2".
+
 ### Container and process
 
 | Topic               | Decision                                                                                                                                                                                                                                                                   | Why                                                                |

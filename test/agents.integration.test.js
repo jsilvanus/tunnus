@@ -148,6 +148,11 @@ async function signInExisting(h, b, path, email) {
   let done = await b.post(`${h.origin}${path}/code`, {
     code: /** @type {any} */ (h.mails.at(-1)).code,
   });
+  // The identity step (an owner with an agent) comes before the consent step.
+  if (!done.finalUrl.startsWith(REDIRECT) && done.body.includes('/self"')) {
+    const selfPath = /** @type {string} */ (h.interactionPath(done.body));
+    done = await b.post(`${h.origin}${selfPath}/self`, {});
+  }
   if (!done.finalUrl.startsWith(REDIRECT) && done.body.includes('/confirm"')) {
     const next = /** @type {string} */ (h.interactionPath(done.body));
     done = await b.post(`${h.origin}${next}/confirm`, {});

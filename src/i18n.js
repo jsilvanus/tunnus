@@ -5,6 +5,18 @@ export const LOCALES = /** @type {const} */ (['fi', 'sv', 'en']);
 /** @type {Record<Locale, Record<string, string>>} */
 const messages = {
   en: {
+    identity_title: 'Whose rights does {client} get?',
+    identity_host: 'Application: {host}',
+    identity_resource: 'Resource: {resource}',
+    identity_self: 'All my own rights',
+    identity_self_help: 'The application acts as you, with your own rights.',
+    identity_agents_title: 'Continue as an agent',
+    identity_agents_help: "The application acts as this agent, with only the agent's rights.",
+    identity_no_rights: 'No rights',
+    identity_more: 'and {n} more',
+    identity_create_agent: 'Create a new agent',
+    identity_help:
+      "You can use an agent's account instead of your own. Choose the one the application should get.",
     check_unknown_operation: 'Unknown operation',
     check_missing_param: 'Missing {name}',
     check_path_schema: 'Path does not match the API schema',
@@ -723,6 +735,17 @@ const messages = {
     passkeys_err_last: 'The last passkey of this account cannot be removed. Add another one first.',
   },
   fi: {
+    identity_title: 'Minkä oikeuksin {client} toimii?',
+    identity_host: 'Sovellus: {host}',
+    identity_resource: 'Resurssi: {resource}',
+    identity_self: 'Kaikki omat oikeuteni',
+    identity_self_help: 'Sovellus toimii sinuna, omilla oikeuksillasi.',
+    identity_agents_title: 'Jatka agenttina',
+    identity_agents_help: 'Sovellus toimii tämän agentin tilillä, vain agentin oikeuksilla.',
+    identity_no_rights: 'Ei oikeuksia',
+    identity_more: 'ja {n} muuta',
+    identity_create_agent: 'Luo uusi agentti',
+    identity_help: 'Voit käyttää oman tilisi sijaan agentin tiliä. Valitse, minkä sovellus saa.',
     check_unknown_operation: 'Tuntematon toiminto',
     check_missing_param: 'Puuttuu: {name}',
     check_path_schema: 'Polku ei vastaa rajapinnan skeemaa',
@@ -1446,6 +1469,19 @@ const messages = {
     passkeys_err_last: 'Tämän tilin viimeistä avainkoodia ei voi poistaa. Lisää ensin toinen.',
   },
   sv: {
+    identity_title: 'Vilka rättigheter får {client}?',
+    identity_host: 'Program: {host}',
+    identity_resource: 'Resurs: {resource}',
+    identity_self: 'Alla mina egna rättigheter',
+    identity_self_help: 'Programmet agerar som du, med dina egna rättigheter.',
+    identity_agents_title: 'Fortsätt som agent',
+    identity_agents_help:
+      'Programmet agerar med den här agentens konto, endast med agentens rättigheter.',
+    identity_no_rights: 'Inga rättigheter',
+    identity_more: 'och {n} till',
+    identity_create_agent: 'Skapa en ny agent',
+    identity_help:
+      'Du kan använda en agents konto i stället för ditt eget. Välj vilket programmet ska få.',
     check_unknown_operation: 'Okänd åtgärd',
     check_missing_param: 'Saknas: {name}',
     check_path_schema: 'Sökvägen stämmer inte med API-schemat',

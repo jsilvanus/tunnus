@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { createAdapterClass } from './adapter.js';
 import { createFindAccount, isAnonymousAccountId, loadUser } from '../accounts.js';
 import { clientAcceptsAgents, isHttpUrl, requestedResources } from './agentAccess.js';
-import { continueAsRefusal } from '../continueAs.js';
+import { continueAsRefusal, identityChoiceOffered } from '../continueAs.js';
 import { errorFields, logger } from '../logger.js';
 import { accountIdOf, touchLastLogin } from './loginActivity.js';
 import { pickLocale } from '../i18n.js';
@@ -376,6 +376,45 @@ export function createProvider({ config, pool, clients, jwks }) {
     0,
   );
 
+  // The identity step (docs/agent-accounts-plan.md, "Sign-in 2"): after a fresh sign-in, or after
+  // "Continue as", the person chooses their own rights or one of their agents. It sits between
+  // login and consent, so every kind of sign-in gets it, not only a request for `mcp`. The answer
+  // is `identity.self` (merged with the login) or `agent` (see interactions.js).
+  const identityPrompt = new interactionPolicy.Prompt({ name: 'identity', requestable: false });
+  identityPrompt.checks.add(
+    new interactionPolicy.Check(
+      'identity_choice',
+      'Choose whose rights the application gets',
+      async (ctx) => {
+        const oidc = /** @type {any} */ (ctx.oidc);
+        const accountId = oidc.session?.accountId;
+        if (!accountId || isAnonymousAccountId(accountId))
+          return interactionPolicy.Check.NO_NEED_TO_PROMPT;
+        if (
+          String(oidc.params?.prompt ?? '')
+            .split(' ')
+            .includes('none')
+        )
+          return interactionPolicy.Check.NO_NEED_TO_PROMPT;
+        // An agent's answer, or an answer that names another account, never counts for this one.
+        if (oidc.result?.agent) return interactionPolicy.Check.NO_NEED_TO_PROMPT;
+        if (oidc.result?.identity?.self === accountId)
+          return interactionPolicy.Check.NO_NEED_TO_PROMPT;
+        const offered = await identityChoiceOffered(pool, {
+          config,
+          client: oidc.client,
+          params: oidc.params,
+          accountId: String(accountId),
+          loginTs: oidc.session?.loginTs,
+        });
+        return offered
+          ? interactionPolicy.Check.REQUEST_PROMPT
+          : interactionPolicy.Check.NO_NEED_TO_PROMPT;
+      },
+    ),
+  );
+  policy.add(identityPrompt, 1);
+
   const mcpOauth = Boolean(config.mcp?.oauthEnabled);
   const scopes = [
     'openid',
@@ -391,6 +430,7 @@ export function createProvider({ config, pool, clients, jwks }) {
   const findAccount = createFindAccount(pool, config.issuer, {
     agentsEnabled: config.agents?.enabled === true,
     agentResourceUrls: config.agents?.resourceUrls ?? [],
+    agentBlockedResourceUrls: config.agents?.blockedResourceUrls ?? [],
   });
 
   const provider = new Provider(config.issuer, {
@@ -436,7 +476,9 @@ export function createProvider({ config, pool, clients, jwks }) {
         Boolean(client.clientIdMetadataDocument)
       );
     },
-    expiresWithSession: async (_ctx, source) => {
+    expiresWithSession: async (ctx, source) => {
+      // An agent's sign-in has no stored session (the throwaway one), so its code is not bound to one.
+      if (ctx?.oidc?.result?.agent) return false;
       if (source.scopes.has('mcp')) return false;
       return !source.scopes.has('offline_access');
     },

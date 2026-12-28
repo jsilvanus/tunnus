@@ -477,16 +477,14 @@ describe('continue as an agent in the owner browser', () => {
     expect(claimsOf(/** @type {string} */ (refreshed.id_token)).sub).toBe(agent.id);
   });
 
-  it('gives the owner no agent choice without offline_access or mcp, and refuses one sent anyway', async () => {
+  it('an ordinary sign-in without offline_access or mcp still offers the identity step', async () => {
     const owner = await person(h, 'no.offline@example.org', ['staff']);
     const agent = await agentOf(h, owner, 'Offline agent');
     const bo = await ownerBrowser(h, owner.email);
     const a = await authorize(h, bo, 'third-app', { scope: 'openid email profile' });
-    expect(a.page.body).not.toContain('/as-agent');
-    const refused = await bo.post(`${h.origin}${a.path}/as-agent`, { agent: agent.id });
-    expect(refused.res.status).toBe(400);
-    expect(refused.body).toContain(t('fi', 'agent_login_unusable_title'));
-    expect(await resultOf(h, uidOf(a.path))).toBeNull();
+    expect(a.page.body).not.toContain('name="agent"');
+    const step = await bo.post(`${h.origin}${a.path}/continue`, {});
+    expect(step.body).toContain(`name="agent" value="${agent.id}"`);
   });
 
   it('refuses a client that does not accept agents, even when the owner sends the choice anyway', async () => {
@@ -806,28 +804,36 @@ describe('continue as an agent in the owner browser', () => {
   });
 });
 
-describe('the continue page shows the owner agents', () => {
+describe('the identity step lists the owner agents', () => {
+  // The continue page no longer lists agents; "Continue as" leads to the identity step.
+  /** @param {any} bo @param {any} a */
+  const identityOf = async (bo, a) => {
+    expect(a.page.body).not.toContain('name="agent"');
+    return bo.post(`${h.origin}${a.path}/continue`, {});
+  };
+
   it("lists the owner's usable agents, escaped, and hides the code button", async () => {
     const owner = await person(h, 'box.owner@example.org', ['staff']);
     const one = await agentOf(h, owner, 'Kalenteri <b>agentti</b>');
     const two = await agentOf(h, owner, 'Second agent');
     const bo = await ownerBrowser(h, owner.email);
     const a = await authorize(h, bo, 'third-app', { prompt: 'consent' });
-    expect(a.page.body).toContain(t('fi', 'continue_as_agents_title'));
-    expect(a.page.body).toContain(`name="agent" value="${one.id}"`);
-    expect(a.page.body).toContain(`name="agent" value="${two.id}"`);
-    expect(a.page.body).toContain('Kalenteri &#60;b&#62;agentti&#60;/b&#62;');
-    expect(a.page.body).not.toContain('<b>agentti');
-    expect(a.page.body).toContain('overflow-wrap:anywhere');
-    expect(a.page.body).not.toContain(`${a.path}/agent"`);
+    const step = await identityOf(bo, a);
+    expect(step.body).toContain('/self"');
+    expect(step.body).toContain(`name="agent" value="${one.id}"`);
+    expect(step.body).toContain(`name="agent" value="${two.id}"`);
+    expect(step.body).toContain('Kalenteri &#60;b&#62;agentti&#60;/b&#62;');
+    expect(step.body).not.toContain('<b>agentti');
+    expect(step.body).toContain('overflow-wrap:anywhere');
   });
 
-  it('without a usable agent the page is as before: the code button and no box', async () => {
+  it('without a usable agent there is no identity step: the sign-in goes on to consent', async () => {
     const owner = await person(h, 'nobox.owner@example.org', ['staff']);
     const bo = await ownerBrowser(h, owner.email);
     const a = await authorize(h, bo, 'third-app', { prompt: 'consent' });
-    expect(a.page.body).not.toContain(t('fi', 'continue_as_agents_title'));
-    expect(a.page.body).toContain(`${a.path}/agent"`);
+    const step = await identityOf(bo, a);
+    expect(step.body).not.toContain('/self"');
+    expect(step.body).toContain('/confirm"');
   });
 
   it('does not offer a paused agent', async () => {
@@ -837,8 +843,9 @@ describe('the continue page shows the owner agents', () => {
     await pauseAgent({ pool: h.pool, config: h.config, ...providerOf(h) }, owner.id, paused.id);
     const bo = await ownerBrowser(h, owner.email);
     const a = await authorize(h, bo, 'third-app', { prompt: 'consent' });
-    expect(a.page.body).toContain(`value="${live.id}"`);
-    expect(a.page.body).not.toContain(`value="${paused.id}"`);
+    const step = await identityOf(bo, a);
+    expect(step.body).toContain(`value="${live.id}"`);
+    expect(step.body).not.toContain(`value="${paused.id}"`);
   });
 
   it('the consent step names the agent and carries the confirm field', async () => {
@@ -940,13 +947,16 @@ describe('continue as an agent from a metadata-document client (CIMD)', () => {
     const agent = await agentOf(c, owner, 'CIMD agent');
     const bo = await ownerBrowser(c, owner.email);
     const a = await authorize(c, bo, docUrl, { scope: 'openid mcp', resource: MCP_RESOURCE });
-    expect(a.page.body).toContain(t('fi', 'continue_as_agents_title'));
-    expect(a.page.body).toContain(`value="${agent.id}"`);
+    // The resume after "Continue as" shows the identity step under its own interaction id.
+    const identity = await bo.post(`${c.origin}${a.path}/continue`, {});
+    const at = /** @type {string} */ (c.interactionPath(identity.body));
+    expect(identity.body).toContain(t('fi', 'identity_agents_title'));
+    expect(identity.body).toContain(`value="${agent.id}"`);
 
-    const step = await bo.post(`${c.origin}${a.path}/as-agent`, { agent: agent.id });
+    const step = await bo.post(`${c.origin}${at}/as-agent`, { agent: agent.id });
     expect(step.res.status).toBe(200);
     expect(step.body).toContain(`<h2>${t('fi', 'continue_as_consent_title')}</h2>`);
-    const done = await bo.post(`${c.origin}${a.path}/as-agent`, {
+    const done = await bo.post(`${c.origin}${at}/as-agent`, {
       agent: agent.id,
       confirm: '1',
     });
@@ -986,5 +996,40 @@ describe('continue as an agent from a metadata-document client (CIMD)', () => {
     expect(forgedConfirm.res.status).toBe(400);
     expect(forgedConfirm.body).toContain(t('fi', 'continue_as_refused'));
     expect(await resultOf(c, uidOf(a.path))).toBeNull();
+  });
+});
+
+describe('the identity step: the person or an agent', () => {
+  it('"All my own rights" finishes the sign-in as the person, with no loop', async () => {
+    const owner = await person(h, 'self.choice@example.org', ['staff']);
+    await agentOf(h, owner, 'Self choice agent');
+    const bo = await ownerBrowser(h, owner.email);
+    const a = await authorize(h, bo, 'third-app', { prompt: 'consent' });
+    const identity = await bo.post(`${h.origin}${a.path}/continue`, {});
+    const at = /** @type {string} */ (h.interactionPath(identity.body));
+    const consent = await bo.post(`${h.origin}${at}/self`, {});
+    expect(consent.body).toContain('/confirm"');
+    const done = await bo.post(
+      `${h.origin}${/** @type {string} */ (h.interactionPath(consent.body))}/confirm`,
+      {},
+    );
+    expect(done.finalUrl.startsWith(REDIRECT), done.finalUrl).toBe(true);
+    const tokens = await client.authorizationCodeGrant(a.cfg, new URL(done.finalUrl), {
+      pkceCodeVerifier: a.verifier,
+      expectedState: a.state,
+      idTokenExpected: true,
+    });
+    const idClaims = claimsOf(/** @type {string} */ (tokens.id_token));
+    expect(idClaims.sub).toBe(owner.id);
+    expect(idClaims.account_type).toBeUndefined();
+  });
+
+  it('a client that does not accept agents gets no identity step', async () => {
+    const owner = await person(h, 'plain.identity@example.org', ['staff']);
+    await agentOf(h, owner, 'Plain identity agent');
+    const bo = await ownerBrowser(h, owner.email);
+    const a = await authorize(h, bo, 'plain-app', { prompt: 'consent' });
+    const step = await bo.post(`${h.origin}${a.path}/continue`, {});
+    expect(step.body).not.toContain('/self"');
   });
 });

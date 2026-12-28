@@ -26,10 +26,10 @@ describe('continueAsQualifies', () => {
     expect(continueAsQualifies({ agents: ON, client: app, params: undefined })).toBe(false);
   });
 
-  it('needs offline_access or mcp in the scope that will be granted', () => {
+  it('needs no offline_access or mcp: an ordinary sign-in can end with an agent too', () => {
     expect(
       continueAsQualifies({ agents: ON, client: app, params: { ...base, scope: 'openid email' } }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       continueAsQualifies({ agents: ON, client: app, params: { ...base, scope: 'openid mcp' } }),
     ).toBe(true);

@@ -72,6 +72,7 @@ describe('loadAgentsConfig', () => {
       maxPerOwner: 10,
       defaultDays: 90,
       resourceUrls: [],
+      blockedResourceUrls: [],
       emailDomains: [],
     });
   });
@@ -84,6 +85,7 @@ describe('loadAgentsConfig', () => {
       AGENT_DEFAULT_DAYS: '30',
       AGENT_RESOURCE_URLS: 'https://api.example.org/a/, https://api.example.org/b',
       AGENT_EMAIL_DOMAINS: ' Example.org, @mail.example.net ',
+      AGENT_BLOCKED_RESOURCE_URLS: 'https://api.example.org/secret/',
     });
     expect(cfg).toEqual({
       enabled: true,
@@ -91,11 +93,15 @@ describe('loadAgentsConfig', () => {
       maxPerOwner: 3,
       defaultDays: 30,
       resourceUrls: ['https://api.example.org/a', 'https://api.example.org/b'],
+      blockedResourceUrls: ['https://api.example.org/secret'],
       emailDomains: ['example.org', 'mail.example.net'],
     });
   });
 
   it('rejects non-https resource URLs, a zero expiry and a negative limit', () => {
+    expect(() =>
+      loadAgentsConfig({ AGENT_BLOCKED_RESOURCE_URLS: 'http://api.example.org/a' }),
+    ).toThrow('AGENT_BLOCKED_RESOURCE_URLS entries must be https URLs');
     expect(() => loadAgentsConfig({ AGENT_RESOURCE_URLS: 'http://api.example.org/a' })).toThrow(
       'AGENT_RESOURCE_URLS entries must be https URLs',
     );

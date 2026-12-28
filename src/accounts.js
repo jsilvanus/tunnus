@@ -346,12 +346,12 @@ function agentClaims(user, scope) {
  *
  * @param {import('pg').Pool} pool
  * @param {string} [issuer]
- * @param {{ agentsEnabled?: boolean, agentResourceUrls?: string[] }} [options]
+ * @param {{ agentsEnabled?: boolean, agentResourceUrls?: string[], agentBlockedResourceUrls?: string[] }} [options]
  */
 export function createFindAccount(
   pool,
   issuer = '',
-  { agentsEnabled = false, agentResourceUrls = [] } = {},
+  { agentsEnabled = false, agentResourceUrls = [], agentBlockedResourceUrls = [] } = {},
 ) {
   return async (
     /** @type {any} */ ctx,
@@ -375,7 +375,11 @@ export function createFindAccount(
       const accepts = clientAcceptsAgents({
         client,
         resources: requestedResources({ params: ctx?.oidc?.params, sources: [source] }),
-        agents: { enabled: agentsEnabled, resourceUrls: agentResourceUrls },
+        agents: {
+          enabled: agentsEnabled,
+          resourceUrls: agentResourceUrls,
+          blockedResourceUrls: agentBlockedResourceUrls,
+        },
       });
       if (!accepts) return undefined;
     }
