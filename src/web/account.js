@@ -96,6 +96,7 @@ import { getDbMcpState, setDbMcpFixedTime, setDbMcpLock } from '../mcp/dbState.j
 import { grantReachesAdminMcp, hasAdminMcpGrant } from '../mcp/adminGrants.js';
 import { registerChangesRoutes, unavailableAdminApi } from './changes.js';
 import { afterSignInPath, changesPath } from './changesReturn.js';
+import { agentReturnPath } from './agentReturn.js';
 import { getFixedTimeRemainingMs, isFixedTimeRunning } from '../client/mcpState.js';
 import {
   dispatchBackchannelLogout,
@@ -1225,6 +1226,13 @@ export function createAccountRouter({
     if (rawEmail) checkAgentEmailShape(config, rawEmail);
     const made = await createAgent({ pool, config }, owner, req.body.name, { groups });
     await auditAgent(req, acct, 'user.agent_created', made.id, { groups: made.groups });
+    // Came from the identity step: back there, where the new agent is listed. An address asked for
+    // here is still asked; its notice is not shown on that page.
+    const back = agentReturnPath(config, req, res);
+    if (back) {
+      if (rawEmail) await requestEmailFor(req, acct, made.id, rawEmail);
+      return back;
+    }
     const home = `${config.basePath}/account/agents/${made.id}`;
     if (!rawEmail) return `${home}?notice=agents_notice_created`;
     const asked = await requestEmailFor(req, acct, made.id, rawEmail);

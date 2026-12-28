@@ -1086,3 +1086,28 @@ describe('the identity step after a fresh sign-in', () => {
     expect(step.body).not.toMatch(/>staff</);
   });
 });
+
+describe('"Create a new agent" from the identity step', () => {
+  it('the link opens the account form, and creating the agent returns to the same step', async () => {
+    const owner = await person(h, 'create.from.step@example.org', ['staff']);
+    await agentOf(h, owner, 'Existing from step');
+    const bo = await ownerBrowser(h, owner.email);
+    const a = await authorize(h, bo, 'third-app', { prompt: 'consent' });
+    const identity = await bo.post(`${h.origin}${a.path}/continue`, {});
+    const at = /** @type {string} */ (h.interactionPath(identity.body));
+    expect(identity.body).toContain(`${at}/create-agent"`);
+
+    const form = await bo.go(`${h.origin}${at}/create-agent`);
+    expect(form.finalUrl).toContain('/account/agents');
+    const csrf = /name="csrf" value="([^"]+)"/.exec(form.body)?.[1];
+    expect(csrf).toBeTruthy();
+
+    const back = await bo.post(`${h.issuer}/account/agents`, {
+      csrf: /** @type {string} */ (csrf),
+      name: 'Made from the step',
+    });
+    expect(back.finalUrl).toContain(`/interaction/${at.split('/').pop()}`);
+    expect(back.body).toContain('Made from the step');
+    expect(back.body).toContain('/self"');
+  });
+});
