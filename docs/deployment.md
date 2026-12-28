@@ -289,15 +289,16 @@ for an app or MCP client that the owner runs in their own browser. See
 
 ### Agent settings
 
-| Variable                                   | Default | Meaning                                                                                          |
-| ------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------ |
-| `AGENTS_ENABLED`                           | `false` | Turns the feature on. Off: no agent pages, no agent sign-in                                      |
-| `AGENT_OWNER_GROUPS`                       | empty   | Groups a person needs to own agents (comma-separated). Empty: every active person                |
-| `AGENT_MAX_PER_OWNER`                      | `10`    | Most agents one owner may have                                                                   |
-| `AGENT_DEFAULT_DAYS`                       | `90`    | Days until a new or renewed agent expires (at least 1)                                           |
-| `AGENT_RESOURCE_URLS`                      | empty   | https resources that agents may reach through metadata-document clients                          |
-| `AGENT_EMAIL_DOMAINS`                      | empty   | Domains allowed for an agent's own address (exact match, leading `@` ignored). Empty: any domain |
-| `RATE_LIMIT_CONTINUE_AS_PER_IP_PER_MINUTE` | `20`    | Choices of an agent to continue as, per IP and minute                                            |
+| Variable                                   | Default | Meaning                                                                                            |
+| ------------------------------------------ | ------- | -------------------------------------------------------------------------------------------------- |
+| `AGENTS_ENABLED`                           | `false` | Turns the feature on. Off: no agent pages, no agent sign-in                                        |
+| `AGENT_OWNER_GROUPS`                       | empty   | Groups a person needs to own agents (comma-separated). Empty: every active person                  |
+| `AGENT_MAX_PER_OWNER`                      | `10`    | Most agents one owner may have                                                                     |
+| `AGENT_DEFAULT_DAYS`                       | `90`    | Days until a new or renewed agent expires (at least 1)                                             |
+| `AGENT_RESOURCE_URLS`                      | empty   | https resources that agents may reach through metadata-document clients                            |
+| `AGENT_BLOCKED_RESOURCE_URLS`              | empty   | https resources that never get an agent, whatever the client says; wins over `AGENT_RESOURCE_URLS` |
+| `AGENT_EMAIL_DOMAINS`                      | empty   | Domains allowed for an agent's own address (exact match, leading `@` ignored). Empty: any domain   |
+| `RATE_LIMIT_CONTINUE_AS_PER_IP_PER_MINUTE` | `20`    | Choices of an agent to continue as, per IP and minute                                              |
 
 To let an application accept agents, set `allow_agents: true` on its client (in
 `CLIENTS_FILE`, or through the admin API with `PUT /clients/{clientId}` or

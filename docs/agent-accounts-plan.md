@@ -97,9 +97,13 @@ After this the browser has an ordinary Tunnus session (`SESSION_TTL_DAYS`, slidi
 ## Sign-in 2: APIs and MCP
 
 - If the agent uses its own browser for the OAuth step, sign-in 1 already covers it.
-- If the owner connects the MCP client in their own browser, the "Continue as" page also offers their agents. The tokens are then issued to the agent.
+- If the owner connects the MCP client in their own browser, the sign-in offers their agents. The tokens are then issued to the agent.
 
-The second case needs care. In oidc-provider, finishing a login with a different account than the session's posts the end-session form, which would sign the owner out. Use the technique that anonymous sign-in already uses: a separate result key (`agent`) and a throwaway session for that one authorization. Offer the choice only when the request has `offline_access` or `mcp`, because other tokens are tied to a session that will not exist.
+**Sign-in 2 (identity step).** After a fresh sign-in (emailed code, mailed link, passkey, new account) and after "Continue as", a new interaction prompt `identity` (`requestable: false`, between `login` and `consent`) asks whose rights the application gets: the person (`POST /interaction/:uid/self`, which merges with the login result so the sign-in goes on to consent instead of looping) or one of the owner's usable agents (`POST /interaction/:uid/as-agent`). The step appears only when the request qualifies (below), the owner is a usable person, and the owner has an active agent, or the request has `mcp` and the owner may create one. It does not appear for `prompt=none`, for an agent's own session, or for a client that does not accept agents. The continue page no longer lists agents. A `max_age` or `prompt=login` request does not get the step. The identity page lists each agent's groups (at most four, then "and N more"). An agent's answer never carries the owner's `login` result. The step is shown with `offline_access` or `mcp` or neither: an ordinary request can end with an agent. The identity page shows the person's name and "All my own rights" first, then each agent with its rights (group descriptions when set, else group names), one per line.
+
+`AGENT_BLOCKED_RESOURCE_URLS` (empty by default) lists resources that never get an agent, whatever the client says. It is enforced in `clientAcceptsAgents`, so sign-in, refresh and userinfo all follow it, and it wins over `AGENT_RESOURCE_URLS`.
+
+The second case needs care. In oidc-provider, finishing a login with a different account than the session's posts the end-session form, which would sign the owner out. Use the technique that anonymous sign-in already uses: a separate result key (`agent`) and a throwaway session for that one authorization. The throwaway session is not stored, so a code bound to it would be refused: `expiresWithSession` returns false for an agent's result, which stops the code being bound to a session. It does not keep the session out of storage. Other tokens need no session, so a request without `offline_access` or `mcp` may end with an agent too.
 
 How it works:
 
@@ -127,14 +131,15 @@ What "worked out again" does not cover: an application with its own session keep
 
 ## Settings
 
-| Variable              | Default | Meaning                                          |
-| --------------------- | ------- | ------------------------------------------------ |
-| `AGENTS_ENABLED`      | `false` | Turns the feature on                             |
-| `AGENT_OWNER_GROUPS`  | empty   | Who may create agents; empty = every person      |
-| `AGENT_MAX_PER_OWNER` | `10`    |                                                  |
-| `AGENT_DEFAULT_DAYS`  | `90`    | Expiry for a new or renewed agent                |
-| `AGENT_RESOURCE_URLS` | empty   | Resources agents may reach through CIMD clients  |
-| `AGENT_EMAIL_DOMAINS` | empty   | Domains allowed for agent addresses; empty = any |
+| Variable                      | Default | Meaning                                                                                      |
+| ----------------------------- | ------- | -------------------------------------------------------------------------------------------- |
+| `AGENTS_ENABLED`              | `false` | Turns the feature on                                                                         |
+| `AGENT_OWNER_GROUPS`          | empty   | Who may create agents; empty = every person                                                  |
+| `AGENT_MAX_PER_OWNER`         | `10`    |                                                                                              |
+| `AGENT_DEFAULT_DAYS`          | `90`    | Expiry for a new or renewed agent                                                            |
+| `AGENT_RESOURCE_URLS`         | empty   | Resources agents may reach through CIMD clients                                              |
+| `AGENT_EMAIL_DOMAINS`         | empty   | Domains allowed for agent addresses; empty = any                                             |
+| `AGENT_BLOCKED_RESOURCE_URLS` | empty   | Resources that never get an agent, whatever the client says; wins over `AGENT_RESOURCE_URLS` |
 
 ## Build phases
 

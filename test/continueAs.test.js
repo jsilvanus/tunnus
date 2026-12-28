@@ -26,10 +26,10 @@ describe('continueAsQualifies', () => {
     expect(continueAsQualifies({ agents: ON, client: app, params: undefined })).toBe(false);
   });
 
-  it('needs offline_access or mcp in the scope that will be granted', () => {
+  it('needs no offline_access or mcp: an ordinary sign-in can end with an agent too', () => {
     expect(
       continueAsQualifies({ agents: ON, client: app, params: { ...base, scope: 'openid email' } }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       continueAsQualifies({ agents: ON, client: app, params: { ...base, scope: 'openid mcp' } }),
     ).toBe(true);
@@ -150,12 +150,7 @@ describe('refuseNewInteraction', () => {
 });
 
 describe('continue-as translations', () => {
-  const KEYS = [
-    'continue_as_agents_title',
-    'continue_as_agents_help',
-    'continue_as_consent_title',
-    'continue_as_consent_body',
-  ];
+  const KEYS = ['continue_as_consent_title', 'continue_as_consent_body'];
   it.each(LOCALES)('has every key in %s', (locale) => {
     for (const key of KEYS) {
       expect(t(locale, key), `${locale}.${key}`).not.toBe(key);

@@ -97,6 +97,32 @@ export async function loadAgentGroups(db, agentId, ownerId) {
   return rows.filter((r) => isGroupAllowedForAgents(r.name, r.agents_allowed)).map((r) => r.name);
 }
 
+/**
+ * The agent's groups as the identity page shows them: each group's description when it has one,
+ * otherwise its name. Same rules as loadAgentGroups (only groups the owner holds, only groups an
+ * agent may hold).
+ * @param {import('pg').Pool} db
+ * @param {string} agentId
+ * @param {string} ownerId
+ * @returns {Promise<string[]>}
+ */
+export async function loadAgentGroupLabels(db, agentId, ownerId) {
+  const { rows } = await db.query(
+    `${GROUP_CLOSURE_SQL.replaceAll('$1', '$2')}
+     SELECT g.name, g.description, g.agents_allowed FROM agent_groups ag
+       JOIN groups g ON g.id = ag.group_id
+      WHERE ag.agent_id = $1
+        AND ag.group_id IN (SELECT group_id FROM user_effective_groups)
+      ORDER BY g.name`,
+    [agentId, ownerId],
+  );
+  return rows
+    .filter((r) => isGroupAllowedForAgents(r.name, r.agents_allowed))
+    .map((r) =>
+      typeof r.description === 'string' && r.description.trim() ? r.description.trim() : r.name,
+    );
+}
+
 /** Columns loadUser reads for an agent's owner; removed from a person's result. */
 const OWNER_COLUMNS = [
   'owner_id',
@@ -346,12 +372,12 @@ function agentClaims(user, scope) {
  *
  * @param {import('pg').Pool} pool
  * @param {string} [issuer]
- * @param {{ agentsEnabled?: boolean, agentResourceUrls?: string[] }} [options]
+ * @param {{ agentsEnabled?: boolean, agentResourceUrls?: string[], agentBlockedResourceUrls?: string[] }} [options]
  */
 export function createFindAccount(
   pool,
   issuer = '',
-  { agentsEnabled = false, agentResourceUrls = [] } = {},
+  { agentsEnabled = false, agentResourceUrls = [], agentBlockedResourceUrls = [] } = {},
 ) {
   return async (
     /** @type {any} */ ctx,
@@ -375,7 +401,11 @@ export function createFindAccount(
       const accepts = clientAcceptsAgents({
         client,
         resources: requestedResources({ params: ctx?.oidc?.params, sources: [source] }),
-        agents: { enabled: agentsEnabled, resourceUrls: agentResourceUrls },
+        agents: {
+          enabled: agentsEnabled,
+          resourceUrls: agentResourceUrls,
+          blockedResourceUrls: agentBlockedResourceUrls,
+        },
       });
       if (!accepts) return undefined;
     }

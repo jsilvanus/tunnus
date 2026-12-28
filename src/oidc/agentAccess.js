@@ -68,13 +68,16 @@ export function requestedResources({ params, sources = [] }) {
  * @param {{
  *   client: any,
  *   resources?: string[],
- *   agents: { enabled?: boolean, resourceUrls?: string[] },
+ *   agents: { enabled?: boolean, resourceUrls?: string[], blockedResourceUrls?: string[] },
  * }} input `client` is the oidc-provider client (or a metadata-like object with clientId or
  *   client_id and allow_agents); `resources` comes from requestedResources.
  * @returns {boolean}
  */
 export function clientAcceptsAgents({ client, resources = [], agents }) {
   if (!agents?.enabled || !client) return false;
+  // A blocked resource refuses agents for every client, and wins over AGENT_RESOURCE_URLS.
+  const blocked = new Set((agents.blockedResourceUrls ?? []).map(normaliseResource));
+  if (resources.some((r) => blocked.has(normaliseResource(r)))) return false;
   const clientId = client.clientId ?? client.client_id;
   if (!isHttpUrl(clientId)) return client.allow_agents === true;
   // Metadata document: `allow_agents` is refused from a document (see OPERATOR_CLIENT_METADATA_PROPERTIES),

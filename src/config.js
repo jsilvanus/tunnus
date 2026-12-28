@@ -100,6 +100,20 @@ export function loadAgentsConfig(env = process.env) {
     if (parsed.protocol !== 'https:')
       throw new Error('AGENT_RESOURCE_URLS entries must be https URLs');
   }
+  // Resources that never get an agent, whatever the client says (wins over AGENT_RESOURCE_URLS).
+  const blockedResourceUrls = parseList(env.AGENT_BLOCKED_RESOURCE_URLS).map((u) =>
+    u.replace(/\/+$/, ''),
+  );
+  for (const raw of blockedResourceUrls) {
+    let parsed;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      throw new Error('AGENT_BLOCKED_RESOURCE_URLS entries must be https URLs');
+    }
+    if (parsed.protocol !== 'https:')
+      throw new Error('AGENT_BLOCKED_RESOURCE_URLS entries must be https URLs');
+  }
   const defaultDays = int(env, 'AGENT_DEFAULT_DAYS', 90);
   if (defaultDays < 1) throw new Error('AGENT_DEFAULT_DAYS must be at least 1');
   // Domains an agent's own address may use (docs/agent-accounts-plan.md, "Optional email address").
@@ -113,6 +127,7 @@ export function loadAgentsConfig(env = process.env) {
     maxPerOwner: int(env, 'AGENT_MAX_PER_OWNER', 10),
     defaultDays,
     resourceUrls: [...new Set(resourceUrls)],
+    blockedResourceUrls: [...new Set(blockedResourceUrls)],
     emailDomains,
   };
 }

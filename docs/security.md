@@ -201,6 +201,9 @@ own rights, never the owner's.
   userinfo and `prompt=none`, so a client that does not accept agents never sees one.
 - A metadata-document client (an https `client_id`) describes itself, so its own word does not
   count. It gets agents only for the resources listed in `AGENT_RESOURCE_URLS`.
+- Signing out with an agent's id_token: a web client that signed in with an agent passes that id_token as the hint, and oidc-provider then shows the owner "Do you want to sign out?" for the owner's own Tunnus session. Yes ends the owner's session, as it would for the owner. Tunnus does not change this: the agent's sign-in has no session of its own to end. Pausing the agent sends back-channel logout to the web clients it signed in to.
+- `AGENT_BLOCKED_RESOURCE_URLS` refuses agents for a resource, whatever the client's flag says, and wins over `AGENT_RESOURCE_URLS`.
+- The identity step after sign-in (see `docs/agent-accounts-plan.md`, "Sign-in 2") lets the person choose their own rights or an agent's. A choice of an agent is checked again at the resume, and a choice of "my own rights" is merged with the login, so it cannot pick up another account's result.
 
 ### Email address rules
 

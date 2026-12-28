@@ -1,5 +1,5 @@
 import { isAccountUsable, loadUser } from './accounts.js';
-import { listAgents } from './agents.js';
+import { listAgents, mayOwnAgents } from './agents.js';
 import { agentSignInProblem } from './agentLogins.js';
 import { clientAcceptsAgents, requestedResources } from './oidc/agentAccess.js';
 
@@ -18,8 +18,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Whether this request may end with an agent instead of the owner. Looks only at the request and
  * the owner's login time; the database checks are in continueAsRefusal.
  *
- * It needs `offline_access` or `mcp`, because those tokens do not end with a session and the
- * throwaway session never exists after the sign-in. It refuses a prompt for `login`, a code flow
+ * It does not need `offline_access` or `mcp`: a sign-in without them ends with the agent's own
+ * access token, which needs no refresh token. It refuses a prompt for `login`, a code flow
  * other than `code`, and the request parameters that would make oidc-provider ask the owner again
  * (`id_token_hint`, `claims`, `authorization_details`, and a `max_age` the owner's login is past).
  * @param {{
@@ -33,10 +33,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 export function continueAsQualifies({ agents, client, params, loginTs, now }) {
   if (!agents?.enabled || !client || !params) return false;
-  const scopes = String(params.scope ?? '')
-    .split(' ')
-    .filter(Boolean);
-  if (!scopes.includes('offline_access') && !scopes.includes('mcp')) return false;
   const prompts = String(params.prompt ?? '')
     .split(' ')
     .filter(Boolean);
@@ -124,4 +120,30 @@ export async function continueAsAgentsFor(pool, { agents, client, params, ownerI
   return list
     .filter((a) => a.state === 'active' && a.active)
     .map((a) => ({ id: a.id, name: a.name }));
+}
+
+/**
+ * Whether the identity step (docs/agent-accounts-plan.md, "Sign-in 2") is shown after a sign-in:
+ * the person may choose between their own rights and one of their agents. It needs the same
+ * request rules as "Continue as", and either a usable agent or the right to create one (`mcp` in
+ * the request and an owner who may own agents).
+ * @param {import('pg').Pool} pool
+ * @param {{
+ *   config: { agents: any, [key: string]: any },
+ *   client: any,
+ *   params: Record<string, any> | undefined,
+ *   accountId: string,
+ *   loginTs?: number,
+ * }} input
+ * @returns {Promise<boolean>}
+ */
+export async function identityChoiceOffered(pool, { config, client, params, accountId, loginTs }) {
+  const agents = config.agents;
+  if (!continueAsQualifies({ agents, client, params, loginTs })) return false;
+  const user = await loadUser(pool, accountId);
+  if (!user || user.account_type !== 'person' || !isAccountUsable(user)) return false;
+  const list = await listAgents(pool, accountId);
+  if (list.some((a) => a.state === 'active' && a.active)) return true;
+  const scopes = String(params?.scope ?? '').split(' ');
+  return scopes.includes('mcp') && (await mayOwnAgents(pool, accountId, { config })) === null;
 }

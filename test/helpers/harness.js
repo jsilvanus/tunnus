@@ -275,6 +275,11 @@ export async function signInThrough(t, b, path, email, name = 'Test Person') {
   let done = await b.post(`${t.origin}${path}/code`, {
     code: /** @type {any} */ (t.mails.at(-1)).code,
   });
+  // The identity step (an owner with an agent): the person's own rights, unless a test asks otherwise.
+  if (!done.finalUrl.startsWith(REDIRECT) && done.body.includes('/self"')) {
+    const next = /** @type {string} */ (t.interactionPath(done.body));
+    done = await b.post(`${t.origin}${next}/self`, {});
+  }
   if (!done.finalUrl.startsWith(REDIRECT)) done = await b.post(`${t.origin}${path}/name`, { name });
   if (!done.finalUrl.startsWith(REDIRECT) && done.body.includes('/confirm"')) {
     const next = /** @type {string} */ (t.interactionPath(done.body));

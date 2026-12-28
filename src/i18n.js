@@ -5,6 +5,15 @@ export const LOCALES = /** @type {const} */ (['fi', 'sv', 'en']);
 /** @type {Record<Locale, Record<string, string>>} */
 const messages = {
   en: {
+    identity_me: 'Me, {name}',
+    identity_title: 'Whose rights does {client} get?',
+    identity_host: 'Application: {host}',
+    identity_resource: 'Resource: {resource}',
+    identity_self: 'All my own rights',
+    identity_no_rights: 'No rights',
+    identity_more: 'and {n} more',
+    identity_create_agent: 'Create a new agent',
+    identity_help: 'An agent has only the rights you have chosen for it.',
     check_unknown_operation: 'Unknown operation',
     check_missing_param: 'Missing {name}',
     check_path_schema: 'Path does not match the API schema',
@@ -177,8 +186,6 @@ const messages = {
     agent_login_unusable_body:
       'The owner has paused or removed this agent, or the owner account is not active. Ask the owner to resume the agent, then get a new code.',
     agents_approve_link: "Approve an agent's sign-in",
-    continue_as_agents_title: 'Continue as an agent',
-    continue_as_agents_help: "The application then uses the agent's account, not yours.",
     continue_as_consent_title: "Allow use of the agent's account",
     continue_as_consent_body:
       'The application may use the account of the agent {agent}, not your own account.',
@@ -721,8 +728,18 @@ const messages = {
     second_passkey_body:
       'Add a second passkey on another device, for example a computer or a tablet. If you lose this phone, you can still sign in with the other device. If you lose both, ask the person who invited you for a new sign-in link.',
     passkeys_err_last: 'The last passkey of this account cannot be removed. Add another one first.',
+    identity_agents_title: 'My agents',
   },
   fi: {
+    identity_me: 'Minä, {name}',
+    identity_title: 'Kenen oikeuksilla {client} toimii?',
+    identity_host: 'Sovellus: {host}',
+    identity_resource: 'Resurssi: {resource}',
+    identity_self: 'Kaikki omat oikeuteni',
+    identity_no_rights: 'Ei oikeuksia',
+    identity_more: 'ja {n} muuta',
+    identity_create_agent: 'Luo uusi agentti',
+    identity_help: 'Agentti saa vain ne oikeudet, jotka olet sille valinnut.',
     check_unknown_operation: 'Tuntematon toiminto',
     check_missing_param: 'Puuttuu: {name}',
     check_path_schema: 'Polku ei vastaa rajapinnan skeemaa',
@@ -896,8 +913,6 @@ const messages = {
     agent_login_unusable_body:
       'Omistaja on keskeyttänyt tai poistanut tämän agentin, tai omistajan tili ei ole aktiivinen. Pyydä omistajaa ottamaan agentti takaisin käyttöön ja luo sitten uusi koodi.',
     agents_approve_link: 'Hyväksy agentin kirjautuminen',
-    continue_as_agents_title: 'Jatka agenttina',
-    continue_as_agents_help: 'Sovellus käyttää silloin agentin tiliä, ei sinun tiliäsi.',
     continue_as_consent_title: 'Salli agentin tilin käyttö',
     continue_as_consent_body: 'Sovellus saa käyttää agentin {agent} tiliä, ei sinun omaa tiliäsi.',
     continue_as_refused: 'Tätä agenttia ei voi käyttää tässä. Tarkista agentin tila tilisivultasi.',
@@ -1444,8 +1459,18 @@ const messages = {
     second_passkey_body:
       'Lisää toinen avainkoodi toisella laitteella, esimerkiksi tietokoneella tai tabletilla. Jos menetät tämän puhelimen, voit kirjautua toisella laitteella. Jos menetät molemmat, pyydä kutsujaltasi uutta kirjautumislinkkiä.',
     passkeys_err_last: 'Tämän tilin viimeistä avainkoodia ei voi poistaa. Lisää ensin toinen.',
+    identity_agents_title: 'Agenttini',
   },
   sv: {
+    identity_me: 'Jag, {name}',
+    identity_title: 'Vilka rättigheter får {client}?',
+    identity_host: 'Program: {host}',
+    identity_resource: 'Resurs: {resource}',
+    identity_self: 'Alla mina egna rättigheter',
+    identity_no_rights: 'Inga rättigheter',
+    identity_more: 'och {n} till',
+    identity_create_agent: 'Skapa en ny agent',
+    identity_help: 'En agent har bara de rättigheter du har valt för den.',
     check_unknown_operation: 'Okänd åtgärd',
     check_missing_param: 'Saknas: {name}',
     check_path_schema: 'Sökvägen stämmer inte med API-schemat',
@@ -1621,8 +1646,6 @@ const messages = {
     agent_login_unusable_body:
       'Ägaren har pausat eller tagit bort den här agenten, eller så är ägarens konto inte aktivt. Be ägaren återaktivera agenten och skapa sedan en ny kod.',
     agents_approve_link: 'Godkänn agentens inloggning',
-    continue_as_agents_title: 'Fortsätt som agent',
-    continue_as_agents_help: 'Appen använder då agentens konto, inte ditt eget.',
     continue_as_consent_title: 'Tillåt att agentens konto används',
     continue_as_consent_body: 'Appen får använda kontot för agenten {agent}, inte ditt eget konto.',
     continue_as_refused:
@@ -2174,6 +2197,7 @@ const messages = {
       'Lägg till en andra lösennyckel på en annan enhet, till exempel en dator eller surfplatta. Om du tappar den här telefonen kan du fortfarande logga in med den andra enheten. Om du tappar båda ber du den som bjöd in dig om en ny inloggningslänk.',
     passkeys_err_last:
       'Den sista lösennyckeln på kontot kan inte tas bort. Lägg till en annan först.',
+    identity_agents_title: 'Mina agenter',
   },
 };
 

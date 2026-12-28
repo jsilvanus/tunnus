@@ -182,3 +182,31 @@ describe('allow_agents client metadata', () => {
     ).rejects.toThrow(/allow_agents/);
   });
 });
+
+describe('AGENT_BLOCKED_RESOURCE_URLS', () => {
+  const BLOCKED = 'https://secret.example.org/api';
+  const agents = {
+    enabled: true,
+    resourceUrls: [RESOURCE, BLOCKED],
+    blockedResourceUrls: [BLOCKED],
+  };
+
+  it('refuses an agent for a blocked resource, even for a registered client with allow_agents', () => {
+    const client = { clientId: 'rp', allow_agents: true };
+    expect(clientAcceptsAgents({ client, resources: [BLOCKED], agents })).toBe(false);
+    expect(clientAcceptsAgents({ client, resources: [RESOURCE, `${BLOCKED}/`], agents })).toBe(
+      false,
+    );
+  });
+
+  it('wins over AGENT_RESOURCE_URLS for a metadata-document client', () => {
+    expect(
+      clientAcceptsAgents({ client: { client_id: CIMD_ID }, resources: [BLOCKED], agents }),
+    ).toBe(false);
+  });
+
+  it('leaves other resources as they were', () => {
+    const client = { clientId: 'rp', allow_agents: true };
+    expect(clientAcceptsAgents({ client, resources: [RESOURCE], agents })).toBe(true);
+  });
+});

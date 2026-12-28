@@ -7,6 +7,7 @@ import {
   findUserByEmail,
   isAccountUsable,
   isAgentAddress,
+  loadAgentGroupLabels,
   loadUser,
 } from '../accounts.js';
 import { isReservedAgentEmail } from '../agentRules.js';
@@ -41,6 +42,7 @@ import {
   agentLoginExpiredPage,
   agentLoginMessagePage,
   agentRefusedPage,
+  identityPage,
   consentPage,
   continuePage,
   emailPage,
@@ -194,25 +196,6 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     const stored = await getProvider().Session.findByUid(String(uid));
     if (!stored || stored.accountId !== accountId) return undefined;
     return { accountId, loginTs: stored.loginTs };
-  }
-
-  /**
-   * The agents the owner may continue as at this interaction (docs/agent-accounts-plan.md, phase 5).
-   * @param {any} d the interaction details
-   */
-  async function continueAsAgentsOf(d) {
-    const owner = await ownerSessionOf(d);
-    if (!owner) return [];
-    const client = d.params?.client_id
-      ? await getProvider().Client.find(String(d.params.client_id))
-      : undefined;
-    return continueAsAgentsFor(pool, {
-      agents: config.agents,
-      client,
-      params: d.params,
-      ownerId: owner.accountId,
-      loginTs: owner.loginTs,
-    });
   }
 
   /**
@@ -414,10 +397,66 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     }
   }
 
+  /**
+   * The identity step (docs/agent-accounts-plan.md, "Sign-in 2"). Shows the person's own rights and
+   * the agents they may continue as, with each agent's groups.
+   * @param {any} req
+   * @param {any} res
+   * @param {any} d the interaction details
+   */
+  async function sendIdentityPage(req, res, d) {
+    const owner = await ownerSessionOf(d);
+    if (!owner) return expired(req, res);
+    const client = d.params?.client_id
+      ? await getProvider().Client.find(String(d.params.client_id))
+      : undefined;
+    const offered = await continueAsAgentsFor(pool, {
+      agents: config.agents,
+      client,
+      params: d.params,
+      ownerId: owner.accountId,
+      loginTs: owner.loginTs,
+    });
+    const label = clientLabelOf(String(d.params.client_id), client);
+    const ownerUser = await loadUser(pool, owner.accountId);
+    const agentsWithLabels = [];
+    for (const a of offered) {
+      agentsWithLabels.push({
+        id: a.id,
+        name: a.name,
+        groups: (await loadAgentGroupLabels(pool, a.id, owner.accountId)).map((label) => ({
+          label,
+        })),
+      });
+    }
+    const resources = requestedResources({ params: d.params }).map((r) => {
+      try {
+        const u = new URL(r);
+        return `${u.host}${u.pathname.replace(/\/+$/, '')}`;
+      } catch {
+        return r;
+      }
+    });
+    res.send(
+      identityPage(ctxOf(req), {
+        selfAction: `${base(d.uid)}/self`,
+        agentAction: `${base(d.uid)}/as-agent`,
+        createAgentUrl: `${config.issuer}/account/agents`,
+        otherAction: `${base(d.uid)}/other`,
+        clientName: label.name,
+        ownerName: ownerUser?.display_name || ownerUser?.email || '',
+        host: label.host,
+        resource: resources.length ? resources.join(', ') : null,
+        agents: agentsWithLabels,
+      }),
+    );
+  }
+
   router.get('/interaction/:uid', async (req, res) => {
     const d = await details(req, res);
     if (!d) return expired(req, res);
     const ctx = ctxOf(req);
+    if (d.prompt.name === 'identity') return void (await sendIdentityPage(req, res, d));
     if (d.prompt.name === 'login') {
       if (d.prompt.reasons?.includes('agent_client_refused')) {
         return void res
@@ -439,16 +478,13 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
             .send(agentRefusedPage(ctx, { otherAction: `${base(d.uid)}/other` }));
         }
         if (user && isAccountUsable(user)) {
-          const asAgents = await continueAsAgentsOf(d);
           return void res.send(
             continuePage(ctx, {
               continueAction: `${base(d.uid)}/continue`,
               otherAction: `${base(d.uid)}/other`,
               logoutAction: `${base(d.uid)}/logout`,
               anonymousAction,
-              agentAction: asAgents.length ? undefined : agentAction,
-              asAgentAction: `${base(d.uid)}/as-agent`,
-              asAgents,
+              agentAction,
               name: user.display_name || user.email || '',
               email: user.email ?? '',
             }),
@@ -642,6 +678,29 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     return void res.status(400).send(agentLoginExpiredPage(ctx, { newCodeAction: agentPath }));
   });
 
+  // The person chooses their own rights at the identity step. The merge keeps the login result, so
+  // the sign-in goes on to consent and does not ask for the login again.
+  router.post('/interaction/:uid/self', form, async (req, res) => {
+    const ctx = ctxOf(req);
+    if (refusedAsCrossSite(req, new URL(config.issuer).origin)) {
+      return void res.status(403).send(errorPage(ctx));
+    }
+    const d = await details(req, res);
+    if (!d || d.prompt?.name !== 'identity') return expired(req, res);
+    const owner = await ownerSessionOf(d);
+    if (!owner) return expired(req, res);
+    const user = await loadUser(pool, owner.accountId);
+    if (!user || user.account_type !== 'person' || !isAccountUsable(user)) {
+      return expired(req, res);
+    }
+    await getProvider().interactionFinished(
+      req,
+      res,
+      { identity: { self: owner.accountId } },
+      { mergeWithLastSubmission: true },
+    );
+  });
+
   // Continue as one of the owner's agents (docs/agent-accounts-plan.md, phase 5). The owner's session
   // is not touched: the choice is a separate result key, and the resume uses a throwaway session
   // (src/oidc/provider.js). Every check runs again at the resume. A non-first-party client shows the
@@ -652,7 +711,7 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       return void res.status(403).send(errorPage(ctx));
     }
     const d = await details(req, res);
-    if (!d || d.prompt?.name !== 'login') return expired(req, res);
+    if (!d || !['login', 'identity'].includes(String(d.prompt?.name))) return expired(req, res);
     const owner = await ownerSessionOf(d);
     const agentId = String(req.body?.agent ?? '');
     const client = d.params?.client_id
