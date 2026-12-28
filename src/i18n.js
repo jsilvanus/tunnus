@@ -5,13 +5,11 @@ export const LOCALES = /** @type {const} */ (['fi', 'sv', 'en']);
 /** @type {Record<Locale, Record<string, string>>} */
 const messages = {
   en: {
+    identity_me: 'Me, {name}',
     identity_title: 'Whose rights does {client} get?',
     identity_host: 'Application: {host}',
     identity_resource: 'Resource: {resource}',
     identity_self: 'All my own rights',
-    identity_self_help: 'The application acts as you, with your own rights.',
-    identity_agents_title: 'Continue as an agent',
-    identity_agents_help: "The application acts as this agent, with only the agent's rights.",
     identity_no_rights: 'No rights',
     identity_more: 'and {n} more',
     identity_create_agent: 'Create a new agent',
@@ -189,8 +187,6 @@ const messages = {
     agent_login_unusable_body:
       'The owner has paused or removed this agent, or the owner account is not active. Ask the owner to resume the agent, then get a new code.',
     agents_approve_link: "Approve an agent's sign-in",
-    continue_as_agents_title: 'Continue as an agent',
-    continue_as_agents_help: "The application then uses the agent's account, not yours.",
     continue_as_consent_title: "Allow use of the agent's account",
     continue_as_consent_body:
       'The application may use the account of the agent {agent}, not your own account.',
@@ -735,13 +731,11 @@ const messages = {
     passkeys_err_last: 'The last passkey of this account cannot be removed. Add another one first.',
   },
   fi: {
+    identity_me: 'Minä, {name}',
     identity_title: 'Minkä oikeuksin {client} toimii?',
     identity_host: 'Sovellus: {host}',
     identity_resource: 'Resurssi: {resource}',
     identity_self: 'Kaikki omat oikeuteni',
-    identity_self_help: 'Sovellus toimii sinuna, omilla oikeuksillasi.',
-    identity_agents_title: 'Jatka agenttina',
-    identity_agents_help: 'Sovellus toimii tämän agentin tilillä, vain agentin oikeuksilla.',
     identity_no_rights: 'Ei oikeuksia',
     identity_more: 'ja {n} muuta',
     identity_create_agent: 'Luo uusi agentti',
@@ -919,8 +913,6 @@ const messages = {
     agent_login_unusable_body:
       'Omistaja on keskeyttänyt tai poistanut tämän agentin, tai omistajan tili ei ole aktiivinen. Pyydä omistajaa ottamaan agentti takaisin käyttöön ja luo sitten uusi koodi.',
     agents_approve_link: 'Hyväksy agentin kirjautuminen',
-    continue_as_agents_title: 'Jatka agenttina',
-    continue_as_agents_help: 'Sovellus käyttää silloin agentin tiliä, ei sinun tiliäsi.',
     continue_as_consent_title: 'Salli agentin tilin käyttö',
     continue_as_consent_body: 'Sovellus saa käyttää agentin {agent} tiliä, ei sinun omaa tiliäsi.',
     continue_as_refused: 'Tätä agenttia ei voi käyttää tässä. Tarkista agentin tila tilisivultasi.',
@@ -1469,14 +1461,11 @@ const messages = {
     passkeys_err_last: 'Tämän tilin viimeistä avainkoodia ei voi poistaa. Lisää ensin toinen.',
   },
   sv: {
+    identity_me: 'Jag, {name}',
     identity_title: 'Vilka rättigheter får {client}?',
     identity_host: 'Program: {host}',
     identity_resource: 'Resurs: {resource}',
     identity_self: 'Alla mina egna rättigheter',
-    identity_self_help: 'Programmet agerar som du, med dina egna rättigheter.',
-    identity_agents_title: 'Fortsätt som agent',
-    identity_agents_help:
-      'Programmet agerar med den här agentens konto, endast med agentens rättigheter.',
     identity_no_rights: 'Inga rättigheter',
     identity_more: 'och {n} till',
     identity_create_agent: 'Skapa en ny agent',
@@ -1657,8 +1646,6 @@ const messages = {
     agent_login_unusable_body:
       'Ägaren har pausat eller tagit bort den här agenten, eller så är ägarens konto inte aktivt. Be ägaren återaktivera agenten och skapa sedan en ny kod.',
     agents_approve_link: 'Godkänn agentens inloggning',
-    continue_as_agents_title: 'Fortsätt som agent',
-    continue_as_agents_help: 'Appen använder då agentens konto, inte ditt eget.',
     continue_as_consent_title: 'Tillåt att agentens konto används',
     continue_as_consent_body: 'Appen får använda kontot för agenten {agent}, inte ditt eget konto.',
     continue_as_refused:

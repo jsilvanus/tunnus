@@ -238,8 +238,9 @@ export function continuePage(ctx, p) {
 
 /**
  * The identity step (docs/agent-accounts-plan.md, "Sign-in 2"): whose rights the application gets.
- * The first card is the person's own rights; then one card per usable agent with its groups (at
- * most four, then "and N more"). Plain forms, no script. Every value is escaped.
+ * The first card is the person themselves; then one card per usable agent with its name and its
+ * rights, one per line (at most four, then "and N more"). Each card is one bordered button. The
+ * help sentence is said once, below the cards. Plain forms, no script; every value is escaped.
  * @param {Ctx} ctx
  * @param {{
  *   selfAction: string,
@@ -247,38 +248,33 @@ export function continuePage(ctx, p) {
  *   createAgentUrl: string,
  *   otherAction: string,
  *   clientName: string,
+ *   ownerName: string,
  *   host: string | null,
  *   resource: string | null,
- *   agents: Array<{ id: string, name: string, groups: string[] }>,
+ *   agents: Array<{ id: string, name: string, groups: Array<{ label: string }> }>,
  * }} p
  */
 export function identityPage(ctx, p) {
   const { locale } = ctx;
-  /** @type {(action: string, field: string, value: string, title: string, help: string) => string} */
-  const card = (action, field, _value, title, help) =>
-    `<form method="post" action="${esc(action)}" class="identity-card" style="margin:.4rem 0">${field}<button class="alt" style="display:block;width:100%;min-height:44px;white-space:normal;overflow-wrap:anywhere;text-align:left">${esc(title)}</button><p style="margin:.2rem 0 0;color:var(--tn-muted-3);font-size:.9rem">${esc(help)}</p></form>`;
-  const selfCard = card(
-    p.selfAction,
-    '',
-    '',
-    t(locale, 'identity_self'),
-    t(locale, 'identity_self_help'),
-  );
+  const cardStyle =
+    'display:block;width:100%;min-height:44px;box-sizing:border-box;padding:.75rem .9rem;margin:.5rem 0;border:1px solid var(--tn-border-3);border-radius:.5rem;background:var(--tn-white);color:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;font:inherit;cursor:pointer';
+  const selfCard = `<form method="post" action="${esc(p.selfAction)}"><button style="${cardStyle}"><strong style="display:block">${esc(t(locale, 'identity_me', { name: p.ownerName }))}</strong><span style="display:block;color:var(--tn-muted-3);font-size:.9rem">${esc(t(locale, 'identity_self'))}</span></button></form>`;
   const agentCards = p.agents
     .map((a) => {
-      const shown = a.groups.slice(0, 4);
+      const shown = a.groups
+        .slice(0, 4)
+        .map(
+          (g) =>
+            `<span style="display:block;font-size:.9rem;color:var(--tn-muted-3)">${esc(g.label)}</span>`,
+        );
       const more =
         a.groups.length > 4
-          ? ` · ${t(locale, 'identity_more', { n: String(a.groups.length - 4) })}`
+          ? `<span style="display:block;font-size:.9rem;color:var(--tn-muted-3)">${esc(t(locale, 'identity_more', { n: String(a.groups.length - 4) }))}</span>`
           : '';
-      const rights = shown.length ? shown.join(', ') + more : t(locale, 'identity_no_rights');
-      return card(
-        p.agentAction,
-        `<input type="hidden" name="agent" value="${esc(a.id)}">`,
-        a.id,
-        a.name,
-        `${t(locale, 'identity_agents_help')} ${rights}`,
-      );
+      const rights = shown.length
+        ? shown.join('') + more
+        : `<span style="display:block;font-size:.9rem;color:var(--tn-muted-3)">${esc(t(locale, 'identity_no_rights'))}</span>`;
+      return `<form method="post" action="${esc(p.agentAction)}"><input type="hidden" name="agent" value="${esc(a.id)}"><button style="${cardStyle}"><strong style="display:block">${esc(a.name)}</strong>${rights}</button></form>`;
     })
     .join('\n');
   const hostLine = p.host ? `<p>${esc(t(locale, 'identity_host', { host: p.host }))}</p>` : '';
@@ -289,9 +285,10 @@ export function identityPage(ctx, p) {
     ctx,
     t(locale, 'identity_title', { client: p.clientName }),
     `<h2>${esc(t(locale, 'identity_title', { client: p.clientName }))}</h2>
-${hostLine}${resourceLine}<p>${esc(t(locale, 'identity_help'))}</p>
+${hostLine}${resourceLine}
 ${selfCard}
-${p.agents.length ? `<h3 style="margin:1rem 0 .3rem">${esc(t(locale, 'identity_agents_title'))}</h3>\n${agentCards}` : ''}
+${agentCards}
+<p style="margin:.8rem 0 0;color:var(--tn-muted-3);font-size:.9rem">${esc(t(locale, 'identity_help'))}</p>
 <div class="actions" style="margin-top:1rem"><a href="${esc(p.createAgentUrl)}">${esc(t(locale, 'identity_create_agent'))}</a></div>
 <form method="post" action="${esc(p.otherAction)}" style="margin-top:.8rem"><button class="secondary">${esc(t(locale, 'other_account'))}</button></form>`,
   );

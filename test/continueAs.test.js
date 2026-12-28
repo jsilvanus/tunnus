@@ -150,12 +150,7 @@ describe('refuseNewInteraction', () => {
 });
 
 describe('continue-as translations', () => {
-  const KEYS = [
-    'continue_as_agents_title',
-    'continue_as_agents_help',
-    'continue_as_consent_title',
-    'continue_as_consent_body',
-  ];
+  const KEYS = ['continue_as_consent_title', 'continue_as_consent_body'];
   it.each(LOCALES)('has every key in %s', (locale) => {
     for (const key of KEYS) {
       expect(t(locale, key), `${locale}.${key}`).not.toBe(key);

@@ -7,12 +7,12 @@ import {
   findUserByEmail,
   isAccountUsable,
   isAgentAddress,
+  loadAgentGroupLabels,
   loadUser,
 } from '../accounts.js';
 import { isReservedAgentEmail } from '../agentRules.js';
 import { clientAcceptsAgents, requestedResources } from '../oidc/agentAccess.js';
 import { continueAsAgentsFor, continueAsRefusal } from '../continueAs.js';
-import { listAgents } from '../agents.js';
 import {
   agentSignInProblem,
   consumeApprovedAgentLogin,
@@ -417,10 +417,18 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       ownerId: owner.accountId,
       loginTs: owner.loginTs,
     });
-    const groupsById = new Map(
-      (await listAgents(pool, owner.accountId)).map((a) => [a.id, a.groups]),
-    );
     const label = clientLabelOf(String(d.params.client_id), client);
+    const ownerUser = await loadUser(pool, owner.accountId);
+    const agentsWithLabels = [];
+    for (const a of offered) {
+      agentsWithLabels.push({
+        id: a.id,
+        name: a.name,
+        groups: (await loadAgentGroupLabels(pool, a.id, owner.accountId)).map((label) => ({
+          label,
+        })),
+      });
+    }
     const resources = requestedResources({ params: d.params }).map((r) => {
       try {
         const u = new URL(r);
@@ -436,13 +444,10 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
         createAgentUrl: `${config.issuer}/account/agents`,
         otherAction: `${base(d.uid)}/other`,
         clientName: label.name,
+        ownerName: ownerUser?.display_name || ownerUser?.email || '',
         host: label.host,
         resource: resources.length ? resources.join(', ') : null,
-        agents: offered.map((a) => ({
-          id: a.id,
-          name: a.name,
-          groups: groupsById.get(a.id) ?? [],
-        })),
+        agents: agentsWithLabels,
       }),
     );
   }

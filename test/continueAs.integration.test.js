@@ -950,7 +950,7 @@ describe('continue as an agent from a metadata-document client (CIMD)', () => {
     // The resume after "Continue as" shows the identity step under its own interaction id.
     const identity = await bo.post(`${c.origin}${a.path}/continue`, {});
     const at = /** @type {string} */ (c.interactionPath(identity.body));
-    expect(identity.body).toContain(t('fi', 'identity_agents_title'));
+    expect(identity.body).toContain('CIMD agent');
     expect(identity.body).toContain(`value="${agent.id}"`);
 
     const step = await bo.post(`${c.origin}${at}/as-agent`, { agent: agent.id });
@@ -984,7 +984,7 @@ describe('continue as an agent from a metadata-document client (CIMD)', () => {
     const bo = await ownerBrowser(c, owner.email);
     const a = await authorize(c, bo, docUrl, { scope: 'openid mcp', resource: OPS_RESOURCE });
     expect(a.path, a.page.body).toBeTruthy();
-    expect(a.page.body).not.toContain(t('fi', 'continue_as_agents_title'));
+    expect(a.page.body).not.toContain('name="agent"');
     expect(a.page.body).not.toContain(`value="${agent.id}"`);
 
     const forged = await rawPost(bo, `${c.origin}${a.path}/as-agent`, { agent: agent.id });
@@ -1031,5 +1031,64 @@ describe('the identity step: the person or an agent', () => {
     const a = await authorize(h, bo, 'plain-app', { prompt: 'consent' });
     const step = await bo.post(`${h.origin}${a.path}/continue`, {});
     expect(step.body).not.toContain('/self"');
+  });
+});
+
+describe('the identity step after a fresh sign-in', () => {
+  for (const cid of ['first-app', 'third-app']) {
+    it(`${cid}: an emailed code, then an agent without mcp gets tokens; the owner's rows stay`, async () => {
+      const owner = await person(h, `fresh.${cid}@example.org`, ['staff']);
+      const agent = await agentOf(h, owner, 'Fresh agent');
+      const b = browser('en');
+      const a = await authorize(h, b, cid, { scope: 'openid email profile' });
+      const mails = h.mails.length;
+      await b.post(`${h.origin}${a.path}/email`, { email: owner.email });
+      await vi.waitFor(() => expect(h.mails.length).toBeGreaterThan(mails));
+      const codePage = await b.post(`${h.origin}${a.path}/code`, {
+        code: /** @type {any} */ (h.mails.at(-1)).code,
+      });
+      expect(codePage.body).toContain('/self"');
+      expect(codePage.body).toContain(`value="${agent.id}"`);
+      // The baseline is the owner's rows at the identity step: the sign-in itself wrote them.
+      const before = await h.pool.query(
+        `SELECT count(*)::int AS n FROM oidc_payloads WHERE payload->>'accountId' = $1`,
+        [owner.id],
+      );
+
+      const at = /** @type {string} */ (h.interactionPath(codePage.body));
+      let done = await b.post(`${h.origin}${at}/as-agent`, { agent: agent.id });
+      if (cid === 'third-app') {
+        done = await b.post(`${h.origin}${at}/as-agent`, { agent: agent.id, confirm: '1' });
+      }
+      expect(done.finalUrl.startsWith(REDIRECT), done.finalUrl).toBe(true);
+      const tokens = await client.authorizationCodeGrant(a.cfg, new URL(done.finalUrl), {
+        pkceCodeVerifier: a.verifier,
+        expectedState: a.state,
+        idTokenExpected: true,
+      });
+      expect(claimsOf(/** @type {string} */ (tokens.id_token)).sub).toBe(agent.id);
+      expect(tokens.refresh_token).toBeUndefined();
+      expect(await client.fetchUserInfo(a.cfg, tokens.access_token, agent.id)).toMatchObject({
+        sub: agent.id,
+        account_type: 'agent',
+      });
+      const after = await h.pool.query(
+        `SELECT count(*)::int AS n FROM oidc_payloads WHERE payload->>'accountId' = $1`,
+        [owner.id],
+      );
+      expect(after.rows[0].n).toBe(before.rows[0].n);
+    });
+  }
+
+  it("the identity page names the person and shows the group's description when set", async () => {
+    const owner = await person(h, 'named.identity@example.org', ['staff']);
+    await h.pool.query("UPDATE groups SET description = 'Parish staff' WHERE name = 'staff'");
+    await agentOf(h, owner, 'Described agent');
+    const bo = await ownerBrowser(h, owner.email);
+    const a = await authorize(h, bo, 'third-app', { prompt: 'consent' });
+    const step = await bo.post(`${h.origin}${a.path}/continue`, {});
+    expect(step.body).toContain(t('fi', 'identity_me', { name: 'named.identity' }));
+    expect(step.body).toContain('Parish staff');
+    expect(step.body).not.toMatch(/>staff</);
   });
 });
