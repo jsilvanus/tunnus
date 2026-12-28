@@ -1050,10 +1050,7 @@ describe('the identity step after a fresh sign-in', () => {
       expect(codePage.body).toContain('/self"');
       expect(codePage.body).toContain(`value="${agent.id}"`);
       // The baseline is the owner's rows at the identity step: the sign-in itself wrote them.
-      const before = await h.pool.query(
-        `SELECT count(*)::int AS n FROM oidc_payloads WHERE payload->>'accountId' = $1`,
-        [owner.id],
-      );
+      const before = await ownerRows(h, owner.id);
 
       const at = /** @type {string} */ (h.interactionPath(codePage.body));
       let done = await b.post(`${h.origin}${at}/as-agent`, { agent: agent.id });
@@ -1072,23 +1069,20 @@ describe('the identity step after a fresh sign-in', () => {
         sub: agent.id,
         account_type: 'agent',
       });
-      const after = await h.pool.query(
-        `SELECT count(*)::int AS n FROM oidc_payloads WHERE payload->>'accountId' = $1`,
-        [owner.id],
-      );
-      expect(after.rows[0].n).toBe(before.rows[0].n);
+      expect(await ownerRows(h, owner.id)).toBe(before);
     });
   }
 
   it("the identity page names the person and shows the group's description when set", async () => {
     const owner = await person(h, 'named.identity@example.org', ['staff']);
-    await h.pool.query("UPDATE groups SET description = 'Parish staff' WHERE name = 'staff'");
+    await h.pool.query("UPDATE groups SET description = 'Office staff' WHERE name = 'staff'");
     await agentOf(h, owner, 'Described agent');
     const bo = await ownerBrowser(h, owner.email);
     const a = await authorize(h, bo, 'third-app', { prompt: 'consent' });
     const step = await bo.post(`${h.origin}${a.path}/continue`, {});
     expect(step.body).toContain(t('fi', 'identity_me', { name: 'named.identity' }));
-    expect(step.body).toContain('Parish staff');
+    expect(step.body).toContain(t('fi', 'identity_agents_title'));
+    expect(step.body).toContain('Office staff');
     expect(step.body).not.toMatch(/>staff</);
   });
 });

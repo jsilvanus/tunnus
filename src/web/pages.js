@@ -287,6 +287,7 @@ export function identityPage(ctx, p) {
     `<h2>${esc(t(locale, 'identity_title', { client: p.clientName }))}</h2>
 ${hostLine}${resourceLine}
 ${selfCard}
+${p.agents.length ? `<h3 style="margin:1rem 0 0;font-size:1rem">${esc(t(locale, 'identity_agents_title'))}</h3>` : ''}
 ${agentCards}
 <p style="margin:.8rem 0 0;color:var(--tn-muted-3);font-size:.9rem">${esc(t(locale, 'identity_help'))}</p>
 <div class="actions" style="margin-top:1rem"><a href="${esc(p.createAgentUrl)}">${esc(t(locale, 'identity_create_agent'))}</a></div>

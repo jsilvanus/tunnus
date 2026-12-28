@@ -13,8 +13,7 @@ const messages = {
     identity_no_rights: 'No rights',
     identity_more: 'and {n} more',
     identity_create_agent: 'Create a new agent',
-    identity_help:
-      "You can use an agent's account instead of your own. Choose the one the application should get.",
+    identity_help: 'An agent has only the rights you have chosen for it.',
     check_unknown_operation: 'Unknown operation',
     check_missing_param: 'Missing {name}',
     check_path_schema: 'Path does not match the API schema',
@@ -729,17 +728,18 @@ const messages = {
     second_passkey_body:
       'Add a second passkey on another device, for example a computer or a tablet. If you lose this phone, you can still sign in with the other device. If you lose both, ask the person who invited you for a new sign-in link.',
     passkeys_err_last: 'The last passkey of this account cannot be removed. Add another one first.',
+    identity_agents_title: 'My agents',
   },
   fi: {
     identity_me: 'Minä, {name}',
-    identity_title: 'Minkä oikeuksin {client} toimii?',
+    identity_title: 'Kenen oikeuksilla {client} toimii?',
     identity_host: 'Sovellus: {host}',
     identity_resource: 'Resurssi: {resource}',
     identity_self: 'Kaikki omat oikeuteni',
     identity_no_rights: 'Ei oikeuksia',
     identity_more: 'ja {n} muuta',
     identity_create_agent: 'Luo uusi agentti',
-    identity_help: 'Voit käyttää oman tilisi sijaan agentin tiliä. Valitse, minkä sovellus saa.',
+    identity_help: 'Agentti saa vain ne oikeudet, jotka olet sille valinnut.',
     check_unknown_operation: 'Tuntematon toiminto',
     check_missing_param: 'Puuttuu: {name}',
     check_path_schema: 'Polku ei vastaa rajapinnan skeemaa',
@@ -1459,6 +1459,7 @@ const messages = {
     second_passkey_body:
       'Lisää toinen avainkoodi toisella laitteella, esimerkiksi tietokoneella tai tabletilla. Jos menetät tämän puhelimen, voit kirjautua toisella laitteella. Jos menetät molemmat, pyydä kutsujaltasi uutta kirjautumislinkkiä.',
     passkeys_err_last: 'Tämän tilin viimeistä avainkoodia ei voi poistaa. Lisää ensin toinen.',
+    identity_agents_title: 'Agenttini',
   },
   sv: {
     identity_me: 'Jag, {name}',
@@ -1469,8 +1470,7 @@ const messages = {
     identity_no_rights: 'Inga rättigheter',
     identity_more: 'och {n} till',
     identity_create_agent: 'Skapa en ny agent',
-    identity_help:
-      'Du kan använda en agents konto i stället för ditt eget. Välj vilket programmet ska få.',
+    identity_help: 'En agent har bara de rättigheter du har valt för den.',
     check_unknown_operation: 'Okänd åtgärd',
     check_missing_param: 'Saknas: {name}',
     check_path_schema: 'Sökvägen stämmer inte med API-schemat',
@@ -2197,6 +2197,7 @@ const messages = {
       'Lägg till en andra lösennyckel på en annan enhet, till exempel en dator eller surfplatta. Om du tappar den här telefonen kan du fortfarande logga in med den andra enheten. Om du tappar båda ber du den som bjöd in dig om en ny inloggningslänk.',
     passkeys_err_last:
       'Den sista lösennyckeln på kontot kan inte tas bort. Lägg till en annan först.',
+    identity_agents_title: 'Mina agenter',
   },
 };
 
