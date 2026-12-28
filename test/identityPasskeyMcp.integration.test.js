@@ -259,6 +259,11 @@ describe('the account page sends the email check back to the agent list', () => 
 });
 
 /** Sign into the account pages with an emailed code, in this browser. */
+/**
+ * @param {Harness} hh
+ * @param {ReturnType<typeof browser>} b
+ * @param {string} email
+ */
 async function signIntoAccount(hh, b, email) {
   const before = hh.mails.length;
   await b.post(`${hh.issuer}/account/login`, { email });
