@@ -5,6 +5,10 @@ export const LOCALES = /** @type {const} */ (['fi', 'sv', 'en']);
 /** @type {Record<Locale, Record<string, string>>} */
 const messages = {
   en: {
+    agents_notice_other_sign_in:
+      'The agent was created in this account. The sign-in you came from belongs to another account, so it was not continued.',
+    agents_notice_sign_in_ended:
+      'The agent was created. The sign-in has ended, so start again from the application to use it.',
     identity_me: 'Me, {name}',
     identity_title: 'Whose rights does {client} get?',
     identity_host: 'Application: {host}',
@@ -731,6 +735,10 @@ const messages = {
     identity_agents_title: 'My agents',
   },
   fi: {
+    agents_notice_other_sign_in:
+      'Agentti luotiin tähän tiliin. Kirjautuminen, josta tulit, kuuluu toiselle tilille, joten sitä ei jatkettu.',
+    agents_notice_sign_in_ended:
+      'Agentti luotiin. Kirjautuminen on päättynyt, joten aloita uudelleen sovelluksesta, jos haluat käyttää sitä.',
     identity_me: 'Minä, {name}',
     identity_title: 'Kenen oikeuksilla {client} toimii?',
     identity_host: 'Sovellus: {host}',
@@ -1462,6 +1470,10 @@ const messages = {
     identity_agents_title: 'Agenttini',
   },
   sv: {
+    agents_notice_other_sign_in:
+      'Agenten skapades på det här kontot. Inloggningen du kom från hör till ett annat konto och fortsattes därför inte.',
+    agents_notice_sign_in_ended:
+      'Agenten skapades. Inloggningen har avslutats, så börja om från programmet om du vill använda den.',
     identity_me: 'Jag, {name}',
     identity_title: 'Vilka rättigheter får {client}?',
     identity_host: 'Program: {host}',

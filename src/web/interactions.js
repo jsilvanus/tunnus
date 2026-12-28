@@ -11,6 +11,8 @@ import {
   loadUser,
 } from '../accounts.js';
 import { isReservedAgentEmail } from '../agentRules.js';
+import { mayOwnAgents } from '../agents.js';
+import { rememberAgentReturn } from './agentReturn.js';
 import { clientAcceptsAgents, requestedResources } from '../oidc/agentAccess.js';
 import { continueAsAgentsFor, continueAsRefusal } from '../continueAs.js';
 import {
@@ -441,7 +443,10 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       identityPage(ctxOf(req), {
         selfAction: `${base(d.uid)}/self`,
         agentAction: `${base(d.uid)}/as-agent`,
-        createAgentUrl: `${config.issuer}/account/agents`,
+        createAgentUrl:
+          (await mayOwnAgents(pool, owner.accountId, { config })) === null
+            ? `${base(d.uid)}/create-agent`
+            : undefined,
         otherAction: `${base(d.uid)}/other`,
         clientName: label.name,
         ownerName: ownerUser?.display_name || ownerUser?.email || '',
@@ -451,6 +456,19 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       }),
     );
   }
+
+  // "Create a new agent" from the identity step: remember this sign-in for 10 minutes, then open the
+  // agent form on the account page. The form returns to this step (src/web/agentReturn.js).
+  router.get('/interaction/:uid/create-agent', async (req, res) => {
+    const d = await details(req, res);
+    if (!d || d.prompt?.name !== 'identity') return expired(req, res);
+    const owner = await ownerSessionOf(d);
+    if (!owner || (await mayOwnAgents(pool, owner.accountId, { config })) !== null) {
+      return void res.status(403).send(errorPage(ctxOf(req)));
+    }
+    rememberAgentReturn(config, res, { uid: String(d.uid), ownerId: owner.accountId });
+    res.redirect(303, `${config.basePath}/account/agents`);
+  });
 
   router.get('/interaction/:uid', async (req, res) => {
     const d = await details(req, res);
