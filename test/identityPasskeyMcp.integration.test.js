@@ -1,3 +1,4 @@
+import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import * as client from 'openid-client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -19,14 +20,21 @@ const base = {
   token_endpoint_auth_method: 'client_secret_post',
   grant_types: ['authorization_code', 'refresh_token'],
 };
+/** Back-channel logout requests that the first-party app receives. */
+/** @type {string[]} */
+const logouts = [];
+/** @type {http.Server} */
+let backchannel;
+
 const CLIENTS = [
-  {
+  () => ({
     ...base,
     client_id: 'first-app',
     client_secret: 'first-app-secret',
     first_party: true,
     allow_agents: true,
-  },
+    backchannel_logout_uri: `http://127.0.0.1:${/** @type {any} */ (backchannel.address()).port}/bc`,
+  }),
   {
     redirect_uris: [REDIRECT],
     client_id: 'mcp-app',
@@ -42,6 +50,15 @@ const CLIENTS = [
 let h;
 
 beforeAll(async () => {
+  backchannel = http.createServer((q, r) => {
+    let d = '';
+    q.on('data', (x) => (d += x));
+    q.on('end', () => {
+      logouts.push(d);
+      r.end();
+    });
+  });
+  await new Promise((resolve) => backchannel.listen(0, '127.0.0.1', /** @type {any} */ (resolve)));
   h = await startTunnus({
     schema: 'tunnus_identity_passkey_mcp',
     hostname: 'localhost',
@@ -54,11 +71,12 @@ beforeAll(async () => {
       RATE_LIMIT_CONTINUE_AS_PER_IP_PER_MINUTE: '1000',
       AGENT_OWNER_GROUPS: 'staff',
     },
-    clients: CLIENTS,
+    clients: CLIENTS.map((c) => (typeof c === 'function' ? c() : c)),
   });
 });
 afterAll(async () => {
   await h?.close();
+  backchannel?.close();
 });
 
 let seq = 0;
@@ -200,3 +218,52 @@ describe('pausing an agent ends its sign-in', () => {
     await expect(client.fetchUserInfo(a.cfg, tokens.access_token, agent)).rejects.toThrow();
   });
 });
+
+describe('the account page sends the email check back to the agent list', () => {
+  it('the list page marks the email check as going back to the agents', async () => {
+    const owner = await person('stale-page');
+    const b = browser('en');
+    await signIntoAccount(h, b, owner.email);
+    // The account sign-in just confirmed the address, so make the email check old before the list is shown.
+    await h.pool.query(
+      "UPDATE users SET last_email_verified_at = now() - interval '1 day' WHERE id = $1",
+      [owner.id],
+    );
+    const list = await b.go(`${h.issuer}/account/agents`);
+    expect(list.body).toMatch(/name="next" value="agents"/);
+  });
+
+  it('a fresh sign-in with no account session: the link, the account login and the agent come back to the same step', async () => {
+    const owner = await person('fresh-round');
+    const b = browser('en');
+    const a = await start(b, 'first-app', 'openid email profile');
+    const before = h.mails.length;
+    await b.post(`${h.origin}${a.path}/email`, { email: owner.email });
+    await vi.waitFor(() => expect(h.mails.length).toBeGreaterThan(before));
+    const identity = await b.post(`${h.origin}${a.path}/code`, {
+      code: /** @type {any} */ (h.mails.at(-1)).code,
+    });
+    const at = /** @type {string} */ (h.interactionPath(identity.body));
+    // No account session in this browser: the link sends the person to the account login first.
+    await b.go(`${h.origin}${at}/create-agent`);
+    await signIntoAccount(h, b, owner.email);
+    const list = await b.go(`${h.issuer}/account/agents`);
+    const csrf = /name="csrf" value="([^"]+)"/.exec(list.body)?.[1];
+    const made = await b.post(`${h.issuer}/account/agents`, {
+      csrf: /** @type {string} */ (csrf),
+      name: 'Fresh step agent',
+    });
+    expect(made.finalUrl).toContain(`/interaction/${at.split('/').pop()}`);
+    expect(made.finalUrl).not.toContain('notice=');
+  });
+});
+
+/** Sign into the account pages with an emailed code, in this browser. */
+async function signIntoAccount(hh, b, email) {
+  const before = hh.mails.length;
+  await b.post(`${hh.issuer}/account/login`, { email });
+  await vi.waitFor(() => expect(hh.mails.length).toBeGreaterThan(before));
+  await b.post(`${hh.issuer}/account/login/code`, {
+    code: /** @type {any} */ (hh.mails.at(-1)).code,
+  });
+}
