@@ -1111,3 +1111,88 @@ describe('"Create a new agent" from the identity step', () => {
     expect(back.body).toContain('/self"');
   });
 });
+
+/**
+ * Sign the browser in to the account pages as `email` (a new code, so the sign-in is fresh).
+ * @param {any} hh
+ * @param {ReturnType<typeof browser>} b
+ * @param {string} email
+ */
+async function signIntoAccount(hh, b, email) {
+  const before = hh.mails.length;
+  await b.post(`${hh.issuer}/account/login`, { email });
+  await vi.waitFor(() => expect(hh.mails.length).toBeGreaterThan(before));
+  await b.post(`${hh.issuer}/account/login/code`, {
+    code: /** @type {any} */ (hh.mails.at(-1)).code,
+  });
+}
+
+describe('"Create a new agent": the sign-in must match the account', () => {
+  it('an account of another person gets the agent, and the sign-in is not continued', async () => {
+    const owner = await person(h, 'gap.owner@example.org', ['staff']);
+    await agentOf(h, owner, 'Owner has one already');
+    const other = await person(h, 'gap.other@example.org', ['staff']);
+    const bo = await ownerBrowser(h, owner.email);
+    const a = await authorize(h, bo, 'third-app', { prompt: 'consent' });
+    const identity = await bo.post(`${h.origin}${a.path}/continue`, {});
+    const at = /** @type {string} */ (h.interactionPath(identity.body));
+    const form = await bo.go(`${h.origin}${at}/create-agent`);
+    expect(form.finalUrl).toContain('/account/agents');
+
+    // The same browser now holds another person's account session.
+    await signIntoAccount(h, bo, other.email);
+    const list = await bo.go(`${h.issuer}/account/agents`);
+    const csrf = /name="csrf" value="([^"]+)"/.exec(list.body)?.[1];
+    const made = await bo.post(`${h.issuer}/account/agents`, {
+      csrf: /** @type {string} */ (csrf),
+      name: 'Wrong person agent',
+    });
+    expect(made.finalUrl).not.toContain('/interaction/');
+    expect(made.finalUrl).toContain('notice=agents_notice_other_sign_in');
+    const mine = await h.pool.query(
+      "SELECT count(*)::int AS n FROM users WHERE owner_user_id = $1 AND display_name = 'Wrong person agent'",
+      [other.id],
+    );
+    expect(mine.rows[0].n).toBe(1);
+  });
+
+  it('a sign-in that has already finished goes to the new agent with a line, not to a dead link', async () => {
+    const owner = await person(h, 'gap.finished@example.org', ['staff']);
+    await agentOf(h, owner, 'Already here');
+    const bo = await ownerBrowser(h, owner.email);
+    const a = await authorize(h, bo, 'third-app', { prompt: 'consent' });
+    const identity = await bo.post(`${h.origin}${a.path}/continue`, {});
+    const at = /** @type {string} */ (h.interactionPath(identity.body));
+    await bo.go(`${h.origin}${at}/create-agent`);
+    // The person chooses their own rights first, so the identity step is finished.
+    const consent = await bo.post(`${h.origin}${at}/self`, {});
+    expect(consent.body).toContain('/confirm"');
+    const list = await bo.go(`${h.issuer}/account/agents`);
+    const csrf = /name="csrf" value="([^"]+)"/.exec(list.body)?.[1];
+    const made = await bo.post(`${h.issuer}/account/agents`, {
+      csrf: /** @type {string} */ (csrf),
+      name: 'Made after the sign-in',
+    });
+    expect(made.finalUrl).not.toContain('/interaction/');
+    expect(made.finalUrl).toContain('notice=agents_notice_sign_in_ended');
+    expect(made.res.status).toBeLessThan(400);
+  });
+
+  it('the verify block of the agent list returns to the list after the code', async () => {
+    const owner = await person(h, 'gap.verify@example.org', ['staff']);
+    const bo = await ownerBrowser(h, owner.email);
+    const list = await bo.go(`${h.issuer}/account/agents`);
+    const csrf = /name="csrf" value="([^"]+)"/.exec(list.body)?.[1];
+    const before = h.mails.length;
+    const askFor = await bo.post(`${h.issuer}/account/verify`, {
+      csrf: /** @type {string} */ (csrf),
+      next: 'agents',
+    });
+    expect(askFor.body).toContain('/account/verify/code');
+    await vi.waitFor(() => expect(h.mails.length).toBeGreaterThan(before));
+    const done = await bo.post(`${h.issuer}/account/verify/code`, {
+      code: /** @type {any} */ (h.mails.at(-1)).code,
+    });
+    expect(done.finalUrl.endsWith('/account/agents')).toBe(true);
+  });
+});

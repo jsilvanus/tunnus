@@ -96,7 +96,7 @@ import { getDbMcpState, setDbMcpFixedTime, setDbMcpLock } from '../mcp/dbState.j
 import { grantReachesAdminMcp, hasAdminMcpGrant } from '../mcp/adminGrants.js';
 import { registerChangesRoutes, unavailableAdminApi } from './changes.js';
 import { afterSignInPath, changesPath } from './changesReturn.js';
-import { agentReturnPath } from './agentReturn.js';
+import { clearAgentReturn, identityStepOpen, readAgentReturn } from './agentReturn.js';
 import { getFixedTimeRemainingMs, isFixedTimeRunning } from '../client/mcpState.js';
 import {
   dispatchBackchannelLogout,
@@ -821,6 +821,8 @@ export function createAccountRouter({
     'agents_notice_email_confirmed',
     'agents_notice_email_removed',
     'agents_notice_email_cancelled',
+    'agents_notice_other_sign_in',
+    'agents_notice_sign_in_ended',
   ]);
   /** Error keys a redirect may carry. */
   const AGENT_ERROR_KEYS = new Set([
@@ -1226,14 +1228,19 @@ export function createAccountRouter({
     if (rawEmail) checkAgentEmailShape(config, rawEmail);
     const made = await createAgent({ pool, config }, owner, req.body.name, { groups });
     await auditAgent(req, acct, 'user.agent_created', made.id, { groups: made.groups });
-    // Came from the identity step: back there, where the new agent is listed. An address asked for
-    // here is still asked; its notice is not shown on that page.
-    const back = agentReturnPath(config, req, res);
+    // Came from the identity step: back there only when it is the same owner and the sign-in is still
+    // open. Otherwise the agent page says why not. An address asked for here is still asked.
+    const back = readAgentReturn(config, req);
+    if (back) clearAgentReturn(config, res);
+    const home = `${config.basePath}/account/agents/${made.id}`;
     if (back) {
       if (rawEmail) await requestEmailFor(req, acct, made.id, rawEmail);
-      return back;
+      if (back.owner !== owner) return `${home}?notice=agents_notice_other_sign_in`;
+      if (!(await identityStepOpen(getProvider(), back.interaction, owner))) {
+        return `${home}?notice=agents_notice_sign_in_ended`;
+      }
+      return `${config.basePath}/interaction/${back.interaction}`;
     }
-    const home = `${config.basePath}/account/agents/${made.id}`;
     if (!rawEmail) return `${home}?notice=agents_notice_created`;
     const asked = await requestEmailFor(req, acct, made.id, rawEmail);
     if (asked.error) return `${home}?notice=agents_notice_created&error=${asked.error}`;
@@ -2586,6 +2593,7 @@ export function createAccountRouter({
     const next =
       (passkeysOn && req.body.next === 'passkeys' && 'passkeys') ||
       (invitesOn && req.body.next === 'invitations' && 'invitations') ||
+      (config.agents?.enabled === true && req.body.next === 'agents' && 'agents') ||
       (req.body.next === 'delete' && 'delete') ||
       undefined;
     const issued = await issueCode(pool, {
@@ -2662,6 +2670,7 @@ export function createAccountRouter({
     const after =
       (chal.next === 'passkeys' && passkeysOn && '/passkeys') ||
       (chal.next === 'invitations' && invitesOn && '/invitations') ||
+      (chal.next === 'agents' && config.agents?.enabled === true && '/agents') ||
       (chal.next === 'delete' && '/delete') ||
       '';
     res.redirect(303, `${config.basePath}/account${after}`);

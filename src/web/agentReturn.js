@@ -3,12 +3,13 @@ import { clearAccountCookie, setAccountCookie } from './accountSession.js';
 
 /**
  * "Create a new agent" from the identity step (docs/agent-accounts-plan.md, "Sign-in 2"). The link
- * opens the agent form on the account page and remembers which sign-in it came from: a sealed
- * cookie with the interaction id, for 10 minutes. After the agent is created, the account page
- * sends the person back to that same identity step, where the new agent is listed.
+ * opens the agent form on the account page and remembers the sign-in it came from: a sealed cookie
+ * with the interaction id and the owner's account id, for 10 minutes. After the agent is created,
+ * the account page may send the person back to that same identity step, where the new agent is
+ * listed, but only when the account page is open for the same owner and the sign-in is still open.
  *
- * Only an interaction id is ever stored, and the way back is always built from that id and the
- * configured base path, so no free URL can be a target (no open redirect).
+ * Only an interaction id and an account id are stored, and the way back is always built from the
+ * interaction id and the configured base path, so no free URL can be a target (no open redirect).
  */
 
 /** Set when the person comes from the identity step; read after an agent is created. */
@@ -20,9 +21,9 @@ const UID = /^[A-Za-z0-9_-]{10,128}$/;
 /**
  * @param {any} config
  * @param {any} res
- * @param {string} uid the interaction id of the identity step
+ * @param {{ uid: string, ownerId: string }} p the identity step's interaction id and the owner
  */
-export function rememberAgentReturn(config, res, uid) {
+export function rememberAgentReturn(config, res, { uid, ownerId }) {
   if (!UID.test(uid)) throw new Error('invalid interaction id');
   setAccountCookie(
     config,
@@ -30,6 +31,7 @@ export function rememberAgentReturn(config, res, uid) {
     COOKIE_AGENT_RETURN,
     seal(config.keyEncryptionSecret, RETURN_PURPOSE, {
       interaction: uid,
+      owner: ownerId,
       exp: Date.now() + RETURN_MAX_SEC * 1000,
     }),
     RETURN_MAX_SEC,
@@ -37,18 +39,42 @@ export function rememberAgentReturn(config, res, uid) {
 }
 
 /**
- * The identity step to return to after an agent is created, or null when there is none (or it has
- * expired). The cookie is cleared once it is read.
+ * The remembered sign-in, or null when there is none, it is tampered with, or it has expired
+ * (`unseal` checks the expiry). Does not clear the cookie.
  * @param {any} config
  * @param {any} req
- * @param {any} res
- * @returns {string | null}
+ * @returns {{ interaction: string, owner: string } | null}
  */
-export function agentReturnPath(config, req, res) {
+export function readAgentReturn(config, req) {
   const cookies = parseCookies(String(req.headers.cookie ?? ''));
-  if (!cookies[COOKIE_AGENT_RETURN]) return null;
   const back = unseal(config.keyEncryptionSecret, RETURN_PURPOSE, cookies[COOKIE_AGENT_RETURN]);
-  clearAccountCookie(config, res, COOKIE_AGENT_RETURN);
   if (!back || typeof back.interaction !== 'string' || !UID.test(back.interaction)) return null;
-  return `${config.basePath}/interaction/${back.interaction}`;
+  if (typeof back.owner !== 'string' || back.owner.length === 0) return null;
+  return { interaction: back.interaction, owner: back.owner };
+}
+
+/**
+ * @param {any} config
+ * @param {any} res
+ */
+export function clearAgentReturn(config, res) {
+  clearAccountCookie(config, res, COOKIE_AGENT_RETURN);
+}
+
+/**
+ * Whether the identity step is still open for this owner: the interaction exists, the owner's
+ * sign-in is the one in it, the identity prompt is the one waiting, and neither the identity answer
+ * nor an agent answer has been finished yet.
+ * @param {any} provider
+ * @param {string} uid
+ * @param {string} ownerId
+ * @returns {Promise<boolean>}
+ */
+export async function identityStepOpen(provider, uid, ownerId) {
+  const it = await provider.Interaction.find(uid);
+  if (!it) return false;
+  if (it.session?.accountId !== ownerId) return false;
+  if (it.prompt?.name !== 'identity') return false;
+  if (it.result?.agent || it.result?.identity) return false;
+  return true;
 }

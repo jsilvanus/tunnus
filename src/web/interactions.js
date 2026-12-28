@@ -466,7 +466,7 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
     if (!owner || (await mayOwnAgents(pool, owner.accountId, { config })) !== null) {
       return void res.status(403).send(errorPage(ctxOf(req)));
     }
-    rememberAgentReturn(config, res, String(d.uid));
+    rememberAgentReturn(config, res, { uid: String(d.uid), ownerId: owner.accountId });
     res.redirect(303, `${config.basePath}/account/agents`);
   });
 

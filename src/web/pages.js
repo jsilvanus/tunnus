@@ -777,13 +777,13 @@ function addEmailFirstLine(ctx, basePath) {
 /**
  * Plain verify-first block: agent changes need a fresh email code. Posts to the existing verify form.
  * @param {Ctx} ctx
- * @param {{ basePath: string, csrf: string, hasEmail?: boolean }} p
+ * @param {{ basePath: string, csrf: string, hasEmail?: boolean, next?: string }} p
  */
 function agentVerifyBlock(ctx, p) {
   if (p.hasEmail === false) return addEmailFirstLine(ctx, p.basePath);
   return `<p>${esc(t(ctx.locale, 'agents_verify_first'))}</p>
 <form method="post" action="${esc(p.basePath)}/account/verify">
-<input type="hidden" name="csrf" value="${esc(p.csrf)}">
+<input type="hidden" name="csrf" value="${esc(p.csrf)}">${p.next ? `<input type="hidden" name="next" value="${esc(p.next)}">` : ''}
 <button>${esc(t(ctx.locale, 'send_email_code'))}</button></form>`;
 }
 
@@ -898,7 +898,8 @@ export function agentsListPage(ctx, p) {
   } else if (p.limitReached) {
     createBox = `<p>${esc(t(locale, 'agents_limit_reached', { count: String(p.maxPerOwner) }))}</p>`;
   } else if (!p.freshEmail) {
-    createBox = agentVerifyBlock(ctx, p);
+    // After the code, the create form is shown again: the list page, not the account page.
+    createBox = agentVerifyBlock(ctx, { ...p, next: 'agents' });
   } else {
     const groupsBlock = p.assignable.length
       ? `<fieldset class="agent-group-box"><legend>${esc(t(locale, 'agents_groups_title'))}</legend>
