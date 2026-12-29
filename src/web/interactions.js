@@ -484,7 +484,6 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
       const anonymousAction = (await allowAnonymousFor(d.params.client_id))
         ? `${base(d.uid)}/anonymous`
         : undefined;
-      const agentAction = await agentActionFor(d);
       const forceLogin = String(d.params.prompt ?? '')
         .split(' ')
         .includes('login');
@@ -502,7 +501,6 @@ export function createInteractionRouter({ config, pool, getProvider, mailer }) {
               otherAction: `${base(d.uid)}/other`,
               logoutAction: `${base(d.uid)}/logout`,
               anonymousAction,
-              agentAction,
               name: user.display_name || user.email || '',
               email: user.email ?? '',
             }),

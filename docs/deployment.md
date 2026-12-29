@@ -283,8 +283,9 @@ address on its page; it counts only after the owner types the code mailed to it,
 shared in the ID token and userinfo under the `email` scope (`email_verified` is `true`). Agent
 confirmation mails always use the built-in text, so no mail-provider template is needed. Their tokens
 never carry the owner's address. The owner's pages are at `/account/agents`, the
-browser approval is at `/account/agents/approve`, and the sign-in page offers "Continue as an agent"
-for an app or MCP client that the owner runs in their own browser. See
+browser approval is at `/account/agents/approve`. The sign-in page offers "Sign in as an agent" for an
+agent in its own browser. For an app or MCP client that the owner runs in their own browser, the
+identity step after sign-in lists the owner's agents, so the owner can pick one. See
 [`agent-accounts-plan.md`](agent-accounts-plan.md).
 
 ### Agent settings

@@ -191,7 +191,7 @@ with optional limits via `AGENT_OWNER_GROUPS`, `AGENT_MAX_PER_OWNER`,
 `allow_agents: true` (or `AGENT_RESOURCE_URLS` for CIMD clients). Owners manage
 agents at `<issuer>/account/agents`, approve browser sign-ins at
 `<issuer>/account/agents/approve`, can confirm an optional email address, or
-choose "Continue as an agent" in their own browser. Application developers should
+choose one of their agents on the identity step after sign-in, in their own browser. Application developers should
 read [`docs/agents-for-app-developers.md`](docs/agents-for-app-developers.md), and
 owners should read the "How to use" section of
 [`docs/agent-accounts-plan.md`](docs/agent-accounts-plan.md).
