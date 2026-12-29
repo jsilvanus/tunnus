@@ -214,7 +214,7 @@ ${errorLine(error ?? '', ctx)}<button>${esc(t(locale, 'continue'))}</button></fo
  * "Continue as" page shown when a Tunnus session already exists. The agents are not listed here:
  * the identity step after it chooses between the person and an agent (identityPage).
  * @param {Ctx} ctx
- * @param {{ continueAction: string, otherAction: string, logoutAction?: string, anonymousAction?: string, agentAction?: string, name: string, email: string }} p
+ * @param {{ continueAction: string, otherAction: string, logoutAction?: string, anonymousAction?: string, name: string, email: string }} p
  */
 export function continuePage(ctx, p) {
   const { locale } = ctx;
@@ -231,7 +231,7 @@ export function continuePage(ctx, p) {
     `${p.email ? `<p>${esc(p.email)}</p>` : ''}
 <div class="actions">
 <form method="post" action="${esc(p.continueAction)}"><button>${esc(t(locale, 'continue_as', { name: displayName }))}</button></form>
-<form method="post" action="${esc(p.otherAction)}"><button class="alt">${esc(t(locale, 'other_account'))}</button></form>${anonForm}${agentSignInForm(ctx, p.agentAction)}${logoutForm}
+<form method="post" action="${esc(p.otherAction)}"><button class="alt">${esc(t(locale, 'other_account'))}</button></form>${anonForm}${logoutForm}
 </div>`,
   );
 }

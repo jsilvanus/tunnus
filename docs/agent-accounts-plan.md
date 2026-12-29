@@ -82,7 +82,7 @@ Clients identified by a metadata document (CIMD) describe themselves, so their o
 
 The code goes from the agent's screen to the owner, not the other way:
 
-1. The agent opens an application and reaches the Tunnus sign-in page. If the client allows agents, there is a "Sign in as an agent" button.
+1. The agent opens an application and reaches the Tunnus sign-in page (the email page). If the client allows agents, there is a "Sign in as an agent" button there. The "Continue as" page has no such button; an agent in its own browser has no owner session, so it gets in only from this page.
 2. The page shows an 8-character code and the address of the approval page. The code lives 10 minutes. The page refreshes itself (meta refresh, no script) and also has a "Continue" button.
 3. The agent tells its owner the code. The owner opens `/account/agents/approve` in their own signed-in browser and types it.
 4. The owner sees the application's name and the time, picks the agent and approves.
@@ -99,7 +99,7 @@ After this the browser has an ordinary Tunnus session (`SESSION_TTL_DAYS`, slidi
 - If the agent uses its own browser for the OAuth step, sign-in 1 already covers it.
 - If the owner connects the MCP client in their own browser, the sign-in offers their agents. The tokens are then issued to the agent.
 
-**Sign-in 2 (identity step).** After a fresh sign-in (emailed code, mailed link, passkey, new account) and after "Continue as", a new interaction prompt `identity` (`requestable: false`, between `login` and `consent`) asks whose rights the application gets: the person (`POST /interaction/:uid/self`, which merges with the login result so the sign-in goes on to consent instead of looping) or one of the owner's usable agents (`POST /interaction/:uid/as-agent`). The step appears only when the request qualifies (below), the owner is a usable person, and the owner has an active agent, or the request has `mcp` and the owner may create one. It does not appear for `prompt=none`, for an agent's own session, or for a client that does not accept agents. The continue page no longer lists agents. A `max_age` or `prompt=login` request does not get the step. The identity page lists each agent's groups (at most four, then "and N more"). An agent's answer never carries the owner's `login` result. The step is shown with `offline_access` or `mcp` or neither: an ordinary request can end with an agent. The identity page shows the person's name and "All my own rights" first, then each agent with its rights (group descriptions when set, else group names), one per line.
+**Sign-in 2 (identity step).** After a fresh sign-in (emailed code, mailed link, passkey, new account) and after "Continue as", a new interaction prompt `identity` (`requestable: false`, between `login` and `consent`) asks whose rights the application gets: the person (`POST /interaction/:uid/self`, which merges with the login result so the sign-in goes on to consent instead of looping) or one of the owner's usable agents (`POST /interaction/:uid/as-agent`). The step appears only when the request qualifies (below), the owner is a usable person, and the owner has an active agent, or the request has `mcp` and the owner may create one. It does not appear for `prompt=none`, for an agent's own session, or for a client that does not accept agents. The "Continue as" page neither lists agents nor offers "Sign in as an agent"; "Sign in with another account" from it opens the sign-in page, which keeps the agent button. A `max_age` or `prompt=login` request does not get the step. The identity page lists each agent's groups (at most four, then "and N more"). An agent's answer never carries the owner's `login` result. The step is shown with `offline_access` or `mcp` or neither: an ordinary request can end with an agent. The identity page shows the person's name and "All my own rights" first, then each agent with its rights (group descriptions when set, else group names), one per line.
 
 "Create a new agent" on the identity step (only when the owner may create agents) opens `GET /interaction/:uid/create-agent`. That route remembers the sign-in in a sealed cookie for 10 minutes (`src/web/agentReturn.js`, path under `/account`) and opens the agent form on the account page. After the agent is created, the account page sends the person back to the same identity step, where the new agent is listed. Only an interaction id is stored, and the way back is always built from it, so no free URL can be a target. A sign-in that has expired gets the usual "start again" page.
 
@@ -218,8 +218,8 @@ Device authorization (RFC 8628) for scripts with no browser at all. The library 
 4. To give the agent an address of its own, ask for it on the agent's page. A code is mailed
    to that address. Type the code on the same page. Removing the address takes effect at once.
 5. To connect an app or an MCP client as one of your agents from your own browser, start its
-   sign-in in that browser while you are signed in. On the sign-in page, choose "Continue as an
-   agent" and pick the agent, then confirm on the consent page. The app then uses the agent's
+   sign-in in that browser while you are signed in. Choose "Continue" on the "Continue as" page;
+   the identity step then lists your agents: pick the agent, then confirm on the consent page. The app then uses the agent's
    account, not yours, with the agent's groups.
 6. Pause stops an agent at once, and resume starts it again. Renew extends the expiry by the
    default number of days. An agent past its expiry must be renewed before it can be resumed.
